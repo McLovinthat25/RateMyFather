@@ -5706,10 +5706,10 @@
   };
   var DEF_ORDER = ['bell', 'candle', 'font', 'choir'];
   var DEF_UPGRADES = {
-    bell: { A: { name: 'Louder bells', desc: '+80% damage per step' }, B: { name: 'Quicker ringing', desc: 'fires about 60% faster per step' } },
+    bell: { A: { name: 'Louder bells', desc: '+55% damage per step' }, B: { name: 'Quicker ringing', desc: 'fires about 50% faster per step' } },
     candle: { A: { name: 'Brighter flames', desc: '+90% damage per step' }, B: { name: 'Taller candles', desc: '+35% range per step' } },
-    font: { A: { name: 'Wider font', desc: 'bigger splash, +50% damage per step' }, B: { name: 'Colder water', desc: 'stronger, longer slow per step' } },
-    choir: { A: { name: 'Deeper voices', desc: '+80% damage per step' }, B: { name: 'Farther voices', desc: '+30% range, a little faster per step' } }
+    font: { A: { name: 'Wider font', desc: 'wider splash, +35% damage per step' }, B: { name: 'Colder water', desc: 'stronger, longer slow per step' } },
+    choir: { A: { name: 'Deeper voices', desc: '+60% damage per step' }, B: { name: 'Farther voices', desc: '+30% range, a little faster per step' } }
   };
   var DEF_SINS = {
     sloth: { name: 'Sloth', letter: 'S', color: '#6f6259', hp: 36, speed: 24, reward: 7, trait: 'Hearty' },
@@ -5772,7 +5772,7 @@
       if (w >= 5) pool.push('greed');
       if (w >= 6) pool.push('gluttony');
       var n = 4 + w * 2, out = [];
-      for (var i = 0; i < n; i++) out.push(pool[(i * 2 + w) % pool.length]);
+      for (var i = 0; i < n; i++) out.push(pool[(i + w) % pool.length]);
       if (w >= 2 && w <= 6) { out[n - 1] = pool[pool.length - 1]; out[n - 2] = pool[pool.length - 1]; }
       return out;
     }
@@ -5790,10 +5790,10 @@
       var st = { range: b.range, dmg: b.dmg, rate: b.rate, splash: b.splash || 0, slowF: 0.55, slowDur: 1.2, pierce: tw.type === 'choir' };
       if (tw.branch) {
         for (var lv = 0; lv < tw.level; lv++) {
-          if (tw.type === 'bell') { if (tw.branch === 'A') st.dmg *= 1.8; else st.rate *= 0.62; }
+          if (tw.type === 'bell') { if (tw.branch === 'A') st.dmg *= 1.55; else st.rate *= 0.66; }
           else if (tw.type === 'candle') { if (tw.branch === 'A') st.dmg *= 1.9; else st.range *= 1.35; }
-          else if (tw.type === 'font') { if (tw.branch === 'A') { st.splash += 22; st.dmg *= 1.5; } else { st.slowF = Math.max(0.25, st.slowF - 0.18); st.slowDur += 0.8; st.dmg *= 1.25; } }
-          else if (tw.type === 'choir') { if (tw.branch === 'A') st.dmg *= 1.8; else { st.range *= 1.3; st.rate *= 0.85; } }
+          else if (tw.type === 'font') { if (tw.branch === 'A') { st.splash += 12; st.dmg *= 1.35; } else { st.slowF = Math.max(0.25, st.slowF - 0.18); st.slowDur += 0.8; st.dmg *= 1.25; } }
+          else if (tw.type === 'choir') { if (tw.branch === 'A') st.dmg *= 1.6; else { st.range *= 1.3; st.rate *= 0.85; } }
         }
         if (tw.type === 'bell' && tw.branch === 'A' && tw.level >= 2) st.range *= 1.1;
         if (tw.type === 'bell' && tw.branch === 'B' && tw.level >= 2) st.dmg *= 1.3;
@@ -5837,7 +5837,7 @@
     }
     function spawnSin(type, dist) {
       var d = DEF_SINS[type];
-      var hp = Math.round(d.hp * hpMult * (1 + (wave - 1) * 0.22));
+      var hp = Math.round(d.hp * hpMult * (1 + (wave - 1) * 0.25));
       sins.push({ type: type, hp: hp, maxHp: hp, dist: dist || 0, slowT: 0, slowF: 1, sinceHit: 9, dead: false });
     }
     function hurt(s, dmg, pierce) {
@@ -5984,7 +5984,10 @@
               var vp = posAt(vic.dist);
               if (Math.hypot(vp.x - tp.x, vp.y - tp.y) <= pr.splash) {
                 if (pr.font) { vic.slowT = pr.slowDur; vic.slowF = pr.slowF; }
-                hurt(vic, pr.dmg, pr.pierce);
+                // The sin struck takes the full dose; neighbours caught
+                // in the splash take half, so density alone cannot carry
+                // a font the way it did when every splash landed whole.
+                hurt(vic, vic === pr.target ? pr.dmg : pr.dmg * 0.5, pr.pierce);
               }
             });
           } else hurt(pr.target, pr.dmg, pr.pierce);
@@ -6054,6 +6057,9 @@
         var r = s.type === 'imp' ? 8 : s.type === 'gluttony' ? 14 : 11;
         ctx.fillStyle = d.color;
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+        // Hit flash: a struck sin blinks white for a beat, so every hit
+        // reads even in a dense wave (sinceHit already tracks it).
+        if (s.sinceHit < 0.09) { ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill(); }
         if (s.type === 'pride') { ctx.strokeStyle = '#d9d9d9'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(p.x, p.y, r + 2, 0, Math.PI * 2); ctx.stroke(); }
         if (s.type === 'lust') { ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, r - 3, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke(); }
         ctx.fillStyle = '#fff'; ctx.font = 'bold ' + (r >= 11 ? 11 : 9) + 'px Georgia'; ctx.textAlign = 'center';
@@ -6144,7 +6150,7 @@
     null,
     { faith: 20 },
     { faith: 35, wisdom: 25 },
-    { charity: 40, wisdom: 35 },
+    { faith: 45, charity: 40, wisdom: 35 },
     { faith: 55, wisdom: 55, charity: 55 },
     { faith: 70, wisdom: 70, charity: 70, rep: 30 }
   ];
@@ -6211,7 +6217,7 @@
       var ft = tierOf(faith), wt = tierOf(wisdom), ct = tierOf(charity);
       return [
         { place: 'Chapel', name: ['Pray', 'Morning Prayer', 'Day of Retreat'][ft], cost: ft === 2 ? 3 : 2,
-          gain: 'Faith +' + [3, 4, 6][ft] + ', a little breath back',
+          gain: 'Faith +' + [3, 4, 6][ft] + (ft >= 1 ? ', a little breath back' : ''),
           flavor: ['A quiet hour in the chapel. The candles do the talking.', 'Morning Prayer with the psalms, sung slowly and meant.', 'A whole day of retreat. He comes back quieter, and stronger.'][ft] },
         { place: 'Library', name: ['Study', 'Read', 'Research & Write'][wt], cost: wt === 2 ? 3 : 2,
           gain: 'Wisdom +' + [3, 4, 6][wt] + (wt === 2 ? ', a few coins for the writing' : ''),
@@ -6246,7 +6252,10 @@
       return s;
     }
     function scoreNow() {
-      return Math.max(0, Math.round(faith + wisdom + charity + rep + Math.floor(coins / 5) + rank * 100 - 2 * day));
+      // Virtue past the bishop's measure does not pile up points: each
+      // stat counts to 70, Reputation to 50 and coins to 100, so a long
+      // grind cannot outscore a swift, balanced walk. Days cost 3 each.
+      return Math.max(0, Math.round(Math.min(faith, 70) + Math.min(wisdom, 70) + Math.min(charity, 70) + Math.min(rep, 50) + Math.floor(Math.min(coins, 100) / 5) + rank * 100 - 3 * day));
     }
     function renderStats() {
       stats.innerHTML = '<span>Day <b>' + Math.min(day, dayLimit) + '</b> of ' + dayLimit + '</span>' +
@@ -6335,8 +6344,11 @@
       if (i === 0) {
         var ft = tierOf(faith);
         faith = clamp(faith + [3, 4, 6][ft], 0, 100);
-        // The Faith perk: prayer gives a little of the day back.
-        energy = Math.min(maxEnergy, energy + 1);
+        // The Faith perk, earned as the action grows up: from Morning
+        // Prayer on (Faith 25+), prayer gives a little of the day back.
+        // Plain Pray costs the full morning like everything else, so
+        // the first promotion can no longer land before the first rest.
+        if (ft >= 1) energy = Math.min(maxEnergy, energy + 1);
       } else if (i === 1) {
         var wt = tierOf(wisdom);
         wisdom = clamp(wisdom + [3, 4, 6][wt], 0, 100);
@@ -6402,7 +6414,7 @@
       ledgerEntry('<b>Day 1:</b> The path begins. Pray, study, serve and work \u2014 and mind the coins, for rising costs a little.');
       showDay();
     }
-    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One stick figure, one calling. Each day, spend his energy at the chapel, the library, the parish hall or in the town, and rise from Seminarian to Bishop before the days run out. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides \u2014 no single road gets him there. Score is his three stats, plus Reputation, a little for his coins, and 100 for every rank, less 2 for every day taken. ' + gameMark('pilgrim') + '</p>' +
+    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One stick figure, one calling. Each day, spend his energy at the chapel, the library, the parish hall or in the town, and rise from Seminarian to Bishop before the days run out. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides \u2014 no single road gets him there. Score counts each virtue up to the measure a bishop needs, Reputation up to 50, a little for his coins, and 100 for every rank, less 3 for every day taken, so a swift balanced walk outscores a long grind. ' + gameMark('pilgrim') + '</p>' +
       diffPickerHtml('pilgrim', diff) +
       '<button type="button" class="big-btn press" id="pilgrim-start">Begin the path</button>' +
       kbdHint('Keyboard: Space or Enter begins the path \u00b7 1 to 4 chooses a place.');
