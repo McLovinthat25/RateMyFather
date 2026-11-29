@@ -3200,6 +3200,7 @@
     }
     applyCrossDiff();
     var riverT = 0; // grace in the water: a mistimed step is recoverable for 0.6s
+    var walker = null; // Easter egg: on a rare run, a robed figure walks on the water (see startGame)
     function buildLevel() {
       cars = [];
       LANE_Y.forEach(function (y, i) {
@@ -3247,6 +3248,15 @@
       parishSubmitted['cross'] = false;
       px = GAME_W / 2; py = GAME_H - 18; lives = livesStart; score = 0; level = 1; bellT = bellStart;
       bestPy = GAME_H - 18; riverT = 0; moveCd = 0; // bestPy gates the +10 forward-progress score; it must reset every game
+      // Easter egg, rolled once per run before anything else draws on
+      // the random stream: roughly one run in twelve, a quiet figure
+      // walks on the water from one bank to the other. Purely visual —
+      // he is never read by the collision, scoring, or riding code.
+      walker = null;
+      if (Math.random() < 1 / 12) {
+        var wdir = Math.random() < 0.5 ? 1 : -1;
+        walker = { x: wdir > 0 ? -24 : GAME_W + 24, dir: wdir, y: 84, speed: 34 };
+      }
       buildLevel(); state = 'playing'; api.hideOverlay(); updateHud();
     }
     function resetSpot() { px = GAME_W / 2; py = GAME_H - 18; bestPy = GAME_H - 18; moveCd = 0; riverT = 0; doorWarned = false; }
@@ -3335,6 +3345,35 @@
         }
         ctx.globalAlpha = 1;
       });
+      // The water walker, on the rare runs he comes: a small robed
+      // figure with a soft glow, crossing on the surface of the middle
+      // row. Drawn over the floats but under Father, so he can never
+      // hide the player at a moment that matters.
+      if (walker) {
+        var wx = walker.x, wy = walker.y + 8 + Math.sin(performance.now() / 600) * 0.8;
+        var glow = ctx.createRadialGradient(wx, wy - 12, 2, wx, wy - 12, 26);
+        glow.addColorStop(0, 'rgba(255,232,170,0.55)');
+        glow.addColorStop(1, 'rgba(255,232,170,0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath(); ctx.arc(wx, wy - 12, 26, 0, Math.PI * 2); ctx.fill();
+        // A faint ripple where his feet meet the water
+        ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(wx, wy + 1, 10, 3, 0, 0, Math.PI * 2); ctx.stroke();
+        // The robe: a plain cream taper with a gold sash
+        ctx.fillStyle = '#fffdf7';
+        ctx.beginPath();
+        ctx.moveTo(wx, wy - 26);
+        ctx.lineTo(wx + 6, wy);
+        ctx.lineTo(wx - 6, wy);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(wx - 3.5, wy - 13); ctx.lineTo(wx + 3.5, wy - 15); ctx.stroke();
+        // Head, with dark hair over the top
+        ctx.fillStyle = '#e8c39a';
+        ctx.beginPath(); ctx.arc(wx, wy - 29, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#5a4028';
+        ctx.beginPath(); ctx.arc(wx, wy - 30.5, 4.5, Math.PI, Math.PI * 2); ctx.fill();
+      }
       // Road lanes
       ctx.fillStyle = '#33261a'; ctx.fillRect(0, LANE_Y[4] - 14, GAME_W, LANE_Y[0] - LANE_Y[4] + 28);
       ctx.strokeStyle = 'rgba(251,247,239,0.5)'; ctx.setLineDash([10, 10]);
@@ -3429,6 +3468,12 @@
           }
         }
       });
+      // The water walker crosses at his own steady pace, in his own
+      // world: nothing in the game reads him, and he reads nothing.
+      if (walker) {
+        walker.x += walker.dir * walker.speed * dt;
+        if (walker.x < -40 || walker.x > GAME_W + 40) walker = null;
+      }
       // Ride a log or turtle. A mistimed step into the water is recoverable
       // for a beat: the player can step back to the road or onto a float
       // before the river takes a life, instead of dying on one bad step.
@@ -6393,14 +6438,21 @@
           coins += gift;
           morning = 'A gift at the door before Mass: ' + gift + ' coins from a family he once fed, with a note that just says thank you.';
         } else if (Math.random() < 0.30) {
-          var ev = randInt(0, 6);
-          if (ev === 0) { coins += 6; morning = 'A visitor passing through left 6 coins for the poor box \u2014 and a kind word for the man who keeps it.'; }
-          else if (ev === 1) { rep = clamp(rep + 2, 0, 100); morning = 'A note of thanks arrived from the next town over. Word of his service is travelling. Reputation +2.'; }
-          else if (ev === 2) { charity = clamp(charity + 2, 0, 100); morning = 'Before breakfast, a neighbour needed help with a flooded kitchen. He went. Charity +2.'; }
-          else if (ev === 3) { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A letter from an old teacher, full of hard questions. He read it twice. Wisdom +1.'; }
-          else if (ev === 4) { faith = clamp(faith + 2, 0, 100); morning = 'A parishioner asked him to sit with her mother and say the rosary. He stayed an hour. Faith +2.'; }
-          else if (ev === 5) { coins += 5; morning = 'The choir\u2019s bake sale did well, and a slice of the takings found its way to his purse. Coins +5.'; }
-          else { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A travelling friar stopped for the night and argued cheerfully about Aquinas until late. Wisdom +1.'; }
+          // Easter egg, far rarer than any ordinary morning: most runs
+          // never see it, and it pays no more than the rosary does.
+          if (Math.random() < 0.04) {
+            faith = clamp(faith + 2, 0, 100);
+            morning = 'At dawn he went down to the lake for water and stopped still: a calm figure was walking on the water, unhurried, as if the lake were a road. He told no one at breakfast. Faith +2.';
+          } else {
+            var ev = randInt(0, 6);
+            if (ev === 0) { coins += 6; morning = 'A visitor passing through left 6 coins for the poor box \u2014 and a kind word for the man who keeps it.'; }
+            else if (ev === 1) { rep = clamp(rep + 2, 0, 100); morning = 'A note of thanks arrived from the next town over. Word of his service is travelling. Reputation +2.'; }
+            else if (ev === 2) { charity = clamp(charity + 2, 0, 100); morning = 'Before breakfast, a neighbour needed help with a flooded kitchen. He went. Charity +2.'; }
+            else if (ev === 3) { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A letter from an old teacher, full of hard questions. He read it twice. Wisdom +1.'; }
+            else if (ev === 4) { faith = clamp(faith + 2, 0, 100); morning = 'A parishioner asked him to sit with her mother and say the rosary. He stayed an hour. Faith +2.'; }
+            else if (ev === 5) { coins += 5; morning = 'The choir\u2019s bake sale did well, and a slice of the takings found its way to his purse. Coins +5.'; }
+            else { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A travelling friar stopped for the night and argued cheerfully about Aquinas until late. Wisdom +1.'; }
+          }
         }
       }
       note = morning;
