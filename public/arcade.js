@@ -6393,11 +6393,14 @@
           coins += gift;
           morning = 'A gift at the door before Mass: ' + gift + ' coins from a family he once fed, with a note that just says thank you.';
         } else if (Math.random() < 0.30) {
-          var ev = randInt(0, 3);
+          var ev = randInt(0, 6);
           if (ev === 0) { coins += 6; morning = 'A visitor passing through left 6 coins for the poor box \u2014 and a kind word for the man who keeps it.'; }
           else if (ev === 1) { rep = clamp(rep + 2, 0, 100); morning = 'A note of thanks arrived from the next town over. Word of his service is travelling. Reputation +2.'; }
           else if (ev === 2) { charity = clamp(charity + 2, 0, 100); morning = 'Before breakfast, a neighbour needed help with a flooded kitchen. He went. Charity +2.'; }
-          else { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A letter from an old teacher, full of hard questions. He read it twice. Wisdom +1.'; }
+          else if (ev === 3) { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A letter from an old teacher, full of hard questions. He read it twice. Wisdom +1.'; }
+          else if (ev === 4) { faith = clamp(faith + 2, 0, 100); morning = 'A parishioner asked him to sit with her mother and say the rosary. He stayed an hour. Faith +2.'; }
+          else if (ev === 5) { coins += 5; morning = 'The choir\u2019s bake sale did well, and a slice of the takings found its way to his purse. Coins +5.'; }
+          else { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A travelling friar stopped for the night and argued cheerfully about Aquinas until late. Wisdom +1.'; }
         }
       }
       note = morning;
