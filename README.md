@@ -1,6 +1,6 @@
 # RateMyFather
 
-Anonymous, opinion-based ratings of Catholic priests: pace of play (speed only),
+Anonymous, opinion-based ratings of Catholic priests: pace of Mass (speed only),
 homily performance, and likability. Built fresh for deployment. No ratings are
 invented and no reviews are seeded.
 

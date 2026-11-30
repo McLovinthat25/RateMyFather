@@ -1210,3 +1210,52 @@ h3 { font-size:var(--size-h3); line-height:1.4; }
 .pilgrim-ledger { max-width:560px; margin:12px auto 0; font-size:0.92rem; max-height:220px; overflow-y:auto; }
 .pilgrim-entry { border-bottom:1px solid var(--border); padding:5px 8px; text-align:left; }
 .pilgrim-nums { color:var(--dim); }
+
+/* ---------- UX improvement pass (Nov 30, 2026) ----------
+   Sort control on browse, star radio inputs on the review form, form
+   step headings, verification badges, the profile rating distribution,
+   and the unrated-card distinction. All colors come from the site
+   variables, so dark mode follows automatically. */
+.sort-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.sort-row label { margin:0; font-size:14px; font-weight:600; }
+.sort-row select { padding:10px 12px; min-height:44px; border:1px solid var(--border);
+  border-radius:var(--radius); background:var(--surface); color:var(--text); font-size:15px; }
+
+.badge-verified { background:transparent; color:var(--green); border:1px solid var(--green); }
+.badge-historical { background:var(--surface-alt); color:var(--dim); border:1px solid var(--border); }
+
+.priest-card--unrated .priest-name { color:var(--text); }
+.priest-card--unrated { background:var(--surface-alt); }
+
+.form-step { margin:26px 0 4px; font-size:13px; font-weight:700; letter-spacing:0.08em;
+  text-transform:uppercase; color:var(--accent); }
+.form-step:first-of-type { margin-top:8px; }
+
+.star-field { border:1px solid var(--border); border-radius:var(--radius);
+  padding:12px 14px 6px; margin:14px 0 0; }
+.star-field legend { font-weight:700; font-size:15px; padding:0 6px; }
+.star-field legend .small { font-weight:400; }
+.star-input { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.rate-form .star-opt { display:inline-flex; margin:0; cursor:pointer; }
+.star-opt input { position:absolute; opacity:0; width:1px; height:1px; }
+.star-opt .star-glyph { font-size:30px; line-height:1; color:var(--border);
+  padding:6px 4px; transition:color 0.12s ease; }
+.star-opt .star-num { font-size:12px; color:var(--dim); align-self:flex-end; padding-bottom:8px; margin-left:-4px; }
+.star-opt.filled .star-glyph { color:var(--gold); }
+.star-opt input:focus-visible ~ .star-glyph { outline:2px solid var(--accent); outline-offset:2px; border-radius:4px; }
+.star-opt input:checked ~ .star-glyph { color:var(--gold); }
+.star-none { border:1px solid var(--border); border-radius:999px; padding:8px 14px; min-height:44px;
+  align-items:center; background:var(--surface); }
+.star-none .star-none-text { font-size:14px; font-weight:600; color:var(--dim); }
+.star-none input:checked ~ .star-none-text { color:var(--accent); }
+.star-none:has(input:checked) { border-color:var(--accent); background:var(--accent-soft); }
+.star-none input:focus-visible ~ .star-none-text { outline:2px solid var(--accent); outline-offset:2px; }
+.rate-form .star-field p { margin:8px 0; }
+@media (pointer:coarse) { .star-opt .star-glyph { font-size:34px; padding:8px 6px; } }
+
+.dist { margin-top:18px; max-width:520px; }
+.dist-title { font-weight:700; font-size:14px; margin:0 0 8px; }
+.dist-row { display:flex; align-items:center; gap:10px; margin:5px 0; font-size:13px; }
+.dist-star { flex:none; width:34px; color:var(--gold); font-weight:700; }
+.dist-row .bar-track { flex:1; }
+.dist-n { flex:none; color:var(--dim); min-width:74px; }

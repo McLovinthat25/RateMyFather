@@ -226,7 +226,7 @@ async function statsFor(ids) {
 function avgLine(st) {
   if (!st || !st.n) return `<span class="unrated">Not rated yet</span>`;
   const caveat = st.n === 1 ? `<span class="caveat">Based on a single review.</span>` : '';
-  return `<span class="scores">Pace ${fmtAvg(st.pace)} &middot; Homily ${fmtAvg(st.homily)} &middot; Likability ${fmtAvg(st.likability)} <span class="count">(${st.n} review${st.n === 1 ? '' : 's'})</span></span>${caveat}`;
+  return `<span class="scores">Pace of Mass ${fmtAvg(st.pace)} &middot; Homily ${fmtAvg(st.homily)} &middot; Likability ${fmtAvg(st.likability)} <span class="count">(${st.n} review${st.n === 1 ? '' : 's'})</span></span>${caveat}`;
 }
 // Overall average across the three categories (display only; the three
 // category averages are always shown alongside it).
@@ -247,7 +247,11 @@ function assignment(p) {
   const parts = [];
   if (p.parish) {
     const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
-    parts.push((moved ? 'Last listed 2017 at ' : 'Listed at ') + esc(p.parish));
+    // A sweep-verified active assignment is a current claim, not just a
+    // listing: say "Currently at" so it cannot be confused with the
+    // unverified 2017 listings, which stay "Listed at".
+    const verifiedCurrent = p.life_status === 'active' && p.verification_status === 'verified';
+    parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish));
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(esc(loc));
@@ -258,7 +262,8 @@ function assignmentText(p) {
   const parts = [];
   if (p.parish) {
     const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
-    parts.push((moved ? 'Last listed 2017 at ' : 'Listed at ') + p.parish);
+    const verifiedCurrent = p.life_status === 'active' && p.verification_status === 'verified';
+    parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish);
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(loc);
@@ -295,6 +300,32 @@ function lifeStatusHtml(p) {
       return '';
   }
 }
+// Verification display, built only from the sweep columns actually stored
+// on the row (verification_status, verification_source). There is no
+// per-priest verified-date column in the data, so no verification date is
+// ever shown; where a source string is stored it is quoted verbatim.
+// Returns a header badge (or '') and a fact-list row (or '').
+function verificationHtml(p) {
+  const vs = p.verification_status || '';
+  const src = p.verification_source ? esc(p.verification_source) : '';
+  const srcRow = src ? `<div><dt>Verification source</dt><dd class="small">${src}</dd></div>` : '';
+  if (vs === 'verified' && p.life_status === 'active') {
+    return {
+      badge: '<span class="badge badge-verified">Assignment verified</span>',
+      fact: `<div><dt>Listing status</dt><dd>Verified current assignment</dd></div>${srcRow}`,
+    };
+  }
+  if (vs === 'verified') {
+    return { badge: '', fact: `<div><dt>Listing status</dt><dd>Status verified in the site&rsquo;s directory review</dd></div>${srcRow}` };
+  }
+  if (vs === 'verified_2017_only') {
+    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>Retired per the 2017 directory only; not independently confirmed</dd></div>' };
+  }
+  if (vs === 'unknown') {
+    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>Checked in the site&rsquo;s directory review; the current assignment could not be confirmed, so the assignment shown is the 2017 listing</dd></div>' };
+  }
+  return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>2017 Official Catholic Directory listing; not yet independently verified</dd></div>' };
+}
 // Save button for priest cards and profiles. Saved priests live in
 // localStorage only (public/saved.js): no account, nothing leaves the
 // browser. The button sits beside the card link, never inside it.
@@ -306,7 +337,7 @@ function priestCard(p, st) {
   const scoreBox = avg == null
     ? `<span class="score-box unrated">Not yet rated</span>`
     : `<span class="score-box"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
-  return `<div class="card card--ruled card-lift priest-card">
+  return `<div class="card card--ruled card-lift priest-card${avg == null ? ' priest-card--unrated' : ''}">
     <a class="priest-link" href="/priest/${p.id}" title="${esc(p.name)} — ${esc(assignmentText(p))}">
     ${scoreBox}
     <span class="priest-main">
@@ -516,7 +547,7 @@ function dailyVerse() {
 }
 
 function layout(title, body, extraHead = '') {
-  const description = 'Anonymous ratings of Catholic priests on pace, homily, and likability. Searchable by name, parish, city, state, or diocese.';
+  const description = 'Anonymous ratings of Catholic priests on pace of Mass, homily, and likability. Searchable by name, parish, city, state, ZIP, or diocese.';
   // Per-request CSP nonce (audit F-02, Iteration 2), carried from the
   // header middleware via AsyncLocalStorage. Every inline script on the
   // page carries it; without it the enforcing CSP blocks the script.
@@ -1184,10 +1215,10 @@ app.get('/', async (req, res) => {
         <div class="hero-copy">
           <p class="hero-kicker">Catholic priest ratings</p>
           <h1>Find your Father.<br><span class="accent">Rate your Mass.</span></h1>
-          <p class="tagline">Anonymous ratings of pace, homily, and likability, from the pews.</p>
+          <p class="tagline">Anonymous ratings of pace of Mass, homily, and likability, from the pews.</p>
           <form action="/browse" method="get" class="hero-search">
             <div class="search">
-              <span class="search-field">${searchIcon}<input name="q" placeholder="Search by name, parish, or city" aria-label="Search by name, parish, or city" enterkeyhint="search"></span>
+              <span class="search-field">${searchIcon}<input name="q" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
               <button type="submit">Search</button>
             </div>
           </form>
@@ -1213,7 +1244,7 @@ app.get('/', async (req, res) => {
     <p class="lede">Category lists show rated priests only, sorted by that category average, highest first, with review counts always shown.</p>
     </div>
     <div class="cat-grid">
-      <div class="cat-card card--ruled card-lift"><h3>Quick Mass</h3><p>Priests whose Sunday Mass moves briskly, ranked by pace. Pace is speed only, never a quality grade.</p><a href="/browse?filter=quick">Browse Quick Mass &rsaquo;</a></div>
+      <div class="cat-card card--ruled card-lift"><h3>Quick Mass</h3><p>Priests whose Sunday Mass moves briskly, ranked by pace of Mass. Pace of Mass is speed only, never a quality grade.</p><a href="/browse?filter=quick">Browse Quick Mass &rsaquo;</a></div>
       <div class="cat-card card--ruled card-lift"><h3>Great homily</h3><p>Preaching worth sitting still for, ranked by homily, highest first.</p><a href="/browse?filter=homily">Browse great homilies &rsaquo;</a></div>
       <div class="cat-card card--ruled card-lift"><h3>Lovable priest</h3><p>Priests people would cross town to see, ranked by likability.</p><a href="/browse?filter=lovable">Browse lovable priests &rsaquo;</a></div>
     </div>
@@ -1370,7 +1401,7 @@ async function placeOptions(state, city, diocese) {
     const { rows: stRows } = await pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`);
     stateOpts += stRows.map((r) => `<option value="${esc(r.state)}"${r.state === st ? ' selected' : ''}>${esc(stateName(r.state))}</option>`).join('');
     if (st) {
-      const { rows: cRows } = await pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 200`, [st]);
+      const { rows: cRows } = await pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [st]);
       cityOpts += cRows.map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
       const { rows: dRows } = await pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [st]);
       dioceseOpts += dRows.map((r) => `<option value="${esc(r.diocese_code)}"${r.diocese_code === (diocese || '').toUpperCase() ? ' selected' : ''}>${esc(dioceseName(r.diocese_code))}</option>`).join('');
@@ -1397,7 +1428,7 @@ app.get('/api/places/cities', async (req, res) => {
   const state = String(req.query.state || '').toUpperCase();
   if (!state) return res.json([]);
   try {
-    const { rows } = await pool.query(`SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY n DESC, city LIMIT 200`, [state]);
+    const { rows } = await pool.query(`SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY n DESC, city LIMIT 2000`, [state]);
     res.json(rows);
   } catch (e) { res.json([]); }
 });
@@ -1405,7 +1436,7 @@ app.get('/api/places/dioceses', async (req, res) => {
   const state = String(req.query.state || '').toUpperCase();
   if (!state) return res.json([]);
   try {
-    const { rows } = await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC, diocese_code LIMIT 200`, [state]);
+    const { rows } = await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC, diocese_code LIMIT 2000`, [state]);
     res.json(rows.map((r) => ({ code: r.diocese_code, name: dioceseName(r.diocese_code), n: r.n })));
   } catch (e) { res.json([]); }
 });
@@ -1421,7 +1452,7 @@ app.get('/api/places/dioceses', async (req, res) => {
 // is collected or stored: the parish name, city, state and the score are
 // all that is kept. A player who never sets a home parish plays exactly
 // as before, and scores are never submitted.
-const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'flee', 'cross', 'pastor', 'trivia'];
+const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'flee', 'cross', 'pastor', 'defence', 'pilgrim', 'trivia'];
 function parishKey(parish, city, state) {
   return [parish, city, state].map((s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()).join('|');
 }
@@ -1806,10 +1837,16 @@ function qualifyPriestFragment(w) {
     .replace(/\buser_added\b/g, 'p.user_added')
     .replace(/\bzip\b/g, 'p.zip');
 }
-const FILTER_LABELS = { quick: 'Quick Mass (pace)', homily: 'Great homily', lovable: 'Lovable priest (likability)' };
+const FILTER_LABELS = { quick: 'Quick Mass (pace of Mass)', homily: 'Great homily', lovable: 'Lovable priest (likability)' };
 
 app.get('/browse', async (req, res) => {
   const { q = '', state = '', city = '', diocese = '', region = '', zip: legacyZip = '', filter = '' } = req.query;
+  // Optional visitor-chosen ordering for the plain directory list. The
+  // category filters keep their own ranking and ignore this. Unknown
+  // values fall back to the default (best matches with a query, else
+  // name order), exactly as before sorting existed.
+  const SORTS = ['top', 'most', 'name'];
+  const sort = SORTS.includes(String(req.query.sort || '')) ? String(req.query.sort) : '';
   // Pagination: 50 priests a page. A page past the end redirects to the
   // last page instead of showing an empty list.
   const PAGE_SIZE = 50;
@@ -2052,10 +2089,25 @@ app.get('/browse', async (req, res) => {
       const csql = `SELECT COUNT(*)::int AS n FROM (${fsql.replace(/ ORDER BY.*$/, '')}) t`;
       totalCount = (await pool.query(csql, params)).rows[0].n;
     } catch (e) { console.error(e.message); }
+  } else if (sort === 'top' || sort === 'most') {
+    // Rated-first orderings: a LEFT JOIN of per-priest approved-review
+    // aggregates keeps unrated priests in the list, after the rated ones.
+    // This only orders rows; the averages are the same ones statsFor and
+    // the profile compute, and no score is created or changed here.
+    const order = sort === 'top'
+      ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.overall DESC, s.n DESC, priests.name'
+      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.overall DESC, priests.name';
+    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, (AVG(pace) + AVG(homily) + AVG(likability)) / 3 AS overall FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    let rows = [];
+    try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
+    cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
+    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${where.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
   } else {
-    let sql = relevance
-      ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${where.join(' AND ')} ORDER BY relevance DESC, name LIMIT ${PAGE_SIZE} OFFSET ${offset}`
-      : `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    let sql = sort === 'name'
+      ? `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+      : relevance
+        ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${where.join(' AND ')} ORDER BY relevance DESC, name LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+        : `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
@@ -2074,6 +2126,7 @@ app.get('/browse', async (req, res) => {
     if (diocese) parts.push(`diocese=${encodeURIComponent(diocese)}`);
     if (region) parts.push(`region=${encodeURIComponent(region)}`);
     if (FILTERS[filter]) parts.push(`filter=${encodeURIComponent(filter)}`);
+    if (sort) parts.push(`sort=${encodeURIComponent(sort)}`);
     if (p > 1) parts.push(`page=${p}`);
     return parts.length ? '/browse?' + parts.join('&') : '/browse';
   };
@@ -2090,8 +2143,9 @@ app.get('/browse', async (req, res) => {
   const lastShown = Math.min(totalCount, offset + PAGE_SIZE);
   // A one-priest page reads "Showing 3,101 of 3,101", not "3,101–3,101".
   const shownRange = firstShown === lastShown ? firstShown.toLocaleString() : `${firstShown.toLocaleString()}&ndash;${lastShown.toLocaleString()}`;
+  const sortNote = sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : '';
   const matchLine = cards.length
-    ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} priest${totalCount === 1 ? '' : 's'}${words.length ? ' &middot; best matches first' : ''}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
+    ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} priest${totalCount === 1 ? '' : 's'}${sortNote}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
     : '';
   // Pager: previous / next plus a small window of page numbers around the
   // current page, so a common search (John: 3,101 priests, 63 pages) can
@@ -2116,7 +2170,7 @@ app.get('/browse', async (req, res) => {
   }
   // The page lede: what this list is, in one line.
   const browseLede = filter === 'quick'
-    ? 'Priests whose Sunday Mass moves briskly, ranked by pace, highest first. Pace is speed only, never a quality grade.'
+    ? 'Priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade.'
     : filter === 'homily'
       ? 'Preaching worth sitting still for, ranked by homily, highest first.'
       : filter === 'lovable'
@@ -2134,6 +2188,7 @@ app.get('/browse', async (req, res) => {
     if (diocese && drop !== 'diocese') parts.push(`diocese=${encodeURIComponent(diocese)}`);
     if (region && drop !== 'region') parts.push(`region=${encodeURIComponent(region)}`);
     if (FILTERS[filter] && drop !== 'filter') parts.push(`filter=${encodeURIComponent(filter)}`);
+    if (sort) parts.push(`sort=${encodeURIComponent(sort)}`);
     return parts.length ? '/browse?' + parts.join('&amp;') : '/browse';
   };
   const chipDefs = [];
@@ -2173,7 +2228,7 @@ app.get('/browse', async (req, res) => {
     <h2>Find by place</h2>
     <p class="explainer">Pick a state, then a city, then a diocese. Type in any box to search the list.</p>
     ${placeFiltersHtml(placeOpts, state, city, diocese, true)}
-    ${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}${FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : ''}
+    ${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}${FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : ''}${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}
     <p class="section-more"><button type="submit" class="btn btn--gold btn-pill press">Browse priests</button></p>
     </div>
   </form>`;
@@ -2193,11 +2248,20 @@ app.get('/browse', async (req, res) => {
     </div>
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
-        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, or city" aria-label="Search by name, parish, or city" enterkeyhint="search"></span>
+        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
         ${filterHidden}${placeHidden}
         <button type="submit">Search</button>
       </div>
+      ${FILTERS[filter] ? '' : `<div class="sort-row"><label for="browse-sort">Sort by</label>
+      <select id="browse-sort" name="sort">
+        <option value="">${words.length ? 'Best matches' : 'Name, A to Z'}</option>
+        <option value="name"${sort === 'name' ? ' selected' : ''}>Name, A to Z</option>
+        <option value="top"${sort === 'top' ? ' selected' : ''}>Highest rated</option>
+        <option value="most"${sort === 'most' ? ' selected' : ''}>Most reviewed</option>
+      </select>
+      <span class="small">Rated priests carry their review count on every card.</span></div>`}
     </form>
+    <script${cspNonceAttr()}>(function(){var s=document.getElementById('browse-sort');if(s)s.addEventListener('change',function(){s.form.submit();});})();</script>
     ${chipsHtml}${regionLinks}${note}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
     <div class="cards">${body}</div>${pagerHtml}${placeSection}`));
@@ -2308,7 +2372,7 @@ app.get('/priest/:id', async (req, res) => {
     const date = r.created_at ? new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     return `<article class="review card--ruled">
     <div class="review-head"><span class="review-score">${ravg.toFixed(1)} out of 5</span>${starsHtml(ravg)}<span class="review-date">${date}${r.mass_context ? ` &middot; ${esc(r.mass_context)}` : ''}</span></div>
-    <p class="review-cats">Pace <strong>${r.pace}</strong> <span class="small">${esc(anchorLabel('pace', r.pace))}</span> &middot; Homily <strong>${r.homily}</strong> <span class="small">${esc(anchorLabel('homily', r.homily))}</span> &middot; Likability <strong>${r.likability}</strong> <span class="small">${esc(anchorLabel('likability', r.likability))}</span></p>
+    <p class="review-cats">Pace of Mass <strong>${r.pace}</strong> <span class="small">${esc(anchorLabel('pace', r.pace))}</span> &middot; Homily <strong>${r.homily}</strong> <span class="small">${esc(anchorLabel('homily', r.homily))}</span> &middot; Likability <strong>${r.likability}</strong> <span class="small">${esc(anchorLabel('likability', r.likability))}</span></p>
     ${r.church_beauty ? `<p class="review-church">Church beauty: <strong>${r.church_beauty} out of 5</strong> <span class="small">${esc(anchorLabel('church_beauty', r.church_beauty))} (the building, not the priest)</span></p>` : ''}
     ${r.attendance_duration ? `<p class="review-attendance">Attending this parish / knows this priest: <strong>${esc(r.attendance_duration)}</strong></p>` : ''}
     ${r.body ? `<p class="review-body">${esc(r.body)}</p>` : '<p class="review-body small">Star-only review (no written comment).</p>'}
@@ -2321,7 +2385,7 @@ app.get('/priest/:id', async (req, res) => {
     : `<span class="score-box-lg"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
   const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}</span><span class="bar-track"><span class="bar-fill" style="width:${(Number(v) / 5 * 100).toFixed(0)}%"></span></span><span class="bar-value">${fmtAvg(v)}</span><span class="small">${esc(anchorLabelForAvg(key, v))}</span></div>`;
   const barsHtml = st && st.n
-    ? bar('Pace', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Likability', 'likability', st.likability)
+    ? bar('Pace of Mass', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Likability', 'likability', st.likability)
     : '';
   // Editorial facts for the profile header: diocese, ordination year as
   // listed, and where the profile comes from. The parish and city stay in
@@ -2331,6 +2395,40 @@ app.get('/priest/:id', async (req, res) => {
   if (p.diocese_code) factRows.push(`<div><dt>Diocese</dt><dd>${esc(dioceseName(p.diocese_code))} (${esc(p.diocese_code)})</dd></div>`);
   if (p.ordination_year) factRows.push(`<div><dt>Ordination year</dt><dd>${esc(p.ordination_year)} (as listed)</dd></div>`);
   factRows.push(`<div><dt>Source</dt><dd>${p.user_added ? 'User-added profile' : '2017 Official Catholic Directory'}</dd></div>`);
+  // Verification status from the sweep columns (user-added profiles have
+  // no sweep row, so they get no verification claim at all).
+  const verif = p.user_added ? { badge: '', fact: '' } : verificationHtml(p);
+  if (verif.fact) factRows.push(verif.fact);
+  // Rating distribution: how the published reviews' overall scores spread
+  // across the five stars. Shown only once there are enough reviews for a
+  // spread to mean anything; the per-review overall is the same mean of
+  // the three categories used everywhere else, rounded to the nearest
+  // star for display only. No score calculation changes.
+  let distHtml = '';
+  if (st && st.n >= 3) {
+    try {
+      const dist = (await pool.query(
+        `SELECT ROUND((pace + homily + likability) / 3.0)::int AS stars, COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND status='approved' GROUP BY 1`, [p.id])).rows;
+      const byStar = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+      for (const r of dist) if (byStar[r.stars] !== undefined) byStar[r.stars] = r.n;
+      const rowsHtml = [5, 4, 3, 2, 1].map((s) => {
+        const n = byStar[s];
+        const pct = st.n ? Math.round((n / st.n) * 100) : 0;
+        return `<div class="dist-row"><span class="dist-star">${s} &#9733;</span><span class="bar-track"><span class="bar-fill" style="width:${pct}%"></span></span><span class="dist-n">${n} review${n === 1 ? '' : 's'}</span></div>`;
+      }).join('');
+      distHtml = `<div class="dist"><p class="dist-title">How the ${st.n} reviews break down</p>${rowsHtml}</div>`;
+    } catch (e) { console.error('distribution query failed', e.message); }
+  }
+  // One star-rating control: five radio inputs styled as stars (review.js
+  // paints the chosen stars and fills the anchor line under the group with
+  // what the chosen star means). Field names and values are exactly what
+  // the POST handler has always read, so submission behavior is unchanged.
+  const starGroup = (name, legend, sub, prompt, required) => `<fieldset class="star-field"><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
+      <div class="star-input" data-star-group="${name}">
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="${name}" value="${v}"${required ? ' required' : ''}><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+      </div>
+      <p class="small" data-anchor="${name}">${prompt}</p>
+      </fieldset>`;
   // Priests who are not currently serving cannot be rated: the profile
   // shows the status notice instead of the form.
   const rateSection = INACTIVE_LIFE_SET.has(p.life_status)
@@ -2339,33 +2437,29 @@ app.get('/priest/:id', async (req, res) => {
     <div class="section-head">
       <p class="eyebrow">Your turn</p>
       <h2>Rate this priest</h2>
-      <p class="lede">Each star has a meaning, so pick the one that matches what you actually experienced. Pace is speed only, not a quality grade: a slow Mass is not a bad Mass.</p>
+      <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">
-      <p><label>Pace (speed only, not a quality grade): <select name="pace" required>
-        <option value="">Choose</option><option value="1">1: very slow, over 90 min</option><option value="2">2: slow, 75 to 90 min</option>
-        <option value="3">3: moderate, 60 to 75 min</option><option value="4">4: brisk, 45 to 60 min</option><option value="5">5: very quick, under 45 min</option></select></label></p>
-      <p class="small" data-anchor="pace">Pick a pace to see what it means.</p>
+      <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
+      ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
       <p class="small">${MASS_TIMING_NOTE}</p>
-      <p><label>Homily performance: <select name="homily" required>
-        <option value="">Choose</option><option value="1">1: lost me</option><option value="2">2: forgettable</option>
-        <option value="3">3: solid</option><option value="4">4: memorable</option><option value="5">5: shapes my week</option></select></label></p>
-      <p class="small" data-anchor="homily">Pick a homily rating to see what it means.</p>
-      <p><label>Likability: <select name="likability" required>
-        <option value="">Choose</option><option value="1">1: off-putting</option><option value="2">2: distant</option>
-        <option value="3">3: pleasant</option><option value="4">4: warm</option><option value="5">5: a real shepherd</option></select></label></p>
-      <p class="small" data-anchor="likability">Pick a likability rating to see what it means.</p>
-      <fieldset class="church-fieldset"><legend>The church building (optional)</legend>
-      <p><label>How beautiful is the church building itself? <select name="church_beauty">
-        <option value="">No rating</option><option value="1">1: run down</option><option value="2">2: modest</option>
-        <option value="3">3: pleasant</option><option value="4">4: beautiful</option><option value="5">5: stunning</option></select></label></p>
-      <p class="small" data-anchor="church_beauty">Pick a rating to see what it means.</p>
+      ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
+      ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
+      <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
+      <fieldset class="star-field church-fieldset"><legend>Church beauty <span class="small">(the building itself)</span></legend>
+      <div class="star-input" data-star-group="church_beauty">
+        <label class="star-opt star-none"><input type="radio" name="church_beauty" value="" checked><span class="star-none-text">No rating</span></label>
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="church_beauty" value="${v}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+      </div>
+      <p class="small" data-anchor="church_beauty">Optional. Pick a rating to see what it means.</p>
       <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
+      <p class="form-step">Step 3 of 4 &middot; Your visit</p>
       <p><label>How long have you attended this parish or known this priest? <select name="attendance_duration" required>
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
       <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
+      <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
       <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
-      <p class="small">Reviews are anonymous. No name or email is collected.</p>
+      <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" name="attest_age" required> I confirm I am 18 or older.</label></p>
       <p><label><input type="checkbox" name="attest_honest" required> I confirm this review is my own honest opinion.</label></p>
       <button type="submit" class="btn btn--gold">Submit review</button>
@@ -2380,6 +2474,7 @@ app.get('/priest/:id', async (req, res) => {
         <p class="profile-meta">${assignment(p)}</p>
         ${lifeStatusHtml(p)}
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
+        ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         <p>${saveBtn(p, 'Save this priest')}</p>
       </header>
       <dl class="profile-facts">${factRows.join('')}</dl>
@@ -2387,8 +2482,9 @@ app.get('/priest/:id', async (req, res) => {
       <section class="rating-summary band" aria-label="Rating summary">
         <p class="eyebrow">Ratings</p>
         <div class="score-row">${scoreBoxLg}${barsHtml ? `<div class="bars">${barsHtml}</div>` : ''}</div>
-        ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'}${st.n === 1 ? ' &mdash; a first impression, not a consensus' : ''}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
-        ${st && st.n ? '<p class="small">Pace measures speed only, not quality.</p>' : ''}
+        ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'}${st.n === 1 ? ' &mdash; a first impression, not a consensus' : st.n < 5 ? ' &mdash; still a small sample, so treat the averages as early impressions' : ''}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
+        ${distHtml}
+        ${st && st.n ? '<p class="small">Pace of Mass measures speed only, not quality.</p>' : ''}
       </section>
       ${church && church.n ? `<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score above.</p></div>` : '<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p>No church beauty ratings yet. When you review, you can rate how beautiful the building is. That rating is about the church, not the priest, and it never affects the priest\'s score.</p></div>'}
       ${massTimesHtml(p)}
@@ -2555,13 +2651,13 @@ app.get('/about', (req, res) => res.send(page('About', `<div class="prose about-
   <div class="section-head">
     <p class="eyebrow">About RateMyFather</p>
     <h1>About</h1>
-    <p class="lede">Anonymous ratings of pace, homily, and likability.</p>
+    <p class="lede">Anonymous ratings of pace of Mass, homily, and likability.</p>
   </div>
   <section class="about-section"><h2>What this is</h2>
-  <p>RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Every priest is rated on three things: pace (how quickly Mass moves), the homily, and likability. The idea is simple. If you are new to a town, travelling, or looking for a parish that fits you better, you can see what other people in the pews actually thought, and find a priest and a parish that suit you.</p></section>
+  <p>RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Every priest is rated on three things: pace of Mass (how quickly Mass moves), the homily, and likability. The idea is simple. If you are new to a town, travelling, or looking for a parish that fits you better, you can see what other people in the pews actually thought, and find a priest and a parish that suit you.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section band"><h2>How the ratings work</h2>
-  <p>Reviews are anonymous. No name or email is collected, and every rating is 1 to 5 on pace, homily, and likability only. Pace measures speed alone, not quality: a slow Mass is not a bad Mass. Every average is shown with its review count, so you can see how many people stand behind a score.</p>
+  <p>Reviews are anonymous. No name or email is collected, and every rating is 1 to 5 on pace of Mass, homily, and likability only. Pace of Mass measures speed alone, not quality: a slow Mass is not a bad Mass. Every average is shown with its review count, so you can see how many people stand behind a score.</p>
   <p>You can also rate the church building itself, from 1 (plain) to 5 (stunning). That rating is about the building, not the priest. It lives in its own box on the profile, and it never affects the priest's score, averages, or rankings. A priest is never punished because their church is not beautiful.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>Where the profiles come from</h2>
@@ -2594,14 +2690,14 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
     <p class="lede">Each rating is 1 to 5 in three categories.</p>
   </div>
   <div class="how-cats">
-    <div class="how-cat-card card--ruled"><h3>Pace</h3><p><strong>Pace measures speed only.</strong> 5 is brisk and quick, 1 is very slow. Pace is not a quality grade: a slow Mass is not a bad Mass.</p></div>
+    <div class="how-cat-card card--ruled"><h3>Pace of Mass</h3><p><strong>Pace of Mass measures speed only.</strong> 5 is brisk and quick, 1 is very slow. Pace of Mass is not a quality grade: a slow Mass is not a bad Mass.</p></div>
     <div class="how-cat-card card--ruled"><h3>Homily</h3><p><strong>Homily performance:</strong> 1 is poor, 5 is excellent.</p></div>
     <div class="how-cat-card card--ruled"><h3>Likability</h3><p><strong>Likability:</strong> 1 is not likable, 5 is very likable.</p></div>
   </div>
   <section class="how-section"><h2>What the stars mean</h2>
   <p>Each star has a plain description, the same one shown in the review form, so a reviewer picks from a real basis instead of guessing.</p>
-  <h3>Pace</h3>
-  <p>Pace times are for a Sunday Mass.</p>
+  <h3>Pace of Mass</h3>
+  <p>Pace of Mass times are for a Sunday Mass.</p>
   <ul class="anchor-list">${anchorRows('pace', true)}</ul>
   <p class="how-note">${esc(MASS_TIMING_NOTE)}</p>
   <h3>Homily</h3>
@@ -2712,7 +2808,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     userAdded: !!p.user_added,
     reviewCount: st ? st.n : 0,
     averages: st ? { pace: fmtAvg(st.pace), homily: fmtAvg(st.homily), likability: fmtAvg(st.likability) } : null,
-    ratedText: st ? `Pace ${fmtAvg(st.pace)}, homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)} (based on ${st.n} review${st.n === 1 ? '' : 's'})` : 'Not rated yet',
+    ratedText: st ? `Pace of Mass ${fmtAvg(st.pace)}, homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)} (based on ${st.n} review${st.n === 1 ? '' : 's'})` : 'Not rated yet',
   }));
   const first = cards[0];
   const text = filter
@@ -2788,9 +2884,9 @@ app.get('/owner', requireOwner, async (req, res) => {
   const act = (action, id) => `<form action="/owner/${action}/${id}" method="post" style="display:inline"><button type="submit">`;
   const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag);
   const regularReviews = pendingReviews.filter((r) => !r.abuse_flag);
-  const abuseRows = abuseFlagged.map((r) => `<li><strong class="badge" style="background:#b8452a;color:#fff">ABUSE FLAG</strong> ${esc(r.priest_name)}: Pace ${r.pace}, Homily ${r.homily}, Likability ${r.likability}${r.church_beauty ? `, Church beauty ${r.church_beauty}` : ''}${r.flag_reason ? ` &mdash; ${esc(r.flag_reason)}` : ''}${r.body ? `: ${esc(r.body)}` : ' (star-only)'}
+  const abuseRows = abuseFlagged.map((r) => `<li><strong class="badge" style="background:#b8452a;color:#fff">ABUSE FLAG</strong> ${esc(r.priest_name)}: Pace of Mass ${r.pace}, Homily ${r.homily}, Likability ${r.likability}${r.church_beauty ? `, Church beauty ${r.church_beauty}` : ''}${r.flag_reason ? ` &mdash; ${esc(r.flag_reason)}` : ''}${r.body ? `: ${esc(r.body)}` : ' (star-only)'}
     ${act('review-approve', r.id)}Approve</button></form> ${act('review-reject', r.id)}Reject</button></form> ${act('review-delete', r.id)}Delete</button></form></li>`).join('') || '<li>None</li>';
-  const reviewRows = regularReviews.map((r) => `<li>${esc(r.priest_name)}: Pace ${r.pace}, Homily ${r.homily}, Likability ${r.likability}${r.church_beauty ? `, Church beauty ${r.church_beauty}` : ''}${r.flag_reason ? ` [${esc(r.flag_reason)}]` : ''}${r.body ? `: ${esc(r.body)}` : ' (star-only)'}
+  const reviewRows = regularReviews.map((r) => `<li>${esc(r.priest_name)}: Pace of Mass ${r.pace}, Homily ${r.homily}, Likability ${r.likability}${r.church_beauty ? `, Church beauty ${r.church_beauty}` : ''}${r.flag_reason ? ` [${esc(r.flag_reason)}]` : ''}${r.body ? `: ${esc(r.body)}` : ' (star-only)'}
     ${act('review-approve', r.id)}Approve</button></form> ${act('review-reject', r.id)}Reject</button></form> ${act('review-delete', r.id)}Delete</button></form></li>`).join('') || '<li>None</li>';
   const priestRows = pendingPriests.map((p) => `<li>${esc(p.name)} (${assignment(p)})
     ${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></li>`).join('') || '<li>None</li>';

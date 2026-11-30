@@ -1,4 +1,4 @@
-// RateMyFather Arcade: eight games, vanilla canvas JS. Best scores live only in
+// RateMyFather Arcade: ten games, vanilla canvas JS. Best scores live only in
 // the visitor's browser (localStorage). Games never auto-play: every game starts
 // on a start overlay and waits for a tap or click.
 (function () {
