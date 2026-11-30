@@ -2270,7 +2270,24 @@ function anchorLabelForAvg(key, v) {
 const MASS_TIMING_NOTE = 'Typical Sunday Mass runs about 71 minutes (median), and about 7 in 10 fall between 60 and 90 minutes. The spread is roughly 14 minutes either way. Weekday Mass is shorter, about 43 minutes at the median. Figures: Catholic Index, 209,000 Masses from 3,253 US parishes, March 2026.';
 
 // ---------- profile + rating ----------
+// One review per priest per browser: profile views plant a random
+// httpOnly cookie; a hash of it is stored with each review and the
+// duplicate check refuses when either the IP+UA source hash or the
+// browser cookie hash has already reviewed the priest. The cookie
+// holds no personal information and is never used for tracking.
+function ensureSrcCookie(req, res) {
+  const m = /(?:^|;\s*)__Host-rmf_src=([^;]+)/.exec(req.headers.cookie || '');
+  if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
+  const t = crypto.randomBytes(32).toString('hex');
+  res.setHeader('Set-Cookie', `__Host-rmf_src=${t}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=31536000`);
+  return t;
+}
+function srcCookieHash(raw) {
+  return crypto.createHash('sha256').update('rmf_src:' + raw).digest('hex');
+}
+
 app.get('/priest/:id', async (req, res) => {
+  ensureSrcCookie(req, res);
   const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
   if (!rows.length) return sendErrorPage(res, 404, notFoundPage());
   const p = rows[0];
@@ -2415,6 +2432,7 @@ app.post('/priest/:id/review', async (req, res) => {
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Both attestations are required: you must confirm you are 18 or older and that the review is your own honest opinion.</p>'));
   }
   const token = sourceTokenHash(req);
+  const bHash = srcCookieHash(ensureSrcCookie(req, res));
   const screen = screenBody(body);
   if (screen.outcome === 'refuse') {
     const msg = screen.reason === 'profanity'
@@ -2423,7 +2441,7 @@ app.post('/priest/:id/review', async (req, res) => {
     return res.status(400).send(page('Review refused', `<h1>Review refused</h1><p>${msg}</p>`));
   }
   // Duplicate check: same priest, same source token (any non-rejected review).
-  const dup = await pool.query(`SELECT id FROM reviews WHERE priest_id=$1 AND source_token_hash=$2 AND status <> 'rejected' LIMIT 1`, [pid, token]);
+  const dup = await pool.query(`SELECT id FROM reviews WHERE priest_id=$1 AND status <> 'rejected' AND (source_token_hash=$2 OR browser_token_hash=$3) LIMIT 1`, [pid, token, bHash]);
   if (dup.rows.length) {
     return res.status(400).send(page('Review refused', '<h1>Review refused</h1><p>You have already submitted a review of this priest. Repeat reviews of the same priest from the same source are not accepted.</p>'));
   }
@@ -2439,9 +2457,9 @@ app.post('/priest/:id/review', async (req, res) => {
   const spike = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND created_at > NOW() - INTERVAL '24 hours'`, [pid]);
   if (spike.rows[0].n >= SPIKE_THRESHOLD) { status = 'pending'; flagReason = 'spike'; }
   const ins = await pool.query(
-    `INSERT INTO reviews (priest_id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, status, source_token_hash, abuse_flag, flag_reason)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-    [pid, pace, homily, likability, churchBeauty, massContext || null, attendance, body || null, status, token, abuseFlag, flagReason]);
+    `INSERT INTO reviews (priest_id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, status, source_token_hash, abuse_flag, flag_reason, browser_token_hash)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+    [pid, pace, homily, likability, churchBeauty, massContext || null, attendance, body || null, status, token, abuseFlag, flagReason, bHash]);
   await audit(status === 'approved' ? 'review_auto_approved' : 'review_held', 'review', ins.rows[0].id, flagReason);
   if (status === 'approved') {
     res.send(page('Review published', `<h1>Thank you</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p><a href="/priest/${pid}">Back to profile</a></p>`));
@@ -2624,6 +2642,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings, how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
   <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (IP address plus user agent). Only the hash is stored, never the raw IP address or user agent string. It is used only to refuse duplicates, enforce the hourly review limit, and detect review spikes.</li>
+  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you view a priest profile. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4, run in cookieless mode. It sets no cookies, collects no name, email, or IP address, and is used only to see which pages are visited.</li></ul>
