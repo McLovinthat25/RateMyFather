@@ -1261,7 +1261,7 @@ app.get('/', async (req, res) => {
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               (AVG(r.homily) + AVG(r.likability)) / 2 AS overall
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC LIMIT 3`);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     if (rows.length) {
       topRated = `<section class="home-section">
     <div class="section-head">
@@ -1280,7 +1280,7 @@ app.get('/', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability, MAX(r.created_at) AS latest
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY latest DESC LIMIT 3`);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY latest DESC, p.id LIMIT 3`);
     if (rows.length) {
       freshHtml = `<section class="home-section">
     <div class="section-head">
@@ -1292,6 +1292,28 @@ app.get('/', async (req, res) => {
     </section>`;
     }
   } catch (e) { console.error('fresh-from-pews query failed', e.message); }
+  // Most reviewed: the priests with the most approved reviews, count
+  // first — the homepage miniature of the directory's most-reviewed
+  // ordering (/browse?sort=most). Averages rest on the most evidence
+  // here; counts are on every card, as everywhere.
+  let mostReviewedHtml = '';
+  try {
+    const mMeans = await globalMeans();
+    const { rows } = await pool.query(
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
+       FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY COUNT(r.id) DESC, ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(mMeans))} DESC, p.id LIMIT 3`);
+    if (rows.length) {
+      mostReviewedHtml = `<section class="home-section">
+    <div class="section-head">
+    <p class="eyebrow">Most reviewed</p>
+    <h2>Most reviewed priests</h2>
+    <p class="lede">The priests with the most approved reviews, so their averages rest on the most evidence. The full list is the directory&rsquo;s <a href="/browse?sort=most">most reviewed</a> ordering.</p>
+    </div>
+    <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
+    </section>`;
+    }
+  } catch (e) { console.error('most-reviewed query failed', e.message); }
   // Be the first to rate: three states with no published reviews at all,
   // rotated by day of year so the section changes daily. One real directory
   // priest from each. Nothing here is rated; the section is an invitation.
@@ -1385,7 +1407,6 @@ app.get('/', async (req, res) => {
         </div>
       </div>
     </section>${GLASS}
-    ${verseHtml}
     ${placeSectionHtml}
     <section class="home-section band">
     <div class="section-head">
@@ -1396,6 +1417,7 @@ app.get('/', async (req, res) => {
     <ul class="regions">${regionHtml}</ul>
     <p class="section-more"><a href="/browse">Search the whole directory &rsaquo;</a> &middot; <a href="/saved">Saved priests</a></p>
     </section>
+    ${freshHtml}${mostReviewedHtml}${topRated}
     <section class="home-section">
     <div class="section-head">
     <p class="eyebrow">What matters to you</p>
@@ -1408,7 +1430,6 @@ app.get('/', async (req, res) => {
       <div class="cat-card card--ruled card-lift"><h3>Lovable priest</h3><p>Priests people would cross town to see, ranked by likability.</p><a href="/browse?filter=lovable">Browse lovable priests &rsaquo;</a></div>
     </div>
     </section>
-    ${topRated}${freshHtml}${firstHtml}
     <section class="home-section">
     <div class="section-head">
     <p class="eyebrow">How it works</p>
@@ -1428,6 +1449,7 @@ app.get('/', async (req, res) => {
     <p class="explainer">RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Free and ad free, built to help you find a Mass you love.</p>
     <p><a href="/about">Read more about RateMyFather &rsaquo;</a></p>
     </section>
+    ${firstHtml}
     <section class="home-section">
       <div class="cta-card">
         <h2>Know a priest who is not listed?</h2>
@@ -1435,6 +1457,7 @@ app.get('/', async (req, res) => {
         <p><a class="btn btn-pill press" href="/add-priest">Add a priest</a></p>
       </div>
     </section>
+    ${verseHtml}
     <section class="breather breather--feature card-lift">
       <div class="breather-text">
       <p class="eyebrow">Take a breather</p>
@@ -2298,7 +2321,7 @@ app.get('/browse', async (req, res) => {
     const col = FILTERS[filter];
     const whereP = where.map(qualifyPriestFragment);
     const relP = relevance ? qualifyPriestFragment(relevance) : null;
-    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     try {
       const frows = (await pool.query(fsql, params)).rows;
       cards = frows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
@@ -2311,8 +2334,8 @@ app.get('/browse', async (req, res) => {
     // This only orders rows; the averages are the same ones statsFor and
     // the profile compute, and no score is created or changed here.
     const order = sort === 'top'
-      ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.rank_score DESC, s.n DESC, priests.name'
-      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, priests.name';
+      ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.rank_score DESC, s.n DESC, priests.name, priests.id'
+      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, priests.name, priests.id';
     const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
@@ -2320,10 +2343,10 @@ app.get('/browse', async (req, res) => {
     try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${where.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
   } else {
     let sql = sort === 'name'
-      ? `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+      ? `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
       : relevance
-        ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${where.join(' AND ')} ORDER BY relevance DESC, name LIMIT ${PAGE_SIZE} OFFSET ${offset}`
-        : `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+        ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${where.join(' AND ')} ORDER BY relevance DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+        : `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
@@ -2386,11 +2409,11 @@ app.get('/browse', async (req, res) => {
   }
   // The page lede: what this list is, in one line.
   const browseLede = filter === 'quick'
-    ? 'Priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade.'
+    ? 'Priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
     : filter === 'homily'
-      ? 'Preaching worth sitting still for, ranked by homily, highest first.'
+      ? 'Preaching worth sitting still for, ranked by homily, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
       : filter === 'lovable'
-        ? 'Priests people would cross town to see, ranked by likability, highest first.'
+        ? 'Priests people would cross town to see, ranked by likability, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
         : 'Search by name, parish, or city. A 5-digit ZIP in the box finds priests near that area.';
   // Active filters, as removable chips: each chip links to the same search
   // minus that one filter, so a visitor can see what is narrowing the list
@@ -2822,7 +2845,6 @@ app.get('/priest/:id', async (req, res) => {
       <p class="profile-note">${DISCLAIMER}</p>
     </div>
   </article>
-  ${rateSection}
   <section class="reviews-section">
     <div class="section-head">
       <p class="eyebrow">Reviews</p>
@@ -2832,6 +2854,7 @@ app.get('/priest/:id', async (req, res) => {
     ${reviewHtml}
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
   </section>
+  ${rateSection}
   ${responsesHtml}
   ${relatedHtml}`, '<script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
 });
@@ -3051,7 +3074,7 @@ async function landingTopRated(extraWhere, params, means) {
     `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
      FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}
-     GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC LIMIT 6`, params)).rows;
+     GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 6`, params)).rows;
 }
 app.get('/place/:state/:city', async (req, res) => {
   const state = String(req.params.state || '').toUpperCase().slice(0, 2);
@@ -3421,7 +3444,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     const ratedCount = (await pool.query(
       `SELECT COUNT(DISTINCT p.id)::int AS n FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}`, params)).rows[0].n;
     const ratedRows = ratedCount ? (await pool.query(
-      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} GROUP BY p.id ORDER BY ${orderExpr} DESC, COUNT(r.id) DESC LIMIT 5`, params)).rows : [];
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} GROUP BY p.id ORDER BY ${orderExpr} DESC, COUNT(r.id) DESC, p.id LIMIT 5`, params)).rows : [];
     const sample = ratedCount ? [] : (await pool.query(
       `SELECT p.* FROM priests p WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} ORDER BY p.name LIMIT 3`, params)).rows;
     return { total, ratedCount,
@@ -3440,9 +3463,9 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     if (countOnly) {
       text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${top.p.name} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
     } else if (filter) {
-      text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts):`;
+      text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`;
     } else {
-      text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards):`;
+      text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`;
     }
     return { text, cards: toCards(d.rated) };
   }
@@ -3558,9 +3581,42 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   if (filter) {
     // Rank across ALL rated priests, not just the first 200 alphabetical rows.
     const { rows } = await pool.query(
-      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC LIMIT 5`);
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT 5`);
     priests = rows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
   } else {
+    // Comparison questions ("X vs Y", "X versus Y", "compare X and
+    // Y"): answer with the best directory match for each side and both
+    // sets of actual averages and counts, the same canonical figures
+    // every other surface shows, with the sample-size caveat stated.
+    let cmpParts = null;
+    if (/\bvs\.?\b|\bversus\b/.test(lower)) cmpParts = lower.split(/\bvs\.?\b|\bversus\b/);
+    else if (/^\s*compare\b/.test(lower)) cmpParts = lower.replace(/^\s*compare\s+/, '').split(/\s+and\s+|\s+or\s+/);
+    if (cmpParts && cmpParts.length === 2) {
+      const stopW = new Set(['who', 'is', 'are', 'better', 'best', 'worse', 'priest', 'priests', 'father', 'fathers', 'fr', 'rev', 'reverend', 'the', 'a', 'an', 'about', 'rated', 'rating', 'ratings', 'tell', 'me', 'show', 'find', 'search', 'for', 'and', 'any', 'please', 'good', 'great']);
+      const sideTerms = (s) => [...new Set(s.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3 && !stopW.has(w)))].slice(0, 5);
+      const findSide = async (s) => {
+        const t = sideTerms(s);
+        if (!t.length) return null;
+        const cond = t.map((_, i) => `name ILIKE $${i + 1}`).join(' AND ');
+        const { rows } = await pool.query(`SELECT * FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cond}) ORDER BY name LIMIT 10`, t.map((x) => `%${x}%`));
+        if (!rows.length) return null;
+        const stMap = await statsFor(rows.map((r) => r.id));
+        rows.sort((a, b) => (stMap[b.id]?.n || 0) - (stMap[a.id]?.n || 0) || a.name.localeCompare(b.name));
+        return { p: rows[0], st: stMap[rows[0].id] };
+      };
+      const sideA = await findSide(cmpParts[0]);
+      const sideB = await findSide(cmpParts[1]);
+      if (sideA || sideB) {
+        const desc = (s) => (s.st && s.st.n)
+          ? `${s.p.name}: overall ${fmtAvg(overallAvg(s.st))} out of 5 from ${s.st.n} approved review${s.st.n === 1 ? '' : 's'} (pace of Mass ${fmtAvg(s.st.pace)}, homily ${fmtAvg(s.st.homily)}, likability ${fmtAvg(s.st.likability)})`
+          : `${s.p.name}: listed in the directory, with no approved reviews yet, so there is no rating to compare`;
+        const found = [sideA, sideB].filter(Boolean);
+        const text = found.length === 1
+          ? `I could find only one of those two in the directory. ${desc(found[0])}. Averages are approved-review averages with their counts; more reviews mean a stronger basis for comparison.`
+          : `Here is how the directory has them. ${desc(sideA)}. ${desc(sideB)}. Averages are approved-review averages with their counts; more reviews mean a stronger basis for comparison, and a single review is a first impression, not a consensus.`;
+        return res.json({ text, cards: toCards(found) });
+      }
+    }
     const words = lower.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);
     const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any']);
     const terms = [...new Set(words.filter((w) => !stop.has(w)))].slice(0, 5);
@@ -3616,7 +3672,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   const cards = toCards(priests);
   const first = cards[0];
   const text = filter
-    ? `Top priests for ${FILTER_LABELS[filter]} (approved reviews only, with review counts):`
+    ? `Top priests for ${FILTER_LABELS[filter]} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`
     : (first.reviewCount === 0
       ? `${first.name} is listed but has no reviews yet: Not rated yet.`
       : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
