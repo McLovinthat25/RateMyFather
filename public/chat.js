@@ -25,6 +25,7 @@
     if (e.key === 'Escape' && !panel.hidden) { setOpen(false); toggle.focus(); }
   });
   form.addEventListener('submit', async (e) => {
+    if (typeof gtag === 'function') gtag('event', 'chat_question', { event_category: 'engagement' });
     e.preventDefault();
     const message = input.value.trim();
     if (!message) return;

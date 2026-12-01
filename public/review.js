@@ -68,10 +68,11 @@ function initReviewStars() {
 // assistive technology. A step counts as done when its questions have
 // been answered: step 1 when all three priest ratings are chosen, step
 // 2 when the church group has been touched (it is optional and starts
-// on "No rating"), step 3 when the attendance question is answered,
-// step 4 when something is written or both confirmations are ticked.
-// Nothing here changes what the form submits; it only reflects state,
-// so selections are never lost moving through the steps.
+// on "No rating"), step 3 when the visit section has been touched (the
+// attendance question is optional, so touching the section is what
+// counts), step 4 when something is written or the single confirmation
+// is ticked. Nothing here changes what the form submits; it only
+// reflects state, so selections are never lost moving through the steps.
 function initReviewProgress() {
   var bar = document.querySelector('[data-progress]');
   if (!bar) return;
@@ -86,12 +87,10 @@ function initReviewProgress() {
     var d = {};
     d[1] = ['pace', 'homily', 'likability'].every(function (n) { return !!groupVal(n); });
     d[2] = form.dataset.touchedChurch === '1';
-    var att = form.querySelector('select[name="attendance_duration"]');
-    d[3] = !!(att && att.value);
+    d[3] = form.dataset.touchedVisit === '1';
     var body = form.querySelector('textarea[name="body"]');
-    var age = form.querySelector('input[name="attest_age"]');
-    var honest = form.querySelector('input[name="attest_honest"]');
-    d[4] = !!((body && body.value.trim()) || (age && age.checked && honest && honest.checked));
+    var attest = form.querySelector('input[name="attest"]');
+    d[4] = !!((body && body.value.trim()) || (attest && attest.checked));
     return d;
   }
   function refresh() {
@@ -112,9 +111,13 @@ function initReviewProgress() {
   }
   form.addEventListener('change', function (e) {
     if (e.target && e.target.name === 'church_beauty') form.dataset.touchedChurch = '1';
+    if (e.target && (e.target.name === 'attendance_duration' || e.target.name === 'mass_context')) form.dataset.touchedVisit = '1';
     refresh();
   });
-  form.addEventListener('input', refresh);
+  form.addEventListener('input', function (e) {
+    if (e.target && e.target.name === 'mass_context') form.dataset.touchedVisit = '1';
+    refresh();
+  });
   refresh();
 }
 function initReview() {

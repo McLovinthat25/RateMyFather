@@ -713,12 +713,13 @@ function layout(title, body, extraHead = '', opts = {}) {
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${ogImage}">
   <meta name="theme-color" content="#7a1f2b">${jsonLd}
+  ${process.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(process.env.GOOGLE_SITE_VERIFICATION)}">` : ''}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>${esc(fullTitle)}</title>
   <link rel="stylesheet" href="/style.css">${extraHead}
   <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});</script>
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY"></script>
-  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body>
+  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
@@ -728,7 +729,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <footer class="wrap site-footer">${glassStrip('gs-7')}
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
   <p class="footer-tagline small">Anonymous ratings.</p>
-  <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/owner/login">Owner moderation</a><a href="/add-priest">Add a priest</a></nav>
+  <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/owner/login">Owner moderation</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p></footer>
@@ -737,7 +738,11 @@ function layout(title, body, extraHead = '', opts = {}) {
   <form id="chat-form"><input id="chat-input" name="message" placeholder="e.g. Who is rated for a quick Mass?" required>
   <button type="submit">Ask</button></form>
   <p class="small">Answers use approved-review averages with review counts only. Individual reviews are never quoted.</p></div></div>
-  <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script>
+  <div id="consent-banner" class="consent-banner" hidden>
+  <p><strong>Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
+  <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
+  </div>
+  <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script><script src="/consent.js"></script>
   <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script></body></html>`;
 }
 function page(title, inner, extraHead = '', opts = {}) { return layout(title, inner, extraHead, opts); }
@@ -2462,6 +2467,8 @@ app.get('/browse', async (req, res) => {
     else if (!zip) browseCanonical = '/browse';
   }
   const browseMeta = {
+    gaEvent: q ? 'search' : undefined,
+    gaCount: q ? totalCount : undefined,
     canonical: browseCanonical || undefined,
     description: filter
       ? `${heading} on RateMyFather: priests ranked by ${FILTERS[filter] === 'pace' ? 'pace of Mass' : FILTERS[filter]} from approved parishioner reviews, with review counts always shown.`
@@ -2689,14 +2696,13 @@ app.get('/priest/:id', async (req, res) => {
       <p class="small" data-anchor="church_beauty">Optional. Pick a rating to see what it means.</p>
       <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
       <p class="form-step">Step 3 of 4 &middot; Your visit</p>
-      <p><label>How long have you attended this parish or known this priest? <select name="attendance_duration" required>
+      <p><label>How long have you attended this parish or known this priest? (optional) <select name="attendance_duration">
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
       <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
       <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
       <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
-      <p><label><input type="checkbox" name="attest_age" required> I confirm I am 18 or older.</label></p>
-      <p><label><input type="checkbox" name="attest_honest" required> I confirm this review is my own honest opinion.</label></p>
+      <p><label><input type="checkbox" name="attest" required> I confirm I am 18 or older and this review is my own honest opinion.</label></p>
       <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
     </form>
   </section>`;
@@ -2772,11 +2778,16 @@ app.post('/priest/:id/review', async (req, res) => {
   if (![pace, homily, likability].every((v) => Number.isInteger(v) && v >= 1 && v <= 5)) {
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Each rating must be a whole number from 1 to 5.</p>'));
   }
-  if (!ATTENDANCE_OPTIONS.includes(attendance)) {
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Please choose how long you have attended this parish or known this priest.</p>'));
+  // Attendance is optional (audit item 7): empty stores NULL; a
+  // non-empty value must still be one of the offered options, so the
+  // stored vocabulary the profile display relies on cannot drift.
+  if (attendance !== '' && !ATTENDANCE_OPTIONS.includes(attendance)) {
+    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>That attendance choice is not one of the options. Please pick from the list or leave it blank.</p>'));
   }
-  if (!req.body.attest_age || !req.body.attest_honest) {
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Both attestations are required: you must confirm you are 18 or older and that the review is your own honest opinion.</p>'));
+  // One combined attestation (audit item 7), replacing the two separate
+  // checkboxes. The Terms page already states it as one confirmation.
+  if (!req.body.attest) {
+    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Please confirm you are 18 or older and that the review is your own honest opinion.</p>'));
   }
   const token = sourceTokenHash(req);
   const bHash = srcCookieHash(ensureSrcCookie(req, res));
@@ -2806,12 +2817,12 @@ app.post('/priest/:id/review', async (req, res) => {
   const ins = await pool.query(
     `INSERT INTO reviews (priest_id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, status, source_token_hash, abuse_flag, flag_reason, browser_token_hash)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-    [pid, pace, homily, likability, churchBeauty, massContext || null, attendance, body || null, status, token, abuseFlag, flagReason, bHash]);
+    [pid, pace, homily, likability, churchBeauty, massContext || null, attendance || null, body || null, status, token, abuseFlag, flagReason, bHash]);
   await audit(status === 'approved' ? 'review_auto_approved' : 'review_held', 'review', ins.rows[0].id, flagReason);
   if (status === 'approved') {
-    res.send(page('Review published', `<h1>Thank you</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p><a href="/priest/${pid}">Back to profile</a></p>`));
+    res.send(page('Review published', `<h1>Thank you</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p><a href="/priest/${pid}">Back to profile</a></p>`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p><a href="/priest/${pid}">Back to profile</a></p>`));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p><a href="/priest/${pid}">Back to profile</a></p>`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -2924,6 +2935,19 @@ app.get('/sitemap.xml', async (req, res) => {
 });
 app.get('/robots.txt', (req, res) => res.type('text/plain').send(
   `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+// Search Console verification (audit item 6): the meta-tag method is
+// wired into layout() via the GOOGLE_SITE_VERIFICATION env var, and the
+// HTML-file method is served here when GOOGLE_SITE_VERIFICATION_FILE is
+// set to the file name Google provides (e.g. "google0123abcd.html").
+// The remaining step is the owner's: create the property in Search
+// Console and set one of the two env vars in Render. Until then these
+// routes correctly do nothing.
+app.get('/google:id.html', (req, res) => {
+  const want = String(process.env.GOOGLE_SITE_VERIFICATION_FILE || '').trim();
+  const got = `google${req.params.id}.html`;
+  if (want && want === got) return res.type('text/plain').send(`google-site-verification: ${got}`);
+  res.status(404).type('text/plain').send('Not found');
+});
 
 app.get('/about', async (req, res) => {
   // The verification statistics are computed from the database at

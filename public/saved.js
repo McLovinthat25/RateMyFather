@@ -129,8 +129,10 @@
     if (!id) return;
     var ids = load();
     var i = ids.indexOf(id);
-    if (i === -1) ids.push(id); else ids.splice(i, 1);
+    var adding = i === -1;
+    if (adding) ids.push(id); else ids.splice(i, 1);
     store(ids);
+    if (adding && typeof gtag === 'function') gtag('event', 'priest_save', { event_category: 'engagement' });
     refreshButtons();
     if (document.getElementById('saved-root')) renderSaved();
   });
