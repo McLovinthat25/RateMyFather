@@ -167,6 +167,27 @@ app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d' }));
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
 app.use('/owner', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.set('trust proxy', 1);
+// Canonical-URL redirects (Part 1 batch, Dec 1, 2026): Express route
+// matching is case-insensitive and trailing-slash tolerant, so
+// /PRIEST/428 and /priest/428/ used to serve the full page with a 200
+// alongside the canonical /priest/428. GET and HEAD requests whose
+// path is not already the lowercase, slash-free form now get a 301 to
+// that form, with the query string preserved. Static files are served
+// before this middleware, so assets are unaffected; the Google
+// verification file (whose name Google chooses) is exempt so its
+// exact path keeps working.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  const p = req.path;
+  if (p.length <= 1) return next();
+  const verifyFile = String(process.env.GOOGLE_SITE_VERIFICATION_FILE || '').trim();
+  if (verifyFile && p === `/${verifyFile}`) return next();
+  let fixed = p.toLowerCase();
+  if (fixed.length > 1 && fixed.endsWith('/')) fixed = fixed.slice(0, -1);
+  if (fixed === p) return next();
+  const qi = req.url.indexOf('?');
+  return res.redirect(301, fixed + (qi >= 0 ? req.url.slice(qi) : ''));
+});
 
 // Cache-busting for the arcade bundle: the games page loads /arcade.js
 // with a short content hash, so a phone that kept an old copy in a
@@ -2667,16 +2688,42 @@ app.get('/browse', async (req, res) => {
     city ? `<input type="hidden" name="city" value="${esc(city)}">` : '',
     diocese ? `<input type="hidden" name="diocese" value="${esc(diocese)}">` : '',
   ].join('');
-  // Canonical + description for browse (audit item 5): the canonical
-  // URL is the first page of the same filter/place view, without sort,
-  // page, or free-text search parameters. Search-result pages and
-  // paginated pages get no canonical rather than a wrong one.
+  // Canonical policy for browse (audit item 5, extended by the Part 1
+  // batch, Dec 1, 2026): every non-search browse view names exactly
+  // one canonical URL, and the sort, pagination, and refinement
+  // variants of a view all point at that same base view, so the
+  // filtered views stop competing with each other and with the
+  // landing pages. Place-filtered views canonical to the place's
+  // landing page where one exists (the same thresholds the landing
+  // routes use); state views are self-canonical (no state landing
+  // pages exist); category and region views are self-canonical.
+  // Search URLs (q present) and ZIP views get no canonical rather
+  // than a wrong one.
   let browseCanonical = null;
-  if (pageNum === 1 && !q) {
+  if (!q) {
     if (filter) browseCanonical = `/browse?filter=${filter}`;
-    else if (diocese) browseCanonical = `/browse?diocese=${encodeURIComponent(diocese.toUpperCase())}`;
-    else if (state && city) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
-    else if (state) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}`;
+    else if (diocese) {
+      const dc = diocese.toUpperCase();
+      // The landing-page check is best-effort: if the count query
+      // fails, fall back to the browse view's own URL rather than
+      // failing the page over a canonical tag.
+      let dn = 0;
+      try {
+        dn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1`, [dc])).rows[0].n;
+      } catch (e) { console.error('browse canonical diocese count failed', e.message); }
+      browseCanonical = dn >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[dc]
+        ? dioceseLandingPath(dc)
+        : `/browse?diocese=${encodeURIComponent(dc)}`;
+    } else if (state && city) {
+      let cn = 0;
+      try {
+        cn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city ILIKE $2`, [state.toUpperCase(), searchLikeEscape(city)])).rows[0].n;
+      } catch (e) { console.error('browse canonical city count failed', e.message); }
+      browseCanonical = cn >= CITY_PAGE_MIN
+        ? cityLandingPath(state, city)
+        : `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
+    } else if (state) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}`;
+    else if (region && (REGIONS[region] || region === 'Other listings')) browseCanonical = `/browse?region=${encodeURIComponent(region)}`;
     else if (!zip) browseCanonical = '/browse';
   }
   const browseMeta = {
@@ -3021,11 +3068,6 @@ app.get('/priest/:id', async (req, res) => {
   const profileDesc = st && st.n
     ? `${p.name} is rated ${overallAvg(st).toFixed(1)} out of 5 from ${st.n} approved review${st.n === 1 ? '' : 's'} on RateMyFather (homily ${Number(st.homily).toFixed(1)}, likability ${Number(st.likability).toFixed(1)}, pace of Mass ${Number(st.pace).toFixed(1)}). Read the reviews or add your own.`
     : `Ratings and reviews for ${p.name}${p.parish && assignmentKind(p) === 'parish' ? ` of ${p.parish}` : ''}${profilePlace ? ` in ${profilePlace}` : ''} on RateMyFather. No reviews yet — be the first to rate him from the pews.`;
-  const profileLd = st && st.n ? {
-    '@context': 'https://schema.org', '@type': 'Person', name: p.name, jobTitle: 'Catholic priest',
-    url: `${SITE_URL}/priest/${p.id}`,
-    aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 },
-  } : null;
   // Thin-profile indexation rule (canonical-integrity pass): a profile
   // with no approved reviews, no sweep verification, and no city on
   // record carries nothing a searcher can act on, so it is kept out of
@@ -3033,6 +3075,33 @@ app.get('/priest/:id', async (req, res) => {
   // rule). Every other profile — rated, verified, or located — stays
   // indexable. The page itself still works normally for direct visits.
   const profileNoindex = !(st && st.n > 0) && p.verification_status !== 'verified' && !p.city;
+  // Structured data (audit item 5; Part 1 batch, Dec 1, 2026): every
+  // profile carries the Person entity built only from stored facts
+  // (name, city/state, and the parish as affiliation when the listing
+  // is a parish). aggregateRating is added only where approved reviews
+  // exist — never for unrated profiles, and church beauty never
+  // appears in it. Unrated profiles that the thin-profile rule keeps
+  // out of the index get no Person block. A BreadcrumbList mirroring
+  // the HTML breadcrumbs above rides along on every profile.
+  const personLd = {
+    '@context': 'https://schema.org', '@type': 'Person', name: p.name, jobTitle: 'Catholic priest',
+    url: `${SITE_URL}/priest/${p.id}`,
+  };
+  if (p.city || p.state) {
+    personLd.address = { '@type': 'PostalAddress' };
+    if (p.city) personLd.address.addressLocality = p.city;
+    if (p.state) personLd.address.addressRegion = p.state;
+  }
+  if (assignmentKind(p) === 'parish' && p.parish) {
+    personLd.affiliation = { '@type': 'Organization', name: p.parish };
+  }
+  if (st && st.n) {
+    personLd.aggregateRating = { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 };
+  }
+  const profileLdParts = [];
+  if ((st && st.n) || !profileNoindex) profileLdParts.push(personLd);
+  profileLdParts.push(breadcrumbLd(crumbs, `/priest/${p.id}`));
+  const profileLd = profileLdParts;
   res.send(page(profileTitle, `<article class="profile-card">
     ${breadcrumbs}
     <div class="profile-banner" aria-hidden="true"></div>
@@ -3286,6 +3355,20 @@ function breadcrumbsHtml(items) {
   });
   return `<nav class="breadcrumbs" aria-label="Breadcrumb">${parts.join(' <span aria-hidden="true">&rsaquo;</span> ')}</nav>`;
 }
+// BreadcrumbList JSON-LD twin of breadcrumbsHtml (Part 1 batch,
+// Dec 1, 2026): same labels, same order; the last item, which has no
+// href in the HTML crumbs, points at the page's own canonical path.
+function breadcrumbLd(items, lastPath) {
+  return {
+    '@context': 'https://schema.org', '@type': 'BreadcrumbList',
+    itemListElement: items.map((it, i) => {
+      const el = { '@type': 'ListItem', position: i + 1, name: it.label };
+      const href = it.href || lastPath;
+      if (href) el.item = SITE_URL + href;
+      return el;
+    }),
+  };
+}
 async function landingTopRated(extraWhere, params, means) {
   return (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
@@ -3323,8 +3406,20 @@ app.get('/place/:state/:city', async (req, res) => {
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const cityCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: `/browse?state=${state}` }, { label: `${city}, ${state}` }];
+  // Landing-page structured data (Part 1 batch, Dec 1, 2026): a
+  // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
+  // the priests actually listed on the page — the same rows the page
+  // renders, nothing added.
+  const cityLd = [
+    breadcrumbLd(cityCrumbs, cityLandingPath(state, city)),
+    {
+      '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${city}, ${state}`,
+      itemListElement: list.map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+    },
+  ];
   res.send(page(`Priests in ${city}, ${state}`, `
-    ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: `/browse?state=${state}` }, { label: `${city}, ${state}` }])}
+    ${breadcrumbsHtml(cityCrumbs)}
     <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     ${dioLinks ? `<p class="small">Directory: ${dioLinks}</p>` : ''}
@@ -3333,6 +3428,7 @@ app.get('/place/:state/:city', async (req, res) => {
     <section class="home-section"><div class="section-head"><h2>All listed priests in ${esc(city)}</h2></div>${listHtml}</section>
   `, '', {
     canonical: cityLandingPath(state, city),
+    jsonLd: cityLd,
     description: `${match.n} Catholic priests listed in ${city}, ${state} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
   }));
 });
@@ -3367,8 +3463,18 @@ app.get('/diocese/:code', async (req, res) => {
   const listHtml = [...byCity.entries()].map(([place, rs]) =>
     `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''}</li>`).join('')}</ul>`).join('');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const dioceseCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }];
+  // Same structured-data pair as the city pages (Part 1 batch,
+  // Dec 1, 2026): BreadcrumbList plus an ItemList of the listed rows.
+  const dioceseLd = [
+    breadcrumbLd(dioceseCrumbs, dioceseLandingPath(code)),
+    {
+      '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests of the ${kindLabel}`,
+      itemListElement: list.map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+    },
+  ];
   res.send(page(`${kindLabel} priests`, `
-    ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }])}
+    ${breadcrumbsHtml(dioceseCrumbs)}
     <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
     <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p></div>
@@ -3377,6 +3483,7 @@ app.get('/diocese/:code', async (req, res) => {
     <section class="home-section"><div class="section-head"><h2>Listed priests</h2></div>${listHtml}</section>
   `, '', {
     canonical: dioceseLandingPath(code),
+    jsonLd: dioceseLd,
     description: `${count} Catholic priests listed under the ${kindLabel} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
   }));
 });
