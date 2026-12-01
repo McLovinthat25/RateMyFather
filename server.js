@@ -849,7 +849,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p><strong>Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
   </div>
-  <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script><script src="/consent.js"></script>
+  <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script><script src="/consent.js"></script><script src="/suggest.js"></script>
   <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script>
   <script${nonceAttr}>(function(){document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-share]'):null;if(!b)return;var url=b.getAttribute('data-share-url')||location.href;var text=b.getAttribute('data-share-text')||'';var title=b.getAttribute('data-share-title')||document.title;var surface=b.getAttribute('data-share-surface')||'';if(typeof gtag==='function')gtag('event','share_click',{event_category:'engagement',event_label:surface});var note=b.parentNode?b.parentNode.querySelector('.share-note'):null;if(navigator.share){navigator.share({title:title,text:text||undefined,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text?text+' '+url:url).then(function(){if(note)note.textContent='Link copied.';},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script></body></html>`;
 }
@@ -1446,7 +1446,7 @@ app.get('/', async (req, res) => {
           <p class="tagline">Anonymous ratings of pace of Mass, homily, and likability, from the pews.</p>
           <form action="/browse" method="get" class="hero-search">
             <div class="search">
-              <span class="search-field">${searchIcon}<input name="q" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
+              <span class="search-field">${searchIcon}<input name="q" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
               <button type="submit">Search</button>
             </div>
           </form>
@@ -1631,14 +1631,18 @@ async function placeOptions(state, city, diocese) {
   let cityOpts = '<option value="">Choose a city</option>';
   let dioceseOpts = '<option value="">Choose a diocese</option>';
   try {
-    const { rows: stRows } = await pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`);
+    // The three lists are independent of each other (the city and
+    // diocese lists depend only on the state parameter, not on each
+    // other's results), so fetch them together instead of in sequence
+    // (search improvement pass, Dec 1, 2026). Output is unchanged.
+    const [stRows, cRows, dRows] = await Promise.all([
+      pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`).then((r) => r.rows),
+      st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [st]).then((r) => r.rows) : Promise.resolve([]),
+      st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [st]).then((r) => r.rows) : Promise.resolve([]),
+    ]);
     stateOpts += stRows.map((r) => `<option value="${esc(r.state)}"${r.state === st ? ' selected' : ''}>${esc(stateName(r.state))}</option>`).join('');
-    if (st) {
-      const { rows: cRows } = await pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [st]);
-      cityOpts += cRows.map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
-      const { rows: dRows } = await pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [st]);
-      dioceseOpts += dRows.map((r) => `<option value="${esc(r.diocese_code)}"${r.diocese_code === (diocese || '').toUpperCase() ? ' selected' : ''}>${esc(dioceseName(r.diocese_code))}</option>`).join('');
-    }
+    cityOpts += cRows.map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
+    dioceseOpts += dRows.map((r) => `<option value="${esc(r.diocese_code)}"${r.diocese_code === (diocese || '').toUpperCase() ? ' selected' : ''}>${esc(dioceseName(r.diocese_code))}</option>`).join('');
   } catch (e) { console.error('place options failed', e.message); }
   return { stateOpts, cityOpts, dioceseOpts };
 }
@@ -1672,6 +1676,87 @@ app.get('/api/places/dioceses', async (req, res) => {
     const { rows } = await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC, diocese_code LIMIT 2000`, [state]);
     res.json(rows.map((r) => ({ code: r.diocese_code, name: dioceseName(r.diocese_code), n: r.n })));
   } catch (e) { res.json([]); }
+});
+
+// Search suggestions for the search boxes (search improvement pass,
+// Dec 1, 2026): while a visitor types in the browse or homepage search
+// box, public/suggest.js asks here for the closest real directory
+// entries, so the visitor can jump straight to a priest or a place
+// instead of submitting and scanning a results page. Priests are
+// matched with the same normalized, field-weighted word matching the
+// browse page itself uses (city 3, parish 2, name 1), over the same
+// browse-visible population (approved + ACTIVE_WHERE); places are the
+// distinct cities the words match, with their listed counts. Nothing
+// is suggested that is not a real directory record, and no rating is
+// computed or shown here: a suggestion is a shortcut to the same
+// profile or browse view the visitor could already reach. Results are
+// cached briefly in memory, keyed on the normalized words, because
+// the same prefixes are typed over and over; the cache holds only
+// directory listings.
+const suggestCache = new Map();
+app.get('/api/search/suggest', async (req, res) => {
+  const empty = { priests: [], places: [] };
+  const rawWords = String(req.query.q || '').slice(0, 80).trim().split(/\s+/).filter(Boolean)
+    .filter((t) => !/^\d{5}$/.test(t)).slice(0, 6);
+  const SUGGEST_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from']);
+  const words = rawWords.map(searchNormWord).filter((w) => w.length >= 2 && !SUGGEST_STOPWORDS.has(w));
+  if (!words.length) return res.json(empty);
+  const cacheKey = words.join(' ');
+  const hit = suggestCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < 60 * 1000) return res.json(hit.payload);
+  try {
+    const params = [];
+    const matchParts = [];
+    const relParts = [];
+    for (const w of words) {
+      params.push(`%${searchLikeEscape(w)}%`);
+      const ph = `$${params.length}`;
+      const cityM = `${searchNormField('city')} ILIKE ${ph}`;
+      const parishM = `${searchNormField('parish')} ILIKE ${ph}`;
+      const nameM = `${searchNormField('name')} ILIKE ${ph}`;
+      matchParts.push(`(${cityM} OR ${parishM} OR ${nameM})`);
+      relParts.push(`(CASE WHEN ${cityM} THEN 3 WHEN ${parishM} THEN 2 WHEN ${nameM} THEN 1 ELSE 0 END)`);
+    }
+    // Mirror the browse page's full-name bonus: when the words are not
+    // a place phrase, a priest whose name contains every word gets +6,
+    // so "Michael DeMartinis" suggests DeMartinis first instead of
+    // every priest at a St. Michael parish. The place-phrase test is
+    // the same one browse runs. It and the city aggregate are
+    // independent of the priest query, so they run alongside it; only
+    // the priest query waits, because its ORDER BY uses the outcome.
+    const cityParams = [];
+    const cityParts = [];
+    for (const w of words) {
+      cityParams.push(`%${searchLikeEscape(w)}%`);
+      cityParts.push(`${searchNormField('city')} ILIKE $${cityParams.length}`);
+    }
+    const cityPromise = pool.query(
+      `SELECT city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cityParts.join(' OR ')}) AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY city, state ORDER BY n DESC, city LIMIT 3`,
+      cityParams).then((r) => r.rows);
+    let relExpr = `(${relParts.join(' + ')})`;
+    if (words.length >= 2) {
+      const phrase = words.join(' ');
+      const phraseLike = `%${searchLikeEscape(phrase)}%`;
+      const ex = await pool.query(
+        `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)) AS yes`,
+        [phraseLike]);
+      if (!ex.rows[0]?.yes) {
+        const nameAll = params.map((_, i) => `${searchNormField('name')} ILIKE $${i + 1}`).join(' AND ');
+        relExpr += ` + (CASE WHEN (${nameAll}) THEN 6 ELSE 0 END)`;
+      }
+    }
+    const priestRows = (await pool.query(
+      `SELECT id, name, parish, city, state, life_status, verification_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      params)).rows;
+    const cityRows = await cityPromise;
+    const payload = {
+      priests: priestRows.map((p) => ({ id: p.id, name: p.name, detail: assignmentText(p) })),
+      places: cityRows.map((c) => ({ label: `${c.city}, ${c.state}`, n: c.n, href: `/browse?state=${encodeURIComponent(c.state)}&city=${encodeURIComponent(c.city)}` })),
+    };
+    if (suggestCache.size >= 300) suggestCache.delete(suggestCache.keys().next().value);
+    suggestCache.set(cacheKey, { at: Date.now(), payload });
+    return res.json(payload);
+  } catch (e) { console.error('search suggest failed', e.message); return res.json(empty); }
 });
 
 // Arcade page shell; the games themselves live in /arcade.js, which renders
@@ -2171,6 +2256,13 @@ app.get('/browse', async (req, res) => {
       where.push('false');
     }
   }
+  // Find by place options depend only on the place parameters, which
+  // are final at this point (a state named in the search box was folded
+  // into `state` above). Start them now so their queries run alongside
+  // the search processing below instead of after it; the panel renders
+  // much later (search improvement pass, Dec 1, 2026). placeOptions
+  // catches its own errors, so this promise never rejects unhandled.
+  const placeOptsPromise = placeOptions(state, city, diocese);
   // Multi-word search: each word is matched against name, parish, or city.
   // A row matching any word is returned; rows matching more words rank first
   // (see the relevance score below). "Erie Saint George" therefore finds the
@@ -2617,10 +2709,14 @@ app.get('/browse', async (req, res) => {
   let directoryLinks = '';
   if (!q && !state && !city && !diocese && !region && !FILTERS[filter] && !ratedParam && !minrev && !assignParam && !kindParam) {
     try {
-      const topCities = (await pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`)).rows;
-      const topDios = (await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`)).rows
-        .filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
-      const stateRows = (await pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`)).rows;
+      // Three independent directory aggregates: fetch together
+      // (search improvement pass, Dec 1, 2026). Results unchanged.
+      const [topCities, topDiosRaw, stateRows] = await Promise.all([
+        pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`).then((r) => r.rows),
+        pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`).then((r) => r.rows),
+        pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`).then((r) => r.rows),
+      ]);
+      const topDios = topDiosRaw.filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
       directoryLinks = `<div class="directory-links">
       <p class="region-links"><span class="filter-chips-label">Largest city directories</span> ${topCities.map((c) => `<a class="chip" href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a>`).join(' ')}</p>
       <p class="region-links"><span class="filter-chips-label">Largest dioceses</span> ${topDios.map((d) => `<a class="chip" href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' ')}</p>
@@ -2644,7 +2740,7 @@ app.get('/browse', async (req, res) => {
     assignParam ? `<input type="hidden" name="assign" value="${assignParam}">` : '',
     kindParam ? `<input type="hidden" name="kind" value="${kindParam}">` : '',
   ].join('');
-  const placeOpts = await placeOptions(state, city, diocese);
+  const placeOpts = await placeOptsPromise;
   // Find by place sits inside the browse controls panel (clean pass,
   // Dec 1, 2026), collapsed under a "Find by place" disclosure unless a
   // place filter is already active, in its own form: pick a
@@ -2740,7 +2836,7 @@ app.get('/browse', async (req, res) => {
     <div class="browse-controls">
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
-        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
+        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
         ${filterHidden}${placeHidden}${dirHidden}
         <button type="submit">Search</button>
       </div>
