@@ -297,22 +297,84 @@ const SECTION_PARISH_LABELS = new Set(['Retired', 'Laicized', 'Suspended', 'Leav
   'Administrative Leave', 'Senior Priests', 'Special Assignment', 'Other Assignments',
   'Special or Other Diocesan Assignment', 'Graduate Studies', 'Lend Lease',
   'On Duty Outside the Diocese', 'On Duty Outside the Archdiocese']);
-const OFFICE_PARISH_RE = /(presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\bjudges\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest'?s senate|archdiocesan consultors|ex officio|hospitals|department of veterans affairs|army chaplains|air force|navy chaplains|military chaplains|military services|national guard|army reserve|bishop'?s priest secretary|clergy, vicar)/i;
-const ORDER_PARISH_RE = /(\bprovince\b|provincial|society of|congregation of|missionaries|missionary society|order of|divine word|opus dei|\babbey\b|monastery|friars|oblates|monks of|provincialate)/i;
+// Listing classifications (canonical-integrity pass, Nov 30, 2026).
+// The directory's "parish" field holds several kinds of listing:
+// parishes, religious-order houses and provinces, chaplaincies,
+// diocesan offices and roles, schools and universities, hospitals and
+// other healthcare facilities, and pure section headings. The kind is
+// derived ONLY from the stored listing text itself, by the ordered
+// rules below — never guessed per record and never written back to
+// the database. The same pattern sources build both the JS regexes
+// used for display and the SQL CASE expression (listingKindSql) used
+// by the browse filters, so the two can never drift apart.
+// Precedence: section heading first, then healthcare, chaplaincy, and
+// office/role patterns, then a strong parish marker (church / parish /
+// cathedral / basilica — so "St. Lawrence Catholic Church and Newman
+// Center" stays a parish), then education, then religious order, and
+// anything else is a parish (the common case by far).
+const KIND_PATTERNS = {
+  healthcare: '(hospital|medical center|medical centre|health system|health center|healthcare|clinic|nursing home|hospice|sanatorium|infirmary)',
+  chaplaincy: '(army chaplains|navy chaplains|air force|military chaplains|military services|archdiocese for the military|military ordinariate|national guard|army reserve|department of veterans affairs|veterans affairs|active military duty|chaplain corps)',
+  office: '(presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\\bjudges\\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest\'?s senate|archdiocesan consultors|ex officio|bishop\'?s priest secretary|clergy, vicar|\\barchives\\b)',
+  parishMarker: '\\b(church|parish|cathedral|basilica)\\b',
+  education: '(university|college|seminary|\\bschool\\b|academy|campus ministry|\\bnewman\\b)',
+  order: '(\\bprovince\\b|provincial|society of|congregation of|missionaries|missionary society|order of|divine word|opus dei|\\babbey\\b|monastery|friars|oblates|monks of|provincialate)',
+};
+const KIND_RES = Object.fromEntries(Object.entries(KIND_PATTERNS).map(([k, v]) => [k, new RegExp(v, 'i')]));
+const LISTING_KINDS = ['parish', 'order', 'chaplaincy', 'office', 'education', 'healthcare', 'section'];
+const KIND_LABELS = {
+  parish: 'Parish',
+  order: 'Religious order',
+  chaplaincy: 'Chaplaincy',
+  office: 'Diocesan office / role',
+  education: 'School / university',
+  healthcare: 'Hospital / healthcare',
+  section: 'Directory section',
+};
+// Kinds that name a place a priest can actually be assigned to now.
+// A section heading, a diocesan role, and an order's province are not
+// workplaces, so they can never carry a "currently at" claim.
+const WORKPLACE_KINDS = new Set(['parish', 'chaplaincy', 'education', 'healthcare']);
+const KIND_CURRENT_SUFFIX = {
+  healthcare: ' (healthcare assignment)',
+  chaplaincy: ' (chaplaincy assignment)',
+  education: ' (school / university assignment)',
+};
+const KIND_LISTING_NOTE = {
+  healthcare: 'healthcare listing in the 2017 directory; not a parish assignment',
+  chaplaincy: 'chaplaincy listing in the 2017 directory; not a parish assignment',
+  education: 'education listing in the 2017 directory; not a parish assignment',
+};
 function assignmentKind(p) {
   const raw = String((p && p.parish) || '').trim();
   if (!raw) return 'none';
   if (SECTION_PARISH_LABELS.has(raw)) return 'section';
-  if (OFFICE_PARISH_RE.test(raw)) return 'office';
-  if (ORDER_PARISH_RE.test(raw)) return 'order';
+  if (KIND_RES.healthcare.test(raw)) return 'healthcare';
+  if (KIND_RES.chaplaincy.test(raw)) return 'chaplaincy';
+  if (KIND_RES.office.test(raw)) return 'office';
+  if (KIND_RES.parishMarker.test(raw)) return 'parish';
+  if (KIND_RES.education.test(raw)) return 'education';
+  if (KIND_RES.order.test(raw)) return 'order';
   return 'parish';
 }
-// True only when the row supports the site's strongest claim: a real
-// parish, a sweep-verified record, and an active life status. Every
-// surface that says "currently" or "verified current assignment" must
-// go through this, so a section label can never carry the claim again.
+// SQL mirror of assignmentKind() over a parish column expression,
+// used by the browse listing-type and assignment filters. Postgres
+// ARE spells a word boundary \y where JS uses \b, and apostrophes
+// are doubled for the SQL string literal.
+function listingKindSql(col) {
+  const pat = (k) => KIND_PATTERNS[k].replace(/\\b/g, '\\y').replace(/'/g, "''");
+  const labels = [...SECTION_PARISH_LABELS].map((s) => `'${s.replace(/'/g, "''")}'`).join(', ');
+  return `(CASE WHEN ${col} IS NULL OR ${col} = '' THEN 'none' WHEN ${col} IN (${labels}) THEN 'section' WHEN ${col} ~* '${pat('healthcare')}' THEN 'healthcare' WHEN ${col} ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN ${col} ~* '${pat('office')}' THEN 'office' WHEN ${col} ~* '${pat('parishMarker')}' THEN 'parish' WHEN ${col} ~* '${pat('education')}' THEN 'education' WHEN ${col} ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
+}
+// True only when the row supports the site's strongest claim: a
+// sweep-verified record, an active life status, and a listing that
+// names a workplace (a parish, a chaplaincy, a school or university,
+// a hospital). A section heading, a diocesan role, or an order's
+// province is not a workplace, so it can never carry the claim.
+// Every surface that says "currently" or "verified current
+// assignment" must go through this.
 function isVerifiedCurrent(p) {
-  return p.life_status === 'active' && p.verification_status === 'verified' && assignmentKind(p) === 'parish';
+  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p));
 }
 function assignment(p) {
   const parts = [];
@@ -328,9 +390,13 @@ function assignment(p) {
       const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
       // A sweep-verified active assignment is a current claim, not just a
       // listing: say "Currently at" so it cannot be confused with the
-      // unverified 2017 listings, which stay "Listed at".
+      // unverified 2017 listings, which stay "Listed at". A verified
+      // workplace that is not a parish (a hospital, a school, a
+      // chaplaincy) carries its type with it, and an unverified one is
+      // labelled as the listing type it is.
       const verifiedCurrent = isVerifiedCurrent(p);
-      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish));
+      const suffix = verifiedCurrent ? (KIND_CURRENT_SUFFIX[kind] || '') : (KIND_LISTING_NOTE[kind] ? ` <span class="assign-note">(${KIND_LISTING_NOTE[kind]})</span>` : '');
+      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish) + suffix);
     }
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
@@ -351,7 +417,8 @@ function assignmentText(p) {
     } else {
       const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
       const verifiedCurrent = isVerifiedCurrent(p);
-      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish);
+      const suffix = verifiedCurrent ? (KIND_CURRENT_SUFFIX[kind] || '') : (KIND_LISTING_NOTE[kind] ? ` (${KIND_LISTING_NOTE[kind]})` : '');
+      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish + suffix);
     }
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
@@ -2078,12 +2145,15 @@ function qualifyPriestFragment(w) {
 const FILTER_LABELS = { quick: 'Quick Mass (pace of Mass)', homily: 'Great homily', lovable: 'Lovable priest (likability)' };
 
 app.get('/browse', async (req, res) => {
-  const { q = '', state = '', city = '', diocese = '', region = '', zip: legacyZip = '', filter = '' } = req.query;
+  const { q = '', city = '', diocese = '', region = '', zip: legacyZip = '', filter = '' } = req.query;
+  // state is a let, not part of the destructure: a state named in the
+  // search box itself ("Erie Pennsylvania") is folded into it below.
+  let state = String(req.query.state || '');
   // Optional visitor-chosen ordering for the plain directory list. The
   // category filters keep their own ranking and ignore this. Unknown
   // values fall back to the default (best matches with a query, else
   // name order), exactly as before sorting existed.
-  const SORTS = ['top', 'most', 'name'];
+  const SORTS = ['top', 'most', 'recent', 'name'];
   const sort = SORTS.includes(String(req.query.sort || '')) ? String(req.query.sort) : '';
   // Pagination: 50 priests a page. A page past the end redirects to the
   // last page instead of showing an empty list.
@@ -2094,6 +2164,44 @@ app.get('/browse', async (req, res) => {
   const where = [`status='approved'`, ACTIVE_WHERE];
   const params = [];
   let note = '';
+  // Unified search: a 5-digit number typed anywhere in the single box
+  // (alone or beside words) is pulled out and resolved to its metro
+  // area behind the scenes; the remaining words match name, parish, or
+  // city as before. A legacy ?zip= parameter is folded in the same
+  // way, so old links keep working. The ZIP and the word list are
+  // computed here, before the place filters are pushed, because the
+  // state detection below reads and rewrites the word list.
+  const zipMatch = q.match(/\b\d{5}\b/);
+  const zip = zipMatch ? zipMatch[0] : legacyZip;
+  let rawWords = q.trim().split(/\s+/).filter(Boolean).filter((t) => !/^\d{5}$/.test(t)).slice(0, 10);
+  // A state named in the search box ("Erie Pennsylvania", "Springfield
+  // Illinois", or just "Pennsylvania") is a place filter, not a name
+  // word: the word matcher only looks at name, parish, and city, so a
+  // state name used to match almost nothing. Detect a state name (or
+  // an unambiguous trailing state code) at the END of the query, strip
+  // it from the words, and apply it as the state filter — unless the
+  // visitor already picked a state explicitly. Mirrors the chatbot's
+  // state handling, including its ambiguous-code exclusions.
+  if (!state && rawWords.length) {
+    const lowerRaw = rawWords.map((w) => w.toLowerCase().replace(/[^a-z]/g, ''));
+    const stateEntries = Object.entries(STATE_NAMES)
+      .sort((x, y) => (y[1].split(' ').length - x[1].split(' ').length) || (y[1].length - x[1].length));
+    for (const [code, nm] of stateEntries) {
+      const parts = nm.toLowerCase().split(' ');
+      if (parts.length <= lowerRaw.length && parts.every((p, i) => lowerRaw[lowerRaw.length - parts.length + i] === p)) {
+        state = code;
+        rawWords = rawWords.slice(0, rawWords.length - parts.length);
+        break;
+      }
+    }
+    if (!state && rawWords.length >= 2) {
+      const last = rawWords[rawWords.length - 1].toUpperCase().replace(/[^A-Z]/g, '');
+      if (last.length === 2 && STATE_NAMES[last] && !['IN', 'OR', 'ME', 'AM', 'AS', 'AT', 'HI', 'OK', 'ID'].includes(last)) {
+        state = last;
+        rawWords = rawWords.slice(0, rawWords.length - 1);
+      }
+    }
+  }
   if (state) { params.push(state.toUpperCase()); where.push(`state = $${params.length}`); }
   if (city) { params.push(searchLikeEscape(city)); where.push(`city ILIKE $${params.length}`); }
   if (diocese) { params.push(diocese.toUpperCase()); where.push(`diocese_code = $${params.length}`); }
@@ -2115,13 +2223,6 @@ app.get('/browse', async (req, res) => {
   // (see the relevance score below). "Erie Saint George" therefore finds the
   // St. George priests in Erie, even though "Erie" is the city and
   // "St. George" is the parish, in different fields.
-  // Unified search: a 5-digit number typed anywhere in the single box
-  // (alone or beside words) is pulled out and resolved to its metro area
-  // behind the scenes; the remaining words match name, parish, or city
-  // as before. A legacy ?zip= parameter is folded in the same way, so
-  // old links keep working.
-  const zipMatch = q.match(/\b\d{5}\b/);
-  const zip = zipMatch ? zipMatch[0] : legacyZip;
   // Words shorter than 3 letters, and a few filler words, are dropped before
   // matching: as substrings they match nearly everything ("no" alone matched
   // 3,323 priests, "of" 9,217), so a nonsense query like "Zzqx No Such"
@@ -2129,7 +2230,6 @@ app.get('/browse', async (req, res) => {
   // to "saint" first; real place phrases ("El Paso", "De La Salle") still
   // work because the remaining word carries them.
   const STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from']);
-  const rawWords = q.trim().split(/\s+/).filter(Boolean).filter((t) => !/^\d{5}$/.test(t)).slice(0, 10);
   const words = rawWords.map(searchNormWord).filter((w) => w.length >= 3 && !STOPWORDS.has(w));
   let relevance = null;
   if (words.length) {
@@ -2310,6 +2410,36 @@ app.get('/browse', async (req, res) => {
     note = `<p class="notice">That search was too general to match anything. Try a full name, parish, or city.</p>`;
     where.push('false');
   }
+  // Directory refinement filters (canonical-integrity pass): rating
+  // status, a minimum review count, assignment currency, and listing
+  // type. Each is an explicit visitor choice carried in the URL. The
+  // conditions are built twice — once against the bare priests table
+  // (plain, relevance, and aggregate-sort paths) and once against the
+  // p. alias (category-filter join path) — from the same definitions,
+  // with the listing kind coming from listingKindSql, the SQL mirror
+  // of the display classifier, so a filter can never disagree with
+  // the label on the card.
+  const ratedParam = ['rated', 'unrated'].includes(String(req.query.rated || '')) ? String(req.query.rated) : '';
+  const minrevRaw = parseInt(req.query.minrev, 10);
+  const minrev = Number.isFinite(minrevRaw) && minrevRaw >= 1 && minrevRaw <= 50 ? minrevRaw : 0;
+  const assignParam = ['current', 'listing'].includes(String(req.query.assign || '')) ? String(req.query.assign) : '';
+  const kindParam = LISTING_KINDS.includes(String(req.query.kind || '')) ? String(req.query.kind) : '';
+  const dirCondsFor = (idRef, colRef, lifeRef, verifRef) => {
+    const conds = [];
+    const existsRv = `EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
+    const countRv = `(SELECT COUNT(*) FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
+    if (ratedParam === 'rated') conds.push(existsRv);
+    if (ratedParam === 'unrated') conds.push(`NOT ${existsRv}`);
+    if (minrev) conds.push(`${countRv} >= ${minrev}`);
+    const kindExpr = listingKindSql(colRef);
+    if (assignParam === 'current') conds.push(`${lifeRef} = 'active' AND ${verifRef} = 'verified' AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
+    if (assignParam === 'listing') conds.push(`(${kindExpr} NOT IN ('parish','chaplaincy','education','healthcare') OR COALESCE(${lifeRef},'') <> 'active' OR COALESCE(${verifRef},'') <> 'verified')`);
+    if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
+    return conds;
+  };
+  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status');
+  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status');
+  const whereAll = [...where, ...dirConds];
   let cards = [];
   let totalCount = 0;
   const means = await globalMeans();
@@ -2319,7 +2449,7 @@ app.get('/browse', async (req, res) => {
     // average, then review count. Bare column names in the where fragments
     // are qualified to the priests table for the join.
     const col = FILTERS[filter];
-    const whereP = where.map(qualifyPriestFragment);
+    const whereP = [...where.map(qualifyPriestFragment), ...dirCondsP];
     const relP = relevance ? qualifyPriestFragment(relevance) : null;
     const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     try {
@@ -2328,30 +2458,61 @@ app.get('/browse', async (req, res) => {
       const csql = `SELECT COUNT(*)::int AS n FROM (${fsql.replace(/ ORDER BY.*$/, '')}) t`;
       totalCount = (await pool.query(csql, params)).rows[0].n;
     } catch (e) { console.error(e.message); }
-  } else if (sort === 'top' || sort === 'most') {
+  } else if (sort === 'top' || sort === 'most' || sort === 'recent') {
     // Rated-first orderings: a LEFT JOIN of per-priest approved-review
     // aggregates keeps unrated priests in the list, after the rated ones.
     // This only orders rows; the averages are the same ones statsFor and
     // the profile compute, and no score is created or changed here.
     const order = sort === 'top'
       ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.rank_score DESC, s.n DESC, priests.name, priests.id'
-      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, priests.name, priests.id';
-    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+      : sort === 'most'
+        ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, priests.name, priests.id'
+        : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.latest DESC NULLS LAST, priests.name, priests.id';
+    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, MAX(created_at) AS latest, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${whereAll.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
-    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${where.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
+    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
   } else {
     let sql = sort === 'name'
-      ? `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+      ? `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
       : relevance
-        ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${where.join(' AND ')} ORDER BY relevance DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
-        : `SELECT * FROM priests WHERE ${where.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+        ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY relevance DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
+        : `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
     cards = rows.map((p) => ({ p, st: stats[p.id] }));
-    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${where.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
+    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
+  }
+  // A search that matches nobody is a dead end unless it offers the
+  // closest real names. Candidates come from the longest search word's
+  // first letters in the normalized name field; the nearest few by
+  // edit distance are offered as profile links. Nothing is guessed:
+  // only real directory records are ever suggested.
+  let suggestHtml = '';
+  if (!totalCount && words.length && !FILTERS[filter]) {
+    try {
+      const longest = [...words].sort((a, b) => b.length - a.length)[0];
+      const cand = (await pool.query(
+        `SELECT id, name FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${searchNormField('name')} ILIKE $1 LIMIT 200`,
+        [`%${searchLikeEscape(longest.slice(0, 4))}%`])).rows;
+      const lev = (a, b) => {
+        const m = a.length, n = b.length;
+        const d = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+        for (let j = 1; j <= n; j++) d[0][j] = j;
+        for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        return d[m][n];
+      };
+      const cleanName = (s) => s.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+      const target = words.join(' ');
+      const scored = cand.map((c) => {
+        const nm = String(c.name || '').toLowerCase();
+        const flipped = nm.includes(',') ? nm.split(',').map((s) => s.trim()).reverse().join(' ') : nm;
+        return { c, d: Math.min(lev(target, cleanName(nm)), lev(target, cleanName(flipped))) };
+      }).filter((s) => s.d <= Math.max(2, Math.floor(target.length / 3))).sort((a, b) => a.d - b.d).slice(0, 3);
+      if (scored.length) suggestHtml = `<p class="notice">Did you mean: ${scored.map((s) => `<a href="/priest/${s.c.id}">${esc(s.c.name)}</a>`).join(', ')}?</p>`;
+    } catch (e) { console.error('did-you-mean failed', e.message); }
   }
   const heading = filter ? FILTER_LABELS[filter] : 'Search & Browse';
   // Pagination bookkeeping. A page past the end redirects to the last
@@ -2366,6 +2527,10 @@ app.get('/browse', async (req, res) => {
     if (region) parts.push(`region=${encodeURIComponent(region)}`);
     if (FILTERS[filter]) parts.push(`filter=${encodeURIComponent(filter)}`);
     if (sort) parts.push(`sort=${encodeURIComponent(sort)}`);
+    if (ratedParam) parts.push(`rated=${ratedParam}`);
+    if (minrev) parts.push(`minrev=${minrev}`);
+    if (assignParam) parts.push(`assign=${assignParam}`);
+    if (kindParam) parts.push(`kind=${kindParam}`);
     if (p > 1) parts.push(`page=${p}`);
     return parts.length ? '/browse?' + parts.join('&') : '/browse';
   };
@@ -2382,7 +2547,7 @@ app.get('/browse', async (req, res) => {
   const lastShown = Math.min(totalCount, offset + PAGE_SIZE);
   // A one-priest page reads "Showing 3,101 of 3,101", not "3,101–3,101".
   const shownRange = firstShown === lastShown ? firstShown.toLocaleString() : `${firstShown.toLocaleString()}&ndash;${lastShown.toLocaleString()}`;
-  const sortNote = sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : '';
+  const sortNote = sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'recent' ? ' &middot; most recently reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : '';
   const matchLine = cards.length
     ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} priest${totalCount === 1 ? '' : 's'}${sortNote}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
     : '';
@@ -2428,6 +2593,10 @@ app.get('/browse', async (req, res) => {
     if (region && drop !== 'region') parts.push(`region=${encodeURIComponent(region)}`);
     if (FILTERS[filter] && drop !== 'filter') parts.push(`filter=${encodeURIComponent(filter)}`);
     if (sort) parts.push(`sort=${encodeURIComponent(sort)}`);
+    if (ratedParam && drop !== 'rated') parts.push(`rated=${ratedParam}`);
+    if (minrev && drop !== 'minrev') parts.push(`minrev=${minrev}`);
+    if (assignParam && drop !== 'assign') parts.push(`assign=${assignParam}`);
+    if (kindParam && drop !== 'kind') parts.push(`kind=${kindParam}`);
     return parts.length ? '/browse?' + parts.join('&amp;') : '/browse';
   };
   const chipDefs = [];
@@ -2436,13 +2605,17 @@ app.get('/browse', async (req, res) => {
   if (diocese) { const dc = diocese.toUpperCase(); chipDefs.push(['diocese', `${DIOCESE_NAMES[dc] ? 'Diocese: ' : ''}${esc(dioceseName(dc))}`]); }
   if (region) chipDefs.push(['region', `Region: ${esc(region)}`]);
   if (FILTERS[filter]) chipDefs.push(['filter', esc(FILTER_LABELS[filter])]);
+  if (ratedParam) chipDefs.push(['rated', ratedParam === 'rated' ? 'Rated only' : 'Not yet rated']);
+  if (minrev) chipDefs.push(['minrev', `At least ${minrev} review${minrev === 1 ? '' : 's'}`]);
+  if (assignParam) chipDefs.push(['assign', assignParam === 'current' ? 'Verified current assignment' : '2017 listing (not verified current)']);
+  if (kindParam) chipDefs.push(['kind', `Listing type: ${KIND_LABELS[kindParam]}`]);
   const chipsHtml = chipDefs.length
     ? `<p class="filter-chips"><span class="filter-chips-label">Filtered by</span> ${chipDefs.map(([key, label]) => `<a class="filter-chip" href="${qsWithout(key)}" title="Remove this filter">${label} <span aria-hidden="true">&times;</span></a>`).join(' ')} <a class="filter-clear" href="/browse">Clear all</a></p>`
     : '';
   // With no search and no filters, offer the regions as Find by place
   // links, so the page still browses somewhere instead of listing 200
   // priests alphabetically with no way in.
-  const regionLinks = (!q && !state && !city && !diocese && !region && !FILTERS[filter])
+  const regionLinks = (!q && !state && !city && !diocese && !region && !FILTERS[filter] && !ratedParam && !minrev && !assignParam && !kindParam)
     ? `<p class="region-links"><span class="filter-chips-label">Browse by region</span> ${['Northeast', 'Midwest', 'South', 'West', 'Other listings'].map((r) => `<a class="chip" href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' ')}</p>`
     : '';
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
@@ -2453,6 +2626,14 @@ app.get('/browse', async (req, res) => {
   // (see placeOptions) so they also work with no JavaScript. A 5-digit
   // number typed in the box still resolves to its metro area behind the
   // scenes.
+  // The refinement filters ride along as hidden inputs in both forms,
+  // so refining one control never silently drops the others.
+  const dirHidden = [
+    ratedParam ? `<input type="hidden" name="rated" value="${ratedParam}">` : '',
+    minrev ? `<input type="hidden" name="minrev" value="${minrev}">` : '',
+    assignParam ? `<input type="hidden" name="assign" value="${assignParam}">` : '',
+    kindParam ? `<input type="hidden" name="kind" value="${kindParam}">` : '',
+  ].join('');
   const placeOpts = await placeOptions(state, city, diocese);
   // Find by place lives below the results now, in its own form: pick a
   // state, then a city, then a diocese, then Browse priests to filter.
@@ -2467,7 +2648,7 @@ app.get('/browse', async (req, res) => {
     <h2>Find by place</h2>
     <p class="explainer">Pick a state, then a city, then a diocese. Type in any box to search the list.</p>
     ${placeFiltersHtml(placeOpts, state, city, diocese, true)}
-    ${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}${FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : ''}${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}
+    ${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}${FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : ''}${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}${dirHidden}
     <p class="section-more"><button type="submit" class="btn btn--gold btn-pill press">Browse priests</button></p>
     </div>
   </form>`;
@@ -2510,7 +2691,7 @@ app.get('/browse', async (req, res) => {
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
         <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
-        ${filterHidden}${placeHidden}
+        ${filterHidden}${placeHidden}${dirHidden}
         <button type="submit">Search</button>
       </div>
       ${FILTERS[filter] ? '' : `<div class="sort-row"><label for="browse-sort">Sort by</label>
@@ -2519,11 +2700,34 @@ app.get('/browse', async (req, res) => {
         <option value="name"${sort === 'name' ? ' selected' : ''}>Name, A to Z</option>
         <option value="top"${sort === 'top' ? ' selected' : ''}>Highest rated</option>
         <option value="most"${sort === 'most' ? ' selected' : ''}>Most reviewed</option>
+        <option value="recent"${sort === 'recent' ? ' selected' : ''}>Recently reviewed</option>
       </select>
       <span class="small">Highest rated weights priests with few reviews toward the overall average; counts are on every card.</span></div>`}
+      <div class="sort-row"><label for="browse-rated">Rating</label>
+      <select id="browse-rated" name="rated">
+        <option value="">Rated and unrated</option>
+        <option value="rated"${ratedParam === 'rated' ? ' selected' : ''}>Rated only</option>
+        <option value="unrated"${ratedParam === 'unrated' ? ' selected' : ''}>Not yet rated</option>
+      </select>
+      <label for="browse-minrev">Reviews</label>
+      <select id="browse-minrev" name="minrev">
+        <option value="">Any number</option>
+        ${[1, 2, 3, 5, 10].map((n) => `<option value="${n}"${minrev === n ? ' selected' : ''}>At least ${n}</option>`).join('')}
+      </select>
+      <label for="browse-assign">Assignment</label>
+      <select id="browse-assign" name="assign">
+        <option value="">Current and historical</option>
+        <option value="current"${assignParam === 'current' ? ' selected' : ''}>Verified current</option>
+        <option value="listing"${assignParam === 'listing' ? ' selected' : ''}>2017 listing only</option>
+      </select>
+      <label for="browse-kind">Listing type</label>
+      <select id="browse-kind" name="kind">
+        <option value="">All types</option>
+        ${LISTING_KINDS.map((k) => `<option value="${k}"${kindParam === k ? ' selected' : ''}>${KIND_LABELS[k]}</option>`).join('')}
+      </select></div>
     </form>
-    <script${cspNonceAttr()}>(function(){var s=document.getElementById('browse-sort');if(s)s.addEventListener('change',function(){s.form.submit();});})();</script>
-    ${chipsHtml}${regionLinks}${note}${matchLine}
+    <script${cspNonceAttr()}>(function(){var f=document.getElementById('browse-form');if(!f)return;f.querySelectorAll('select').forEach(function(s){s.addEventListener('change',function(){f.submit();});});})();</script>
+    ${chipsHtml}${regionLinks}${note}${suggestHtml}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
     <div class="cards">${body}</div>${pagerHtml}${placeSection}`, '', browseMeta));
 });
@@ -2816,6 +3020,13 @@ app.get('/priest/:id', async (req, res) => {
     url: `${SITE_URL}/priest/${p.id}`,
     aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 },
   } : null;
+  // Thin-profile indexation rule (canonical-integrity pass): a profile
+  // with no approved reviews, no sweep verification, and no city on
+  // record carries nothing a searcher can act on, so it is kept out of
+  // the index and out of the sitemap (buildSitemap applies the same
+  // rule). Every other profile — rated, verified, or located — stays
+  // indexable. The page itself still works normally for direct visits.
+  const profileNoindex = !(st && st.n > 0) && p.verification_status !== 'verified' && !p.city;
   res.send(page(profileTitle, `<article class="profile-card">
     ${breadcrumbs}
     <div class="profile-banner" aria-hidden="true"></div>
@@ -2856,7 +3067,7 @@ app.get('/priest/:id', async (req, res) => {
   </section>
   ${rateSection}
   ${responsesHtml}
-  ${relatedHtml}`, '<script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
+  ${relatedHtml}`, '<script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined }));
 });
 
 app.get('/priest/:id/review', async (req, res) => {
@@ -3089,7 +3300,7 @@ app.get('/place/:state/:city', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS verified_current,
+            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city])).rows[0];
@@ -3134,7 +3345,7 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS verified_current
+            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
@@ -3175,7 +3386,10 @@ let sitemapCache = { at: 0, xml: '' };
 async function buildSitemap() {
   const paths = ['/', '/browse', '/browse?filter=quick', '/browse?filter=homily', '/browse?filter=lovable',
     '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/add-priest'];
-  const { rows } = await pool.query(`SELECT id FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' ORDER BY id`);
+  // Same thin-profile rule as the profile pages: profiles with no
+  // approved reviews, no sweep verification, and no city are noindex
+  // and stay out of the sitemap.
+  const { rows } = await pool.query(`SELECT p.id FROM priests p WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND NOT (p.verification_status IS DISTINCT FROM 'verified' AND (p.city IS NULL OR btrim(p.city) = '') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved')) ORDER BY p.id`);
   const lines = paths.map((u) => `  <url><loc>${SITE_URL}${u}</loc></url>`);
   try {
     const landing = await landingPaths();
@@ -3319,15 +3533,15 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
   <p>This site does not claim that the site or its owner is immune from suit.</p>`, { canonical: '/terms', description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
-  <ul><li><strong>Reviews:</strong> the three 1-5 ratings, how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
+  <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
-  <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (IP address plus user agent). Only the hash is stored, never the raw IP address or user agent string. It is used only to refuse duplicates, enforce the hourly review limit, and detect review spikes.</li>
-  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser.</li>
+  <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
+  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
-  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the anonymous review token, analytics consent, and how to request removal.' })));
+  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the abuse-prevention review token, analytics consent, and how to request removal.' })));
 app.get('/moderation', async (req, res) => {
   // Public transparency counts (audit item 14): moderation work only —
   // reviews and requests — never directory size. Computed live so they
