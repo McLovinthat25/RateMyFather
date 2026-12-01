@@ -17,7 +17,7 @@
 // the score is not saved under it; the player is asked to pick a
 // different name.
 // The day's questions come from window.RMF_TRIVIA (rendered into the
-// homepage by the server); the answer order is shuffled per round so the
+// games page by the server); the answer order is shuffled per round so the
 // right answer is not always in the same spot. Keyboard: 1-4 or A-D
 // answers a question, Enter moves on, so a round can be played without
 // touching the mouse.
@@ -237,6 +237,12 @@
   // and starts a fresh round from the done screen.
   document.addEventListener('keydown', function (e) {
     if (!state || !startBtn.hidden) return;
+    // The arcade sits below this block on the games page: once the
+    // round has been scrolled out of view, leave the keys to the games.
+    if (root) {
+      var rect = root.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) return;
+    }
     var tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if (e.key === 'Enter' || e.key === ' ') {

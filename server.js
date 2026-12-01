@@ -1343,22 +1343,49 @@ async function audit(action, targetType, targetId, detail) {
   try { await pool.query('INSERT INTO moderation_audit (action, target_type, target_id, detail) VALUES ($1,$2,$3,$4)', [action, targetType, targetId, detail || null]); } catch (e) { console.error('audit failed', e.message); }
 }
 
+// Deterministic answer order for the homepage reveal questions: the
+// trivia pool stores the right answer first (correct is an index into
+// answers), so the choices are shuffled with a small seeded hash of
+// the date and question — the same order for every visitor all day,
+// and the right answer is not always in the same spot. Display only;
+// nothing about the scored round on /games depends on it.
+function revealOrder(seedStr) {
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) { h ^= seedStr.charCodeAt(i); h = Math.imul(h, 16777619); }
+  let s = h >>> 0;
+  const order = [0, 1, 2, 3];
+  for (let i = order.length - 1; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = Math.floor((s / 4294967296) * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
 // ---------- public pages ----------
 app.get('/', async (req, res) => {
-  const regions = ['Northeast', 'Midwest', 'South', 'West', 'Other listings'];
-  const regionLinks = regions.map((r) => `<a href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' &middot; ');
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
   // Verse of the day: same verse for every visitor on a given day, a new
   // one tomorrow. Computed from the Eastern date, no database involved.
+  // Full presentation restored (Dec 1, 2026 homepage redesign): the
+  // owner found the slim one-line strip too small; the verse is a calm
+  // section of its own again, second on the page, in the exact markup
+  // it had before the simplification (its styles never left style.css).
   const verse = dailyVerse();
-  // Demoted (Dec 1, 2026 homepage simplification): the verse is one
-  // line in the slim extras strip at the foot of the page, not a full
-  // section of its own.
-  const verseHtml = `<p class="extra-verse"><span class="extra-label">Verse of the day</span> &ldquo;${esc(verse.text)}&rdquo; <span class="extra-ref">${esc(verse.ref)}</span></p>`;
+  const verseHtml = `<section class="home-section verse-of-day">
+    <div class="band">
+    <p class="eyebrow">Verse of the day</p>
+    <blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote>
+    <p class="verse-ref">${esc(verse.ref)}</p>
+    <div class="rule" aria-hidden="true"><span></span></div>
+    <p class="verse-date">${esc(verse.dateStr)} &middot; A new verse every day</p>
+    </div>
+    </section>`;
   // Highest rated: real data only, top 3 by overall average among rated
-  // priests. Rendered as cards inside the one combined ratings section
-  // assembled below; empty when nobody is rated yet.
-  let topRated = '';
+  // priests, as cards under the methodology lede. Same query, same
+  // shrinkage ranking, same wording as before the redesign; the
+  // section is omitted entirely when nobody is rated yet.
+  let ratingsHtml = '';
   try {
     const means = await globalMeans();
     const { rows } = await pool.query(
@@ -1367,105 +1394,43 @@ app.get('/', async (req, res) => {
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     if (rows.length) {
-      topRated = `<div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>`;
-    }
-  } catch (e) { console.error('top-rated query failed', e.message); }
-  // Freshly rated: the most recently rated priests, most recent first.
-  // Rendered as compact rows inside the combined ratings section, not
-  // a second card stack. Only when at least one approved review exists.
-  let freshHtml = '';
-  try {
-    const { rows } = await pool.query(
-      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability, MAX(r.created_at) AS latest
-       FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY latest DESC, p.id LIMIT 4`);
-    if (rows.length) {
-      freshHtml = `<div class="rated-sub">
-    <h3>Recently rated</h3>
-    <ul class="rated-rows">${rows.map((p) => { const avg = overallAvg({ n: p.n, pace: p.pace, homily: p.homily, likability: p.likability }); return `<li><a class="rr-name" href="/priest/${p.id}">${esc(p.name)}</a><span class="rr-where">${esc(assignmentText(p))}</span><span class="rr-score">${avg == null ? '' : `${avg.toFixed(1)} out of 5`}</span><span class="rr-meta">${p.n} review${p.n === 1 ? '' : 's'} &middot; rated ${new Date(p.latest).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></li>`; }).join('')}</ul>
-    </div>`;
-    }
-  } catch (e) { console.error('fresh-from-pews query failed', e.message); }
-  // One combined ratings section (Dec 1, 2026 simplification): Highest
-  // rated cards, then the Recently rated rows, under a single head.
-  // Most reviewed no longer takes a third card stack here; its full
-  // list lives in the directory (/browse?sort=most) and is linked from
-  // the section foot. Same queries, same ranking math as before.
-  let ratingsHtml = '';
-  if (topRated || freshHtml) {
-    ratingsHtml = `<section class="home-section">
+      ratingsHtml = `<section class="home-section">
     <div class="section-head">
     <p class="eyebrow">From the pews</p>
     <h2>Highest rated</h2>
     <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Priests with few reviews are weighted toward the overall average, so one review cannot put a priest at the top by itself. Every score carries its review count.</p>
     </div>
-    ${topRated}
-    ${freshHtml}
-    <p class="section-more"><a href="/browse?sort=most">Most reviewed priests &rsaquo;</a> &middot; <a href="/browse?sort=top">All highest rated &rsaquo;</a></p>
+    <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
     </section>`;
-  }
-  // Be the first to rate: three states with no published reviews at all,
-  // rotated by day of year so the picks change daily. Rendered as one
-  // line inside the merged help block below, not a card stack.
-  let firstHtml = '';
-  try {
-    const { rows: states } = await pool.query(
-      `SELECT p.state, COUNT(*)::int AS n FROM priests p WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state IS NOT NULL AND p.state <> '' AND NOT EXISTS (SELECT 1 FROM reviews r JOIN priests p2 ON p2.id = r.priest_id WHERE r.status='approved' AND p2.state = p.state) GROUP BY p.state ORDER BY n DESC`);
-    if (states.length) {
-      const doy = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 0)) / 86400000);
-      const count = Math.min(3, states.length);
-      const picked = Array.from({ length: count }, (_, i) => states[(doy + i) % states.length]);
-      const links = picked.map((s) => `<a href="/browse?state=${encodeURIComponent(s.state)}">${esc(stateName(s.state))}</a>`).join(', ');
-      firstHtml = `<p class="help-line">No ratings yet in ${links} — be the first to rate a priest there.</p>`;
     }
-  } catch (e) { console.error('be-first query failed', e.message); }
-  // Daily trivia: three questions drawn from the pool by the Eastern
-  // date, so every visitor gets the same round today and a new one
-  // tomorrow. The day's board comes from trivia_daily_scores: the top
-  // five names and points, most points first, fastest time breaking
-  // ties. When nobody has played yet the section says so instead of
-  // showing a 0.
+  } catch (e) { console.error('top-rated query failed', e.message); }
+  // Today's questions, in reveal form (Dec 1, 2026 homepage redesign):
+  // the same three questions as the scored daily trivia round, drawn
+  // by dailyTriviaQuestions() so every visitor sees the same set, but
+  // presented as a quiet read rather than a game — tap a choice and
+  // the right answer is revealed with its one-line explanation. No
+  // timer, no points, no display name, no leaderboard, and nothing is
+  // written anywhere. The scored round itself lives on /games.
   const triviaRound = dailyTriviaQuestions();
-  let triviaTop = [];
-  try {
-    const { rows: tt } = await pool.query(`SELECT name, points, correct, ms FROM trivia_daily_scores WHERE day=$1 ORDER BY points DESC, ms ASC LIMIT 5`, [triviaRound.date]);
-    triviaTop = tt;
-  } catch (e) { console.error('trivia board query failed', e.message); }
-  const triviaBest = triviaTop[0] || null;
-  const triviaBestLine = triviaBest
-    ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
-    : 'No one has played today yet. Be the first.';
-  const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
-  // Compact trivia entry (Dec 1, 2026 simplification): one line in the
-  // slim extras strip, keeping every element id trivia.js hooks into
-  // (trivia, trivia-best, trivia-board, trivia-name, trivia-start,
-  // trivia-panel) and the same shared daily leaderboard.
-  const triviaSectionHtml = `<div class="extra-trivia" id="trivia">
-    <p class="extra-line"><span class="extra-label">Daily trivia</span> Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
-    <p class="trivia-best" id="trivia-best">${esc(triviaBestLine)}</p>
-    ${triviaBoardHtml}
-    <div class="trivia-start">
-    <label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label>
-    <div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn btn--gold press" id="trivia-start">Start</button></div>
-    </div>
-    <div id="trivia-panel" aria-live="polite"></div>
-    <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
-    <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
+  const revealLetters = ['A', 'B', 'C', 'D'];
+  const revealHtml = triviaRound.questions.map((q, qi) => {
+    const order = revealOrder(`${triviaRound.date}|${qi}|${q.q}`);
+    return `<div class="reveal-q" data-reveal>
+    <p class="reveal-topic">${esc(q.topic)}</p>
+    <h3 class="reveal-question">${esc(q.q)}</h3>
+    <div class="reveal-answers">${order.map((oi, pos) => `<button type="button" class="reveal-answer" data-correct="${oi === q.correct ? '1' : '0'}"><span class="reveal-key" aria-hidden="true">${revealLetters[pos]}</span><span>${esc(q.answers[oi])}</span></button>`).join('')}</div>
+    <p class="reveal-why" hidden>${esc(q.why)}</p>
     </div>`;
-  // Find by place: state, then city, then diocese. The selects are
-  // server-rendered (see placeOptions) and enhanced by places.js.
-  const placeOpts = await placeOptions('', '', '');
-  const placeSectionHtml = `<section class="home-section">
+  }).join('');
+  const gamesHtml = `<section class="home-section home-games">
     <div class="section-head">
-    <p class="eyebrow">Find by place</p>
-    <h2>Find a priest by place</h2>
-    <p class="lede">Pick a state, then a city, then a diocese. Type in any box to search the list.</p>
+    <p class="eyebrow">Games</p>
+    <h2>Today's questions</h2>
+    <p class="lede">Three questions from today's trivia round. Tap an answer to see the right one. No score and no clock, just the questions.</p>
     </div>
-    <form action="/browse" method="get">
-    ${placeFiltersHtml(placeOpts, '', '', '', false)}
-    <p class="section-more"><button type="submit" class="btn btn--gold btn-pill press">Browse priests</button></p>
-    </form>
-    <p class="region-line">Browse by region: ${regionLinks} &middot; <a href="/browse">Whole directory</a> &middot; <a href="/saved">Saved priests</a></p>
+    <div class="reveal-list">${revealHtml}</div>
+    <p class="section-more">Prefer to play? <a href="/games">The games page &rsaquo;</a> has the full arcade and the scored daily round.</p>
+    <script${cspNonceAttr()}>(function(){document.querySelectorAll('[data-reveal]').forEach(function(box){box.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('.reveal-answer'):null;if(!b||box.classList.contains('is-revealed'))return;box.classList.add('is-revealed');box.querySelectorAll('.reveal-answer').forEach(function(x){x.disabled=true;if(x.getAttribute('data-correct')==='1')x.classList.add('is-correct');else if(x===b)x.classList.add('is-wrong');});var w=box.querySelector('.reveal-why');if(w)w.hidden=false;});});})();</script>
     </section>`;
   res.send(page('Home', `
     <section class="hero">
@@ -1484,28 +1449,9 @@ app.get('/', async (req, res) => {
         </div>
       </div>
     </section>${GLASS}
-    ${placeSectionHtml}
-    ${ratingsHtml}
-    <section class="home-section slim">
-    <p class="cat-line"><span class="cat-line-label">Browse by what matters:</span> <a href="/browse?filter=quick">Quick Mass</a> for a brisk pace &middot; <a href="/browse?filter=homily">Great homily</a> for preaching worth sitting still for &middot; <a href="/browse?filter=lovable">Lovable priest</a> for a priest worth crossing town for</p>
-    <p class="small">Rated priests only, ranked by that category with small samples weighted toward the average. Pace of Mass is speed only, never a quality grade. Review counts always shown.</p>
-    </section>
-    <section class="home-section slim band">
-    <p class="steps-line"><strong>How it works:</strong> <a href="/browse">Find a priest</a> &rarr; <a href="/browse?filter=quick">Read the pews</a> &rarr; <a href="/how">Rate your Mass</a>. Anonymous, 1 to 5, no account, no name, no email, under a minute.</p>
-    </section>
-    <section class="home-section slim about-center">
-    <p class="eyebrow">About</p>
-    <h2>A passion project</h2>
-    <div class="rule" aria-hidden="true"><span></span></div>
-    <p class="explainer">RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Free and ad free, built to help you find a Mass you love. <a href="/about">Read more about RateMyFather &rsaquo;</a></p>
-    ${firstHtml}
-    <p class="help-line">Know a priest who is not listed? <a href="/add-priest">Add a priest &rsaquo;</a> Approved user-added priests are marked as user-added, and every submission is checked before it goes public.</p>
-    </section>
-    <section class="home-section slim extras">
     ${verseHtml}
-    ${triviaSectionHtml}
-    <p class="extra-line extra-arcade"><span class="extra-label">Need a breather?</span> <a href="/games">Play the arcade</a> — ten little games for between Masses. Best scores live only in your browser.</p>
-    </section>`, '', {
+    ${ratingsHtml}
+    ${gamesHtml}`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
     description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
     canonical: '/',
@@ -1995,7 +1941,54 @@ app.post('/api/trivia/score', async (req, res) => {
   } catch (e) { res.status(500).json({ error: 'save failed' }); }
 });
 
-app.get('/games', (req, res) => res.send(page('Games', `
+app.get('/games', async (req, res) => {
+  // Daily trivia (the scored round) lives here now (Dec 1, 2026
+  // homepage redesign): the full game — display name, speed-decayed
+  // points, the shared daily leaderboard in trivia_daily_scores —
+  // moved off the homepage intact, with every element id and the
+  // window.RMF_TRIVIA payload trivia.js has always used. The homepage
+  // shows the same three questions in a quiet tap-to-reveal form
+  // instead. The arcade's own trivia game further down is a separate
+  // practice pool (RMF_TRIVIA_ARCADE) and is not this round.
+  const triviaRound = dailyTriviaQuestions();
+  let triviaTop = [];
+  try {
+    const { rows: tt } = await pool.query(`SELECT name, points, correct, ms FROM trivia_daily_scores WHERE day=$1 ORDER BY points DESC, ms ASC LIMIT 5`, [triviaRound.date]);
+    triviaTop = tt;
+  } catch (e) { console.error('trivia board query failed', e.message); }
+  const triviaBest = triviaTop[0] || null;
+  const triviaBestLine = triviaBest
+    ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
+    : 'No one has played today yet. Be the first.';
+  const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
+  res.send(page('Games', `
+  <div class="section-head">
+  <p class="eyebrow">Play</p>
+  <h1>Games</h1>
+  <p class="lede">The scored daily trivia round, and ten short, reverent games for the pews.</p>
+  </div>
+  <section class="home-section games-daily" id="trivia">
+  <div class="section-head">
+  <p class="eyebrow">Every day</p>
+  <h2>Daily trivia</h2>
+  <p class="lede">Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
+  </div>
+  <p class="trivia-best" id="trivia-best">${esc(triviaBestLine)}</p>
+  ${triviaBoardHtml}
+  <div class="trivia-start">
+  <label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label>
+  <div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn btn--gold press" id="trivia-start">Start</button></div>
+  </div>
+  <div id="trivia-panel" aria-live="polite"></div>
+  <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
+  <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
+  </section>
+  <section class="home-section">
+  <div class="section-head">
+  <p class="eyebrow">The arcade</p>
+  <h2>Ten little games</h2>
+  <p class="lede">The arcade shelf, with a leaderboard for every game. Its trivia game is a separate practice pool, not the daily round above.</p>
+  </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
   <script${cspNonceAttr()}>window.RMF_TRIVIA_ARCADE = ${JSON.stringify(TRIVIA_ARCADE_QUESTIONS).replace(/</g, '\\u003c')};</script>
@@ -2010,7 +2003,9 @@ app.get('/games', (req, res) => res.send(page('Games', `
       var rb = document.getElementById('games-retry');
       if (rb) rb.addEventListener('click', function () { location.reload(); });
     }, 6000);
-  })();</script>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, plus the daily trivia round, with leaderboards for every game.' })));
+  })();</script>
+  </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, plus the daily trivia round, with leaderboards for every game.' }));
+});
 
 // Saved priests: the list lives in the visitor's own browser (localStorage),
 // so this page is a shell that public/saved.js fills in. No account,
