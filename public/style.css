@@ -1253,6 +1253,32 @@ h3 { font-size:var(--size-h3); line-height:1.4; }
 .rate-form .star-field p { margin:8px 0; }
 @media (pointer:coarse) { .star-opt .star-glyph { font-size:34px; padding:8px 6px; } }
 
+/* Refinement pass (Nov 30, 2026): verification details disclosure,
+   review-form progress, sticky submit. Existing variables only. */
+.verif-details { margin-top:8px; }
+.verif-details summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--accent); }
+.verif-details p { margin:8px 0; font-size:13px; color:var(--dim); overflow-wrap:break-word; }
+.profile-facts dd .verif-details { max-width:640px; }
+
+.form-progress { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 2px; }
+.fp-item { display:inline-flex; align-items:center; gap:6px; font-size:13px; font-weight:600;
+  color:var(--dim); border:1px solid var(--border); border-radius:999px; padding:5px 12px 5px 6px;
+  background:var(--surface); }
+.fp-dot { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px;
+  border-radius:50%; background:var(--surface-alt); color:var(--dim); font-size:12px; font-weight:700; }
+.fp-item.done { color:var(--text); border-color:var(--gold); }
+.fp-item.done .fp-dot { background:var(--gold); color:#fff; }
+.fp-opt { font-weight:400; color:var(--dim); }
+.form-progress-text { margin:4px 0 0; }
+
+.submit-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-top:14px; }
+.submit-row .small { color:var(--dim); }
+@media (max-width:639px) {
+  .submit-row { position:sticky; bottom:0; background:var(--surface); padding:10px 0 12px;
+    border-top:1px solid var(--border); z-index:5; }
+  .submit-row button[type="submit"] { flex:1; min-height:52px; font-size:17px; }
+}
+
 .dist { margin-top:18px; max-width:520px; }
 .dist-title { font-weight:700; font-size:14px; margin:0 0 8px; }
 .dist-row { display:flex; align-items:center; gap:10px; margin:5px 0; font-size:13px; }

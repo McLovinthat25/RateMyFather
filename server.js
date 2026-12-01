@@ -300,29 +300,57 @@ function lifeStatusHtml(p) {
       return '';
   }
 }
+// Concise one-line attribution derived from a stored verification
+// source: the source text with URLs removed (the full text, URLs
+// included, stays available in the expandable details). It is an
+// excerpt of the stored string, never a paraphrase, so nothing is
+// invented. Returns '' when nothing readable remains (for example a
+// source that is only a URL).
+function conciseSource(src) {
+  if (!src) return '';
+  let t = String(src).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
+  t = t.replace(/^\d+\)\s*/, '').replace(/[\s:;,\u2013-]+$/, '').trim();
+  if (t.length > 140) {
+    const cut = t.slice(0, 140);
+    const sp = cut.lastIndexOf(' ');
+    t = (sp > 60 ? cut.slice(0, sp) : cut) + '\u2026';
+  }
+  return t;
+}
 // Verification display, built only from the sweep columns actually stored
-// on the row (verification_status, verification_source). There is no
-// per-priest verified-date column in the data, so no verification date is
-// ever shown; where a source string is stored it is quoted verbatim.
-// Returns a header badge (or '') and a fact-list row (or '').
+// on the row (verification_status, verification_source, status_note).
+// There is no per-priest verified-date column in the data, so no
+// verification date is ever shown. The fact list shows the status and a
+// one-line source attribution; the full stored source text (and, for
+// active priests, the sweep's finding note, which appears nowhere else
+// on the page) sits in an expandable details block, so long verification
+// narratives no longer push the ratings down the page.
+// Returns a header badge (or '') and fact-list rows (or '').
 function verificationHtml(p) {
   const vs = p.verification_status || '';
-  const src = p.verification_source ? esc(p.verification_source) : '';
-  const srcRow = src ? `<div><dt>Verification source</dt><dd class="small">${src}</dd></div>` : '';
+  const attr = conciseSource(p.verification_source);
+  const attrRow = attr ? `<div><dt>Verification source</dt><dd>${esc(attr)}</dd></div>` : '';
+  const detailParts = [];
+  if (p.verification_source) detailParts.push(`<p><strong>Source:</strong> ${esc(p.verification_source)}</p>`);
+  if (p.life_status === 'active' && p.status_note) detailParts.push(`<p><strong>What the directory review found:</strong> ${esc(p.status_note)}</p>`);
+  const details = detailParts.length
+    ? `<details class="verif-details"><summary>Verification details</summary>${detailParts.join('')}</details>`
+    : '';
+  const statusRow = (ddText) => `<div><dt>Listing status</dt><dd>${ddText}${details}</dd></div>${attrRow}`;
   if (vs === 'verified' && p.life_status === 'active') {
     return {
       badge: '<span class="badge badge-verified">Assignment verified</span>',
-      fact: `<div><dt>Listing status</dt><dd>Verified current assignment</dd></div>${srcRow}`,
+      fact: statusRow('Verified current assignment'),
     };
   }
   if (vs === 'verified') {
-    return { badge: '', fact: `<div><dt>Listing status</dt><dd>Status verified in the site&rsquo;s directory review</dd></div>${srcRow}` };
+    return { badge: '', fact: statusRow('Status verified in the site&rsquo;s directory review') };
   }
   if (vs === 'verified_2017_only') {
     return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>Retired per the 2017 directory only; not independently confirmed</dd></div>' };
   }
   if (vs === 'unknown') {
-    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>Checked in the site&rsquo;s directory review; the current assignment could not be confirmed, so the assignment shown is the 2017 listing</dd></div>' };
+    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: statusRow('Checked in the site&rsquo;s directory review; the current assignment could not be confirmed, so the assignment shown is the 2017 listing') };
   }
   return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>2017 Official Catholic Directory listing; not yet independently verified</dd></div>' };
 }
@@ -2440,6 +2468,13 @@ app.get('/priest/:id', async (req, res) => {
       <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">
+      <div class="form-progress" data-progress aria-hidden="true">
+        <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
+        <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
+        <span class="fp-item" data-step="3"><span class="fp-dot">3</span>Your visit</span>
+        <span class="fp-item" data-step="4"><span class="fp-dot">4</span>Notes <span class="fp-opt">(optional)</span></span>
+      </div>
+      <p class="small form-progress-text" data-progress-text aria-live="polite">Most reviews take under a minute.</p>
       <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
       ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
       <p class="small">${MASS_TIMING_NOTE}</p>
@@ -2462,7 +2497,7 @@ app.get('/priest/:id', async (req, res) => {
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" name="attest_age" required> I confirm I am 18 or older.</label></p>
       <p><label><input type="checkbox" name="attest_honest" required> I confirm this review is my own honest opinion.</label></p>
-      <button type="submit" class="btn btn--gold">Submit review</button>
+      <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
     </form>
   </section>`;
   res.send(page(p.name, `<article class="profile-card">
@@ -2662,7 +2697,7 @@ app.get('/about', (req, res) => res.send(page('About', `<div class="prose about-
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>Where the profiles come from</h2>
   <p>The priest profiles come from the 2017 Official Catholic Directory Priests Index. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
-  <p>We have also gone through the directory and attempted to verify and update the profiles against current diocese and parish sources, and that work is still going. In the verification sweep so far, about 37,793 profiles were checked and about 15,272 were resolved. But the underlying directory is still the 2017 one, so some listings may be out of date. Please treat parish assignments as a starting point, not a guarantee.</p></section>
+  <p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The browse directory currently lists 27,220 priests: the listings that, as far as we know, are still serving. About 22,600 profiles have been checked in the directory review so far. About 10,700 of those checks confirmed the priest in his current assignment, and those profiles are marked verified. About 11,900 checks resolved the profile the other way: the priest had died, retired, moved, or otherwise left the listed assignment, and the profile was updated to say so, which is why those priests no longer appear in the browse directory. The rest of the listed priests, about 15,500, have not been checked yet. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>If something is wrong</h2>
   <p>If a listing is wrong or out of date, you can report it. Every priest's profile has a correction form, and the owner reviews each correction. ${DISCLAIMER}</p><p>No paid placement. No sponsored priests.</p></section>

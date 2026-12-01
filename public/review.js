@@ -63,9 +63,64 @@ function initReviewStars() {
     refresh();
   });
 }
+// Review form: four-step progress indicator. The bar is decorative
+// (aria-hidden); a text line under it carries the same information for
+// assistive technology. A step counts as done when its questions have
+// been answered: step 1 when all three priest ratings are chosen, step
+// 2 when the church group has been touched (it is optional and starts
+// on "No rating"), step 3 when the attendance question is answered,
+// step 4 when something is written or both confirmations are ticked.
+// Nothing here changes what the form submits; it only reflects state,
+// so selections are never lost moving through the steps.
+function initReviewProgress() {
+  var bar = document.querySelector('[data-progress]');
+  if (!bar) return;
+  var form = bar.closest('form');
+  if (!form) return;
+  var text = document.querySelector('[data-progress-text]');
+  function groupVal(name) {
+    var c = form.querySelector('input[name="' + name + '"]:checked');
+    return c ? c.value : null;
+  }
+  function done() {
+    var d = {};
+    d[1] = ['pace', 'homily', 'likability'].every(function (n) { return !!groupVal(n); });
+    d[2] = form.dataset.touchedChurch === '1';
+    var att = form.querySelector('select[name="attendance_duration"]');
+    d[3] = !!(att && att.value);
+    var body = form.querySelector('textarea[name="body"]');
+    var age = form.querySelector('input[name="attest_age"]');
+    var honest = form.querySelector('input[name="attest_honest"]');
+    d[4] = !!((body && body.value.trim()) || (age && age.checked && honest && honest.checked));
+    return d;
+  }
+  function refresh() {
+    var d = done();
+    var count = 0;
+    bar.querySelectorAll('[data-step]').forEach(function (item) {
+      var on = !!d[Number(item.getAttribute('data-step'))];
+      item.classList.toggle('done', on);
+      if (on) count++;
+    });
+    if (text) {
+      text.textContent = count === 0
+        ? 'Most reviews take under a minute.'
+        : count === 4
+          ? 'All steps done. Ready to submit.'
+          : count + ' of 4 steps done.';
+    }
+  }
+  form.addEventListener('change', function (e) {
+    if (e.target && e.target.name === 'church_beauty') form.dataset.touchedChurch = '1';
+    refresh();
+  });
+  form.addEventListener('input', refresh);
+  refresh();
+}
 function initReview() {
   initReviewCounters();
   initReviewStars();
+  initReviewProgress();
 }
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', initReview);
