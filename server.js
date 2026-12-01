@@ -3046,7 +3046,7 @@ app.get('/place/:state/:city', async (req, res) => {
   res.send(page(`Priests in ${city}, ${state}`, `
     ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: `/browse?state=${state}` }, { label: `${city}, ${state}` }])}
     <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
-    <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated} have approved reviews, and ${stats.verified_current} have a verified current assignment.</p>
+    <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     ${dioLinks ? `<p class="small">Directory: ${dioLinks}</p>` : ''}
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p></div>
     ${topHtml}
@@ -3090,7 +3090,7 @@ app.get('/diocese/:code', async (req, res) => {
   res.send(page(`${kindLabel} priests`, `
     ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }])}
     <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
-    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated} have approved reviews, and ${stats.verified_current} have a verified current assignment.</p>
+    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p></div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
