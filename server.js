@@ -2505,12 +2505,18 @@ app.get('/browse', async (req, res) => {
         return d[m][n];
       };
       const cleanName = (s) => s.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
-      const target = words.join(' ');
+      // Distance is measured word against word (the typed words
+      // against the name's own words, surname first in the stored
+      // "Last, First" format): comparing against the whole name
+      // string would bury a one-letter typo under the length of the
+      // rest of the name and suggest nothing at all.
+      const longestTarget = Math.max(...words.map((w) => w.length));
       const scored = cand.map((c) => {
-        const nm = String(c.name || '').toLowerCase();
-        const flipped = nm.includes(',') ? nm.split(',').map((s) => s.trim()).reverse().join(' ') : nm;
-        return { c, d: Math.min(lev(target, cleanName(nm)), lev(target, cleanName(flipped))) };
-      }).filter((s) => s.d <= Math.max(2, Math.floor(target.length / 3))).sort((a, b) => a.d - b.d).slice(0, 3);
+        const tokens = cleanName(String(c.name || '')).split(' ').filter(Boolean);
+        let d = Infinity;
+        for (const tw of words) for (const ct of tokens) d = Math.min(d, lev(tw, ct));
+        return { c, d };
+      }).filter((s) => s.d <= Math.max(2, Math.floor(longestTarget / 3))).sort((a, b) => a.d - b.d).slice(0, 3);
       if (scored.length) suggestHtml = `<p class="notice">Did you mean: ${scored.map((s) => `<a href="/priest/${s.c.id}">${esc(s.c.name)}</a>`).join(', ')}?</p>`;
     } catch (e) { console.error('did-you-mean failed', e.message); }
   }
