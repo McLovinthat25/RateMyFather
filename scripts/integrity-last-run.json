@@ -1,0 +1,106 @@
+{
+  "at": "2026-12-01T19:15:33.008Z",
+  "counts": {
+    "pass": 10,
+    "high": 2,
+    "medium": 2
+  },
+  "findings": [
+    {
+      "check": "fixture-rating-math",
+      "severity": "pass",
+      "detail": "fixture overall = 5.0 (canonical) vs 4.7 (retired composite); overallAvg is pace-free; 4 SQL surfaces use the canonical composite"
+    },
+    {
+      "check": "fixture-pagination",
+      "severity": "pass",
+      "detail": "tied rows paginate differently under different arrival orders without a unique key, and identically with the id tiebreaker"
+    },
+    {
+      "check": "source-tiebreakers",
+      "severity": "pass",
+      "detail": "every paginated ORDER BY in server.js ends in a unique id tiebreaker"
+    },
+    {
+      "check": "db-duplicate-groups",
+      "severity": "high",
+      "detail": "49 exact duplicate group(s) on file (baseline: 49); individually resolved Nov 30 — most are different men and must never be merged on name evidence alone"
+    },
+    {
+      "check": "db-retired-class",
+      "severity": "high",
+      "detail": "24 guarded Retired-class record(s) (baseline 24); the isVerifiedCurrent guard suppresses current-assignment claims for them; owner decision pending",
+      "ids": [
+        2180,
+        6509,
+        7068,
+        8797,
+        11150,
+        11226,
+        12086,
+        12203,
+        14168,
+        14398,
+        15617,
+        16252,
+        16406,
+        16524,
+        16956,
+        17742,
+        21776,
+        22748,
+        24591,
+        25099,
+        29807,
+        30863,
+        32649,
+        34538
+      ]
+    },
+    {
+      "check": "db-classification-mirror",
+      "severity": "pass",
+      "detail": "JS and SQL classifiers agree on all 7184 distinct parish values"
+    },
+    {
+      "check": "db-required-fields",
+      "severity": "medium",
+      "detail": "26 record(s) carry a city without a state or a state without a city"
+    },
+    {
+      "check": "db-required-fields",
+      "severity": "medium",
+      "detail": "state value(s) the site has no name for: Italy, GU, MP, VI, PR, AS"
+    },
+    {
+      "check": "db-raw-diocese-codes",
+      "severity": "pass",
+      "detail": "all 212 diocese codes in the data have display names"
+    },
+    {
+      "check": "db-review-invariants",
+      "severity": "pass",
+      "detail": "no orphan reviews; duplicate-prevention invariant holds on both tokens; statuses valid"
+    },
+    {
+      "check": "db-name-damage",
+      "severity": "pass",
+      "detail": "no name fragments or run-on parish values"
+    },
+    {
+      "check": "live-rating-agreement",
+      "severity": "pass",
+      "detail": "all 45 rated profiles print the canonical overall (priest 428, the Alba-Infante case, prints 5.0)"
+    },
+    {
+      "check": "live-pagination",
+      "severity": "pass",
+      "detail": "no repeated cards across 8 pages of the tie-heaviest browse view; total constant at 27,203"
+    },
+    {
+      "check": "live-sitemap",
+      "severity": "pass",
+      "detail": "sitemap count 32026 matches the recomputed composition exactly"
+    }
+  ]
+}

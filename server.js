@@ -4296,7 +4296,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   }).join('') || '<li>None</li>';
   const legalRows = pendingLegal.map((r) => `<li>${esc(r.details.slice(0, 200))} ${act('legal-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
-    <p><a href="/owner/audit">View auto-approved audit list</a></p>
+    <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a></p>
     <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
     <h2>Abuse-flagged reviews &mdash; review these first</h2>
     <p class="small">These reviews were force-held because they may contain an unverified factual allegation (misconduct, a crime, or improper behavior). They are never auto-approved and are not public. Read each one and approve, reject, or delete it.</p>
@@ -4312,6 +4312,58 @@ app.get('/owner/audit', requireOwner, async (req, res) => {
   const rows = (await pool.query(`SELECT * FROM moderation_audit ORDER BY created_at DESC LIMIT 200`)).rows;
   const list = rows.map((r) => `<li>${esc(r.created_at.toISOString())} ${esc(r.action)} ${esc(r.target_type)} ${esc(r.target_id == null ? '' : String(r.target_id))} ${esc(r.detail || '')}</li>`).join('') || '<li>No audit entries yet.</li>';
   res.send(page('Moderation audit', `<h1>Moderation audit</h1><p>Includes auto-approved reviews.</p><ul>${list}</ul><p><a href="/owner">Back to queue</a></p>`));
+});
+// Directory integrity (initiative Part 4, Dec 1, 2026): the owner's
+// standing view of data quality, every figure computed live from the
+// database at render time so it cannot drift. The deep battery —
+// cross-surface rating agreement, pagination walks, the JS/SQL
+// classification mirror, the historical-case fixtures — is
+// scripts/integrity-check.js (read-only); this page shows its last
+// recorded run when one exists on the server, plus the aggregate
+// checks that are cheap enough to run on every view. Nothing here
+// writes, merges, or deletes.
+app.get('/owner/integrity', requireOwner, async (req, res) => {
+  const fig = (await pool.query(`SELECT
+    COUNT(*)::int AS total,
+    COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse_visible,
+    COUNT(*) FILTER (WHERE verification_status='verified' AND verification_source IS NOT NULL AND btrim(verification_source) <> '')::int AS verified,
+    COUNT(*) FILTER (WHERE verification_status='verified' AND (verification_source IS NULL OR btrim(verification_source) = ''))::int AS verified_no_source,
+    COUNT(*) FILTER (WHERE COALESCE(life_status,'') NOT IN ('active',''))::int AS historical,
+    COUNT(*) FILTER (WHERE verification_status IS DISTINCT FROM 'verified')::int AS unverified
+    FROM priests WHERE status='approved'`)).rows[0];
+  const rev = (await pool.query(`SELECT COUNT(*)::int AS published, COUNT(DISTINCT priest_id)::int AS rated FROM reviews WHERE status='approved'`)).rows[0];
+  const dup = (await pool.query(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' GROUP BY name, city, parish HAVING COUNT(*)>1) t`)).rows[0].n;
+  const guarded = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND parish='Retired' AND verification_status='verified' AND life_status='active'`)).rows[0].n;
+  const orphans = (await pool.query(`SELECT COUNT(*)::int AS n FROM reviews r LEFT JOIN priests p ON p.id=r.priest_id WHERE p.id IS NULL`)).rows[0].n;
+  const stacked = (await pool.query(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM reviews WHERE status <> 'rejected' GROUP BY priest_id, source_token_hash HAVING COUNT(*)>1) t`)).rows[0].n;
+  let lastRun = '<p class="small">No full battery run is recorded on this server yet. The battery is scripts/integrity-check.js in the repo; run it read-only and it writes scripts/integrity-last-run.json.</p>';
+  try {
+    const run = JSON.parse(fs.readFileSync(path.join(__dirname, 'scripts', 'integrity-last-run.json'), 'utf8'));
+    lastRun = `<p class="small">Last full battery run: ${esc(run.at)} &mdash; findings by severity: ${esc(JSON.stringify(run.counts))}. The battery never merges, deletes, or repairs; it reports, and a human decides.</p>`;
+  } catch (e) { /* no run recorded on this server */ }
+  const figRow = (label, n, note) => `<tr><td>${label}</td><td><strong>${Number(n).toLocaleString()}</strong></td><td class="small">${note}</td></tr>`;
+  res.send(page('Directory integrity', `<h1>Directory integrity</h1>
+    <p><a href="/owner">Back to queue</a></p>
+    <h2>The directory, live</h2>
+    <table>
+    ${figRow('Total listings', fig.total, 'approved priest records')}
+    ${figRow('Browse-visible', fig.browse_visible, 'the population browse, search, and landing pages draw from')}
+    ${figRow('Verified, with a stored source', fig.verified, 'verification_status = verified and a source on record')}
+    ${figRow('Verified, no stored source', fig.verified_no_source, 'verified, but the evidence text lives elsewhere or was never stored')}
+    ${figRow('Historical / resolved', fig.historical, 'a life status other than active (retired, deceased, moved, and the rest)')}
+    ${figRow('Unverified', fig.unverified, 'never checked by a verification sweep')}
+    ${figRow('Rated priests', rev.rated, 'priests with at least one approved review')}
+    ${figRow('Published reviews', rev.published, 'approved reviews, sitewide')}
+    </table>
+    <h2>Standing findings, live</h2>
+    <table>
+    ${figRow('Suspected duplicate groups', dup, 'exact name + city + parish groups; individually resolved — most are different men, never merge on this alone')}
+    ${figRow('Needs correction (guarded)', guarded, 'parish recorded as "Retired" with a verified active status; current-assignment claims are suppressed for these until you rule')}
+    ${figRow('Orphan reviews', orphans, 'reviews pointing at a priest who does not exist; must always be 0')}
+    ${figRow('Stacked-review pairs', stacked, 'one source holding more than one live review of the same priest; must always be 0')}
+    </table>
+    <h2>Full battery</h2>
+    ${lastRun}`));
 });
 
 // Every mutation below passes requireOwner BEFORE touching data.
