@@ -344,10 +344,11 @@
     { id: 'steeple', title: 'Steeple Stack', blurb: 'Stack the stones into the tallest steeple. Mind the wind after stone fifteen.', verdict: 'Best for patient builders.', how: 'Tap or press Space to drop a stone on the tower. Once per run the buttress catches a clean miss.', howTouch: 'Tap to drop a stone on the tower. Once per run the buttress catches a clean miss.', mount: mountSteeple },
     { id: 'dash', title: 'Sanctuary Dash', blurb: 'The golden cube never stops. Jump the thorns, ride the pews, and reach the sanctuary 9,200px down the nave.', verdict: 'Best for quick reflexes.', how: 'Space, Up, W, click or tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', howTouch: 'Tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', mount: mountDash },
     { id: 'flee', title: 'Flee the Sins', blurb: 'Outrun the seven sins. Grab halos, dash with grace, and mind the confession bell.', verdict: 'Best for a chase.', how: 'Arrows to move, Space for a grace-dash. On a phone, drag on the floor to run, tap to dash. Halos earn guardian halos that turn one catch aside — each new one takes more halos than the last.', howTouch: 'Drag on the floor to run, tap to dash. Halos earn guardian halos that turn one catch aside — each new one takes more halos than the last.', mount: mountFlee },
-    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
+    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
     { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
     { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
     { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'One stick figure, one calling. Pray, study, serve and work, and rise from seminarian to bishop, one day at a time.', verdict: 'Best for dreamers.', how: 'Press 1 to 4 to choose a place each day, or click one: chapel, library, parish hall or town. Space or Enter rests and ends the day. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides.', howTouch: 'Tap a place each day: chapel, library, parish hall or town. Tap Rest to end the day. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides.', mount: mountPilgrim },
+    { id: 'trivia', title: 'Catholic Trivia', blurb: 'Ten questions from the practice pool. Right answers pay 100, and a streak pays more.', verdict: 'Best for the well-catechised.', how: 'Press 1 to 4 or A to D to answer, or tap an answer. Enter moves to the next question. A run of right answers builds a streak bonus.', howTouch: 'Tap an answer. A run of right answers builds a streak bonus.', mount: mountTrivia },
   ];
 
   // ---- arcade shelf ----
@@ -509,7 +510,8 @@
     root.innerHTML = '';
     var head = el('div', 'arcade-head');
     head.appendChild(el('h2', '', 'The Arcade'));
-    head.appendChild(el('p', 'small', 'Ten little games. Best scores live only in your browser.'));
+    var countWords = { 10: 'Ten', 11: 'Eleven', 12: 'Twelve' };
+    head.appendChild(el('p', 'small', (countWords[ARCADE_GAMES.length] || ARCADE_GAMES.length) + ' little games. Best scores live only in your browser.'));
     var tools = el('div', 'arcade-tools');
     var surprise = el('button', 'press', 'Surprise me'); surprise.type = 'button';
     surprise.addEventListener('click', function () {
@@ -819,6 +821,7 @@
     var quarter = 1, clock = RUNGUN_QUARTER_SECONDS;
     var score = 0, best = readBest('rungun'), tds = 0, oppTds = 0, totalYards = 0;
     var bestPlay = 0, drivePlays = 0; // best single-play gain; plays in the current drive
+    var h1Runs = 0, h1Passes = 0, adjMode = null; // first-half tendency and St Swithin's half-time answer to it (Dec 2026)
     var driveYards = 0, qTurnover = false, qScored = false; // yards in the current drive; whether this quarter ended in a turnover or a score, for the opponent's field position
     var down = 1, seriesStart = 80, seriesGain = 0; // four downs, ten yards for a first
     var px = GAME_W / 2, py = RUNGUN_START_Y;
@@ -861,7 +864,7 @@
       // Second-half adjustment: from Q3 the defence is a step quicker,
       // so a game tightens after half time instead of playing the same
       // all four quarters.
-      var spd = function () { return rand(defLo, defHi) * (quarter >= 3 ? 1.08 : 1); };
+      var spd = function () { return rand(defLo, defHi) * (quarter >= 3 ? 1.08 : 1) * (adjMode === 'run' && playKind === 'run' ? 1.06 : 1); };
       // Random front (Nov 10, Mikey: more randomness on the defence):
       // the line covers a random sub-span of the field at a random
       // offset, so the shape is different every snap instead of the
@@ -1062,8 +1065,10 @@
       var perpX = -uy, perpY = ux; // perpendicular to the route
       var mx = (px + passTarget.x) / 2, my = (py + passTarget.y) / 2;
       var side = Math.random() < 0.5 ? -1 : 1;
-      var offShadow = side * rand(55, 80);
-      var offMan = side * rand(42, 58); // same side as the shadow: the
+      // Half-time tendency adjustment: a pass-heavy first half brings the
+      // coverage in tighter on the spot for the second half.
+      var offShadow = side * (adjMode === 'pass' ? rand(48, 68) : rand(55, 80));
+      var offMan = side * (adjMode === 'pass' ? rand(36, 48) : rand(42, 58)); // same side as the shadow: the
       // bracket (opposite sides) squeezed the approach and dropped the
       // catch rate across the board in playtesting, so the contest
       // geometry stays as it was tuned. Lane discipline lives in the
@@ -1090,11 +1095,12 @@
           ringX = clamp(passTarget.x + rx / rl * 44, 40, GAME_W - 40);
           ringY = clamp(passTarget.y + ry / rl * 44, RUNGUN_END_Y + 10, RUNGUN_START_Y - 20);
         }
-        defenders.push({ x: x, y: y, speed: rand(covLo, covHi), heading: Math.atan2(py - y, px - x), cover: true, spotCover: !!s.spot, ringX: ringX, ringY: ringY, hx: x, hy: y, lane: x, aggr: rand(0.9, 1.1), laneGive: rand(0.3, 0.5), laneWidth: rand(40, 55), breakDelay: rand(0, 0.05) });
+        defenders.push({ x: x, y: y, speed: rand(covLo, covHi) * (adjMode === 'pass' ? 1.1 : 1), heading: Math.atan2(py - y, px - x), cover: true, spotCover: !!s.spot, ringX: ringX, ringY: ringY, hx: x, hy: y, lane: x, aggr: rand(0.9, 1.1), laneGive: rand(0.3, 0.5), laneWidth: rand(40, 55), breakDelay: rand(0, 0.05) });
       });
     }
     function startPlay(kind) {
       playKind = kind;
+      if (quarter <= 2) { if (kind === 'run') h1Runs += 1; else h1Passes += 1; }
       if (paused) doResume();
       playStartYards = yardsToGo();
       playStartPy = py;
@@ -1291,17 +1297,31 @@
         ? 'St Swithin\u2019s drove down and scored.'
         : 'St Swithin\u2019s drive stalled.';
       if (quarter === 3) {
-        // Half time: the match so far, and the warning that St Swithin's
-        // have made their adjustments — the defence is a step quicker in
-        // the second half.
+        // Half time: the match so far, and St Swithin's answer to your
+        // first half. The defence is a step quicker in the second half
+        // either way — and now it also keys on your tendency (Dec 2026):
+        // a run-heavy half brings a quicker line on run plays, a
+        // pass-heavy half brings tighter coverage on the spot. A balanced
+        // half gives them nothing to key on. Mixing your plays is the
+        // counter, which is the point: the second half asks a question
+        // the first half wrote.
         state = 'half';
         var halfYards = totalYards;
+        var h1Total = h1Runs + h1Passes;
+        adjMode = null;
+        if (h1Total >= 6 && h1Runs / h1Total >= 0.65) adjMode = 'run';
+        else if (h1Total >= 6 && h1Passes / h1Total >= 0.65) adjMode = 'pass';
+        var adjText = adjMode === 'run'
+          ? 'They have seen the run coming all half: their line is keyed up and quicker on the ground from here. The pass may find the room the run has lost.'
+          : adjMode === 'pass'
+            ? 'They have seen the pass coming all half: their coverage sits tighter on the spot from here, and holds the runner up sooner. The run may find the room the pass has lost.'
+            : 'They could not read you — a balanced half gives them nothing to key on, so the defence is just a step quicker everywhere.';
         coachLine = 'Monsignor Coach: Second half — St Swithin\u2019s have tightened up. Your ball.';
         api.showOverlay(bowlCard('Half time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
           '<p style="margin:0 0 4px;font-size:15px;">' + oppLine + ' ' + matchLine + '</p>' +
           '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + halfYards + ' yards gained · ' + score + ' points.</p>' +
           (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">Best play: +' + bestPlay + ' yards.</p>' : '') +
-          '<p style="margin:0 0 16px;font-size:14px;line-height:1.45;">Second half: St Swithin\u2019s have made their adjustments, so the defence is a step quicker from here.</p>',
+          '<p style="margin:0 0 16px;font-size:14px;line-height:1.45;">Second half: St Swithin\u2019s have made their adjustments. ' + adjText + '</p>',
           bowlBtn('bowl-second-half', 'Second half') + keyHint('Keyboard: Space or Enter starts the second half.')));
         var sh = document.getElementById('bowl-second-half');
         if (sh) sh.addEventListener('click', function () { state = 'choose'; showChoose(); });
@@ -1336,6 +1356,7 @@
       parishSubmitted['rungun'] = false;
       quarter = 1; clock = RUNGUN_QUARTER_SECONDS; score = 0; tds = 0; oppTds = 0; totalYards = 0;
       bestPlay = 0; drivePlays = 0; driveYards = 0; popYards = 0; popT = 0;
+      h1Runs = 0; h1Passes = 0; adjMode = null;
       qTurnover = false; qScored = false;
       px = GAME_W / 2; py = RUNGUN_START_Y; timeGoneShown = false;
       down = 1; seriesStart = 80; seriesGain = 0;
@@ -1481,7 +1502,7 @@
       // A pure run play is a step slower (182 vs 208); a caught pass still
       // runs at full pace. The hold-up already slows a pass, so the run
       // slowdown only applies to a run play before the catch.
-      var speed = ((state === 'run' && !caught) ? 182 : 208) * (impeded ? BOWL_IMPEDE_SLOW : 1); // Same pace with or without the ball: a caught pass
+      var speed = ((state === 'run' && !caught) ? 182 : 208) * (impeded ? (adjMode === 'pass' ? 0.32 : BOWL_IMPEDE_SLOW) : 1); // Same pace with or without the ball: a caught pass
       // gives no speed edge. The catch buys field position, not a faster run.
       px = clamp(px + dx * speed * dt, 16, GAME_W - 16);
       // The goal line is the floor: reaching it scores. The start line is
@@ -2135,7 +2156,7 @@
   function mountStack(parent, onBack) {
     var api = createStage(parent, { title: 'Stained-Glass Blocks', onBack: onBack });
     var COLS = 10, ROWS = 20, CELL = 15, OX = (GAME_W - COLS * CELL) / 2, OY = 10;
-    var grid = [], bag = [], peekBag = null, cur = null, score = 0, lines = 0, level = 1, combo = 0;
+    var grid = [], bag = [], peekBag = null, cur = null, score = 0, lines = 0, level = 1, combo = 0, b2b = false;
     var held = null, canHold = true; // held pane (C key or Hold button), one swap per pane
     var best = readBest('stack');
     var diff = readDiff('stack'); // Easy / Medium / Hard; Medium is the tuned default
@@ -2210,7 +2231,16 @@
       if (cleared) {
         var oldLevel = level;
         combo += 1;
-        score += STACK_POINTS[cleared] * level;
+        // Back-to-back Tetrises (Dec 2026): a four-line clear pays half
+        // again when the last clear before it was also a Tetris, with
+        // only non-clearing panes in between. It gives the strong player
+        // a reason to build for the big clear instead of skimming
+        // singles, and it costs the casual player nothing.
+        var isTetris = cleared === 4;
+        var linePts = STACK_POINTS[cleared] * level;
+        var b2bBonus = (isTetris && b2b) ? Math.round(linePts * 0.5) : 0;
+        if (isTetris) b2b = true; else b2b = false;
+        score += linePts + b2bBonus;
         if (combo > 1) score += (combo - 1) * 50 * level;
         lines += cleared;
         level = 1 + Math.floor(lines / linesPerLevel);
@@ -2218,7 +2248,7 @@
         // names the clear and its points, and a level rise gets its own
         // callout so the quickening pace is never a surprise.
         var clearName = ['', 'Single', 'Double', 'Triple', 'Tetris'][cleared];
-        api.showBanner(clearName + '! +' + (STACK_POINTS[cleared] * oldLevel + (combo > 1 ? (combo - 1) * 50 * oldLevel : 0)) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
+        api.showBanner(clearName + '! +' + (linePts + b2bBonus + (combo > 1 ? (combo - 1) * 50 * oldLevel : 0)) + (b2bBonus ? ' \u00b7 Back-to-back!' : (isTetris ? ' \u00b7 Back-to-back armed' : '')) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
         if (level > oldLevel) { var runAtClear = stackRun; setTimeout(function () { if (runAtClear === stackRun && state === 'playing') api.showBanner('Level ' + level + ' — the panes fall faster', 1500); }, 1300); }
         updateHud();
         // The cleared rows flash amber-gold for a beat before they
@@ -2260,7 +2290,7 @@
       applyStackDiff();
       parishSubmitted['stack'] = false;
       stackRun += 1;
-      resetGrid(); bag = []; peekBag = null; held = null; canHold = true; score = 0; lines = 0; level = 1; combo = 0; dropT = 0; lockT = 0; lockResets = 0; clearingRows = null; clearT = 0;
+      resetGrid(); bag = []; peekBag = null; held = null; canHold = true; score = 0; lines = 0; level = 1; combo = 0; b2b = false; dropT = 0; lockT = 0; lockResets = 0; clearingRows = null; clearT = 0;
       state = 'playing'; api.hideOverlay(); spawn(); updateHud();
     }
     function updateHud() {
@@ -2492,7 +2522,7 @@
     touchRow.appendChild(makeTouchButton('Hold', holdCur, { repeat: false }));
     touchRow.appendChild(makeTouchButton('Slam', slam, { repeat: false, wide: true }));
     api.actions.appendChild(el('p', 'game-note', gameNote('Space or Enter starts and plays again. Left and right to move, Up to turn, Down to drop faster, Space to slam it down, C to hold a pane for later. On touch, drag on the window to slide a pane, tap to turn it, or use the buttons below.', 'Drag on the window to slide a pane, tap to turn it, or use the buttons below.')));
-    api.showOverlay('<h3>Stained-Glass Blocks</h3><p>Fit the falling panes into the window. Complete rows to clear them. ' + gameMark('stack') + '</p>' +
+    api.showOverlay('<h3>Stained-Glass Blocks</h3><p>Fit the falling panes into the window. Complete rows to clear them. Clear four at once — a Tetris — and the next Tetris with no smaller clear in between pays half again: back-to-back. ' + gameMark('stack') + '</p>' +
       diffPickerHtml('stack', diff) +
       '<button type="button" class="big-btn press" id="stack-start">Start stacking</button>' +
       kbdHint('Keyboard: Space or Enter starts stacking.'));
@@ -2518,7 +2548,14 @@
   // the whole run.
   function mountSteeple(parent, onBack) {
     var api = createStage(parent, { title: 'Steeple Stack', onBack: onBack });
-    var tower = [], moving = null, wind = 0, score = 0, best = readBest('steeple');
+    var tower = [], moving = null, wind = 0, windNext = 0, score = 0, best = readBest('steeple');
+    // The wind is rolled one stone ahead (Dec 2026), so the HUD can
+    // forecast the next gust: a rhythm change the player can plan for
+    // instead of one that ambushes the drop after it.
+    function rollWind() {
+      wind = windNext;
+      windNext = (Math.random() - 0.5) * windMag;
+    }
     var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
     var camOff = 0; // the view scrolls down as the tower grows, so the top stays in reach and the wind (stone fifteen) is reachable at all
     var perfectT = 0; // seconds left to show the Perfect flash after a clean drop
@@ -2556,12 +2593,16 @@
       // tower narrows, so a deep run on a thin tower stays humanly
       // playable instead of demanding frame-perfect drops at full pace.
       var soft = clamp(w / 70, 0.6, 1);
-      moving = { x: -w / 2, w: w, dir: 1, speed: (stoneBase + tower.length * stonePer) * soft };
+      // The crane's pace (Dec 2026): full growth to stone 25, half growth
+      // after — a long tower should settle into a tense plateau instead
+      // of a wall no reaction time can beat.
+      var pace = stoneBase + Math.min(tower.length, 25) * stonePer + Math.max(0, tower.length - 25) * stonePer * 0.5;
+      moving = { x: -w / 2, w: w, dir: 1, speed: pace * soft };
     }
     function startGame() {
       applySteepleDiff();
       parishSubmitted['steeple'] = false;
-      tower = []; score = 0; wind = 0; camOff = 0; state = 'playing';
+      tower = []; score = 0; wind = 0; windNext = (Math.random() - 0.5) * windMag; camOff = 0; state = 'playing';
       perfectStreak = 0; perfectT = 0; lastPerfectBonus = 0; // a fresh run starts with no streak carried over
       steepleButtressUsed = false; debris = [];
       api.hideOverlay(); newStone(); updateHud();
@@ -2597,7 +2638,7 @@
           score += 1;
           perfectStreak = 0;
           camOff = Math.max(0, 18 * tower.length - 160);
-          if (tower.length >= windFrom) wind = (Math.random() - 0.5) * windMag;
+          if (tower.length >= windFrom) rollWind();
           api.showBanner('The buttress holds — one narrow stone', 1600);
           updateHud();
           newStone();
@@ -2648,7 +2689,7 @@
       }
       else perfectStreak = 0;
       if (tower.length % 10 === 0) score += 100;
-      if (tower.length >= windFrom) wind = (Math.random() - 0.5) * windMag;
+      if (tower.length >= windFrom) rollWind();
       updateHud();
       newStone();
     }
@@ -2669,7 +2710,7 @@
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Stones: ' + tower.length + '</span>' +
         (perfectStreak > 1 ? '<span>Perfect x' + perfectStreak + '</span>' : '') +
-        '<span>' + (tower.length >= windFrom ? 'Wind: ' + (wind >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(wind)) : 'Calm air') + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>' + (tower.length >= windFrom ? 'Wind: ' + (wind >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(wind)) + ' · next ' + (windNext >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(windNext)) : 'Calm air') + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     var steepleBg = null;
     function draw() {
@@ -2799,8 +2840,9 @@
   }
 
   // ================= Flee the Sins =================
-  // Seven sins chase you. Halos are +25. Grace-dash on Space. The confession
-  // bell rings every 60 seconds and drives the sins back.
+  // Seven sins chase you. Halos are +25, worth 5 more after every bell.
+  // Grace-dash on Space. The confession bell rings every 60 seconds and
+  // drives the sins back.
   // The demo gives the seven sins distinct hunts rather than one shared
   // beeline: Wrath and Lust chase directly, Pride cuts ahead of where you
   // are going, Envy flanks to your side, Sloth plods straight at you.
@@ -2919,7 +2961,7 @@
     function updateHud() {
       // The bell is the reprieve, so its countdown turns gold in the last
       // five seconds — the player can see the rescue coming and hold on.
-      api.setHud('<span class="score">Score: ' + Math.floor(score) + '</span><span>Halos: +25 each</span>' +
+      api.setHud('<span class="score">Score: ' + Math.floor(score) + '</span><span>Halos: +' + (25 + 5 * bellCount) + ' each</span>' +
         (fleeShield ? '<span style="color:#e8b64c;font-weight:700;">Guardian halo</span>' : '') +
         '<span' + (bellT <= 5 ? ' style="color:#e8b64c;font-weight:700;"' : '') + '>Bell in: ' + Math.ceil(bellT) + 's</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
@@ -2981,7 +3023,13 @@
     }
     function tick(dt) {
       if (paused || destroyed || state !== 'playing') return;
-      elapsed += dt; score += dt * 1;
+      elapsed += dt;
+      // Survival pay decays (Dec 2026): the first minute pays a point a
+      // second, after that half a point — while each bell makes the next
+      // halo worth 5 more. Patience alone used to outscore daring,
+      // because no sin can run a moving player down; now the longer a
+      // run lasts, the more its score has to come from the halos.
+      score += dt * (elapsed < 60 ? 1 : 0.5);
       bellT -= dt;
       if (bellT <= 0) {
         bellT = bellEvery;
@@ -3048,7 +3096,7 @@
       for (var i = halos.length - 1; i >= 0; i--) {
         if (Math.hypot(halos[i].x - px, halos[i].y - py) < 20) {
           rings.push({ x: halos[i].x, y: halos[i].y, t: 0 });
-          halos.splice(i, 1); score += 25; if (!fleeShield) fleeHalosSinceShield += 1; spawnHalo(); updateHud();
+          halos.splice(i, 1); score += 25 + 5 * bellCount; if (!fleeShield) fleeHalosSinceShield += 1; spawnHalo(); updateHud();
           // Guardian halo (feature, flagged): halos earn a shield that
           // turns one catch aside. Only one is held at a time, and each
           // new shield costs more halos than the last (5, then 10,
@@ -3152,7 +3200,7 @@
       if (state === 'playing' && !paused && dashCd <= 0) { dashT = 0.45; dashCd = 2; }
     });
     api.actions.appendChild(dashBtn);
-    api.actions.appendChild(el('p', 'game-note', gameNote('Halos are +25, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. Space dashes through the sins. Space or Enter starts and runs again. The bell rings and drives the sins back \u2014 survive until it rings. On touch, drag on the floor to run, tap to dash.', 'Halos are +25, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. The bell rings and drives the sins back \u2014 survive until it rings. Drag on the floor to run, tap to dash.')));
+    api.actions.appendChild(el('p', 'game-note', gameNote('Halos are +25, worth 5 more after every bell, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. Survival pays full for the first minute, then half: the halos carry a long run. Space dashes through the sins. Space or Enter starts and runs again. The bell rings and drives the sins back \u2014 survive until it rings. On touch, drag on the floor to run, tap to dash.', 'Halos are +25, worth 5 more after every bell, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. Survival pays full for the first minute, then half: the halos carry a long run. The bell rings and drives the sins back \u2014 survive until it rings. Drag on the floor to run, tap to dash.')));
     api.showOverlay('<h3>Flee the Sins</h3><p>Seven sins are chasing you. Grab halos, dash with grace, and survive until the bell rings \u2014 it drives the sins back. Halos earn guardian halos that turn one catch aside, and each new one takes more than the last. ' + gameMark('flee') + '</p>' +
       diffPickerHtml('flee', diff) +
       '<button type="button" class="big-btn press" id="flee-start">Start running</button>' +
@@ -3281,17 +3329,25 @@
       updateHud();
     }
     function reachDoor(i) {
+      // Beating the bell pays: the seconds left on the bell are a bonus,
+      // so a quick, confident crossing is worth more than a slow one.
+      var timeBonus = Math.ceil(bellT) * 5;
       if (i === mothDoor) {
-        // Beating the bell pays: the seconds left on the bell are a bonus,
-        // so a quick, confident crossing is worth more than a slow one.
-        var timeBonus = Math.ceil(bellT) * 5;
         var gained = 250 + level * 50 + timeBonus;
         score += gained;
         api.showBanner('Through the right door! +' + gained + (timeBonus > 0 ? ' (incl. +' + timeBonus + ' for beating the bell)' : ''), 1600);
-        level += 1; bellT = bellStart; buildLevel(); resetSpot(); updateHud();
       } else {
-        loseLife('Wrong door');
+        // A neighbour's door (Dec 2026): shelter, but not home. It used
+        // to cost a life; now it banks half the door's worth, without
+        // the bell bonus, and the crossing still counts. The top of the
+        // river is a real choice now — settle for half at the door you
+        // can reach, or ride on for the moth's door and the full worth —
+        // instead of a death for stepping one door wide.
+        var half = Math.round((250 + level * 50) / 2);
+        score += half;
+        api.showBanner('A neighbour\u2019s door: +' + half + ' — shelter, but not home', 1600);
       }
+      level += 1; bellT = bellStart; buildLevel(); resetSpot(); updateHud();
     }
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Lives: ' + '♥'.repeat(Math.max(0, lives)) + '</span>' +
@@ -3560,7 +3616,7 @@
       dpadVec.x = hx; dpadVec.y = hy;
     });
     api.actions.appendChild(el('p', 'game-note', gameNote('Arrows or WASD to move. Space or Enter starts and crosses again. Cross the road, ride the logs and turtles, and enter the door the moth circles before the bell. Turtles dive now and then — do not trust one to stay up. On touch, hold the field to walk toward your finger.', 'Cross the road, ride the logs and turtles, and enter the door the moth circles before the bell. Turtles dive now and then — do not trust one to stay up. Hold the field to walk toward your finger.')));
-    api.showOverlay('<h3>Father\u2019s Crossing</h3><p>Five lanes of traffic, a river, and five church doors. Every step forward is +10. Follow the moth to the right door. ' + (CROSS_GOLDEN_CANDLE ? 'A golden candle waits on the road: +50 and +8s on the bell. ' : '') + gameMark('cross') + '</p>' +
+    api.showOverlay('<h3>Father\u2019s Crossing</h3><p>Five lanes of traffic, a river, and five church doors. Every step forward is +10. Follow the moth to the right door — it pays in full, with a bonus for beating the bell. Any other door is a neighbour\u2019s: it banks half and still counts, when the river will not let you reach the moth\u2019s. ' + (CROSS_GOLDEN_CANDLE ? 'A golden candle waits on the road: +50 and +8s on the bell. ' : '') + gameMark('cross') + '</p>' +
       diffPickerHtml('cross', diff) +
       '<button type="button" class="big-btn press" id="cross-start">Start crossing</button>' +
       kbdHint('Keyboard: Space or Enter starts crossing.'));
@@ -3595,6 +3651,12 @@
   // Second chance: once per season, take back the last week and choose
   // again. Set false to play without it.
   var PASTOR_UNDO_FEATURE = true;
+  // A choice may carry a sixth element: a standing effect { f, c, label }
+  // that keeps helping or costing the parish every week after it is
+  // chosen (a wage, a rent, a fundraiser that keeps paying). Standing
+  // effects are the season's compounding lesson: a decision in week 2
+  // is still on the books in week 15. Totals are clamped (funds ±$60 a
+  // week, congregation ±2 a week) so no single habit runs the parish.
   var PASTOR_DECK = [
     ["The leaky roof", "Rain has found its way through the nave roof, and a bucket now sits in the third pew. The roofing firm can start Monday - for a price.",
       ["Fix it properly, and fix it now", "The roof is mended and the third pew is dry again.", 1, -900, 8],
@@ -3605,7 +3667,7 @@
       ["Side with the director", "The organist plays very loudly on Sunday.", -3, 0, -5],
       ["Make them plan a concert together", "The concert is a triumph, and they are speaking again.", 4, -320, 8]],
     ["Bingo, twice a week?", "The bingo ladies run the most profitable night in the parish hall and want a second weekly session. The youth group, which uses the hall that evening, is less keen.",
-      ["Approve the second bingo night", "The hall is full twice a week now.", 2, 380, 2],
+      ["Approve the second bingo night", "The hall is full twice a week now.", 2, 200, 2, { f: 40, c: 0, label: 'the second bingo night keeps paying its way' }],
       ["Keep bingo to its one night", "Everyone carries on much as before.", 0, 120, 0],
       ["End bingo, and rent the evening out", "The bingo ladies are not best pleased.", -5, 260, -7]],
     ["The boiler has died", "The church boiler has given up in the coldest week of the year. The engineer shakes his head in the way that always precedes a large number.",
@@ -3629,11 +3691,11 @@
       ["Let them run it themselves, cheaply", "It happens, on a shoestring, and mostly works.", 2, -40, 3],
       ["Veto it - too risky", "The young people drift away for a while.", -5, 0, -6]],
     ["The parking war", "Sunday parking has overflowed onto the neighbours street, and the letters have started - polite, then less polite. One mentions the council.",
-      ["Rent the lot next door for Sundays", "Peace returns to the neighbours street.", 3, -300, 5],
+      ["Rent the lot next door for Sundays", "Peace returns to the neighbours street.", 3, -300, 5, { f: -25, c: 0, label: 'the lot rent runs every week' }],
       ["Ask people to walk or share rides", "Some walk; most keep driving.", -2, 0, -3],
       ["Ignore the letters", "The letters keep coming, less polite each time.", -1, 0, -5]],
     ["No catechists", "Sunday school has children enough for three classes and teachers enough for one. The new school year starts in a fortnight.",
-      ["Hire a part-time coordinator", "Three classes, three teachers, happy parents.", 6, -650, 6],
+      ["Hire a part-time coordinator", "Three classes, three teachers, happy parents.", 6, -650, 6, { f: -30, c: 1, label: 'the coordinator draws a wage each week, and the classes keep filling' }],
       ["Ask from the pulpit, by name and need", "Volunteers step forward, slowly.", 4, 0, -1],
       ["Cancel the youngest class", "The youngest children have nowhere to go.", -9, 40, -8]],
     ["One Saturday, two bookings", "A couple wants to marry here on the very Saturday of the parish festival - booked, they point out, before the festival date was set. Both sides await your ruling.",
@@ -3645,12 +3707,12 @@
       ["Change nothing - let it settle", "The newcomers settle in quietly.", 6, 60, 1],
       ["Warn against church-shopping from the pulpit", "The newcomers stop coming, and so do a few others.", -4, -30, -6]],
     ["The confession queue", "Saturday confession now runs a queue out of the door - a good problem, the council calls it. You are only one priest, and Saturday is only so long.",
-      ["Invite a retired priest to help", "Two confessors, and the queue melts away.", 3, -120, 7],
+      ["Invite a retired priest to help", "Two confessors, and the queue melts away.", 3, -120, 7, { f: -15, c: 0, label: 'the retired priest takes a small weekly stipend' }],
       ["Extend your own hours", "A long Saturday, but nobody is turned away.", 2, 0, 5],
       ["Confessions by appointment only", "The queue is gone, and so are some penitents.", -5, 0, -8]],
     ["The school subsidy", "The parish school is beloved and expensive. The finance council wants the parish subsidy debated openly this year, not nodded through.",
       ["Hold a gala for the school", "A glittering night, and the school is richer for it.", 2, 450, 4],
-      ["Raise the subsidy from parish funds", "The school is safe for another year.", 4, -700, 5],
+      ["Raise the subsidy from parish funds", "The school is safe for another year.", 4, -700, 5, { f: -30, c: 0, label: 'the school subsidy goes out every week' }],
       ["Cut the subsidy", "The school community is furious.", -8, 400, -9]],
     ["The snow Sunday", "A serious snowstorm is forecast for Sunday. The plough contractor is ready either way; the question is what the parish does.",
       ["Full schedule, whatever falls", "A hardy few brave the snow, and love you for it.", 1, -160, 5],
@@ -3666,7 +3728,7 @@
       ["Call animal control", "The children do not forgive this one quickly.", -2, 0, -5]],
     ["The votive candles", "Devotion is strong and the candle stands are always full - so full that the fire officer, doing a routine visit, went a little quiet.",
       ["Keep real candles, add a watch rota", "The flames burn on, watched over.", 1, -40, 4],
-      ["Replace them with LED votives", "Safe, but somehow less warm.", 0, -180, -4],
+      ["Replace them with LED votives", "Safe, but somehow less warm.", 0, -180, -4, { f: 10, c: 0, label: 'the LED votives cost nothing to keep burning' }],
       ["Remove half the candle stands", "Devotion finds fewer places to burn.", -3, 20, -6]],
     ["Festival season", "The parish festival - the years big fundraiser and bigger headache - needs a decision on scale while there is still time to book things.",
       ["Go big: rides, raffle, the works", "The biggest festival in years, and the coffers agree.", 6, 720, 7],
@@ -3689,7 +3751,7 @@
       ["Offer the hall afterwards for memories", "Stories and tea in the hall, after a proper Mass.", 1, -40, 3],
       ["Hold the line - nothing extra", "The family buries their mother feeling unheard.", -3, 20, -6]],
     ["The finance councils warning", "Spending has outrun giving for three straight months. The finance council lays the figures in front of you, neatly, like evidence.",
-      ["Publish the full parish accounts", "Open books, and the parish trusts you more.", 1, 150, 6],
+      ["Publish the full parish accounts", "Open books, and the parish trusts you more.", 1, 150, 6, { f: 20, c: 0, label: 'open books keep the giving steady' }],
       ["A quiet word with the big donors", "The donors quietly make up the gap.", 0, 350, -1],
       ["Cut the coffee hour and the flowers", "The parish notices every missing flower.", -2, 120, -6]],
     ["The pew that is theirs", "The Donnelly family has sat in the third pew for forty years. A new family sat there on Sunday, and words were exchanged in the car park. Everyone is watching you.",
@@ -3697,7 +3759,7 @@
       ["Quietly side with the Donnellys", "The new family quietly stops coming.", -3, 0, -4],
       ["Say nothing and let it settle", "The car park stays cold for weeks.", -1, 0, -3]],
     ["The seminarian", "The diocese is sending a seminarian for a placement term. He is twenty-four, keen, and - the bishops letter warns - full of ideas.",
-      ["Give him real responsibility", "He thrives, and the parish loves his energy.", 4, -80, 5],
+      ["Give him real responsibility", "He thrives, and the parish loves his energy.", 4, -80, 5, { f: 0, c: 1, label: 'the seminarian keeps drawing people in' }],
       ["Keep him shadowing you", "He learns, and waits his turn.", 1, -80, 2],
       ["Send him mostly to the school", "The schoolchildren adore him.", 2, -40, 0]],
     ["The journalists question", "A reporter from the local paper is writing about falling church attendance and wants a quote from you - the honest priest angle, she says.",
@@ -3706,7 +3768,7 @@
       ["Blame the times, sharply", "The quote travels further than you hoped.", -5, 0, -5]],
     ["The coffee cart proposal", "The young adults propose a proper coffee cart after Sunday Mass - real coffee, a small price, proceeds to the pantry. The hall coffee, instant and ancient, has its defenders.",
       ["Fund the cart from parish money", "Real coffee, and the pantry benefits too.", 6, -350, 7],
-      ["Let them run it as their own fundraiser", "The young adults run it like a small business.", 4, 140, 5],
+      ["Let them run it as their own fundraiser", "The young adults run it like a small business.", 4, 140, 5, { f: 30, c: 0, label: 'the coffee cart sends its takings to the parish weekly' }],
       ["The hall coffee is enough", "The young adults take their coffee elsewhere.", -2, 0, -3]],
     ["The parish mission", "A well-known mission preacher has one free slot this year and your parish is next on his list. Three nights of preaching, if you want them.",
       ["Book the full three-night mission", "Three full nights, and confessions until midnight.", 8, -460, 9],
@@ -4005,6 +4067,12 @@
   var deck = [], holyWeek = PASTOR_HOLY_WEEK, week = 0, cong = startCong, funds = startFunds, happy = startHappy, over = false, started = false;
     var histCong = [startCong], histHappy = [startHappy], histFunds = [startFunds]; // the season's arc, for the trend chart
     var undoAvailable = false, undoUsed = false, undoSnapshot = null; // second chance: one take-back per season
+    var standing = []; // standing effects chosen so far: { f, c, label }
+    function standingDrift() {
+      var f = 0, c = 0;
+      standing.forEach(function (s) { f += s.f || 0; c += s.c || 0; });
+      return { f: Math.max(-60, Math.min(60, f)), c: Math.max(-2, Math.min(2, c)) };
+    }
     var overdraftWarned = false; // the ledger warns once each time the funds slip below $0
     var halfwayNoted = false; // the halfway ledger entry is written once, even after a take-back
     // The week's event: Holy Week is fixed at the halfway point (week 8),
@@ -4061,6 +4129,12 @@
         '<span>Funds: <b>' + money(funds) + '</b>' + deltaMoney(dFunds) + '</span>' +
         '<span>Happiness: <b>' + happy + '</b>' + delta(dHappy) + '</span>' +
         '<span class="small">This week, about: collection +' + money(expectColl) + ' &middot; costs -' + money(expectCosts) + '</span>' +
+        (standing.length ? '<span class="small">Standing: ' + standing.map(function (s) {
+          var bits = [];
+          if (s.f) bits.push((s.f > 0 ? '+' : '-') + '$' + Math.abs(s.f) + '/wk');
+          if (s.c) bits.push((s.c > 0 ? '+' : '') + s.c + ' families/wk');
+          return esc(s.label) + (bits.length ? ' (' + bits.join(', ') + ')' : '');
+        }).join(' &middot; ') + '</span>' : '') +
         // The season score, live: congregation + happiness + funds / 10, so
         // the player can see the number they are playing for as it moves.
         '<span>Score: <b>' + Math.max(0, Math.round(cong + happy + Math.max(0, funds) / 10)) + '</b></span>' +
@@ -4152,10 +4226,17 @@
       if (PASTOR_UNDO_FEATURE && !undoUsed) {
         undoSnapshot = { week: week, cong: cong, funds: funds, happy: happy,
           histCong: histCong.slice(), histHappy: histHappy.slice(), histFunds: histFunds.slice(),
-          ledgerHtml: ledger.innerHTML, overdraftWarned: overdraftWarned, halfwayNoted: halfwayNoted };
+          ledgerHtml: ledger.innerHTML, overdraftWarned: overdraftWarned, halfwayNoted: halfwayNoted,
+          standing: standing.map(function (s) { return { f: s.f, c: s.c, label: s.label }; }) };
       }
       var fundsBefore = funds;
+      // Standing effects from earlier weeks land before this week's
+      // collection is counted, so a congregation drift compounds into
+      // the collection the same week it lands. A choice made this week
+      // only starts standing next week.
+      var drift = standingDrift();
       cong += ch[2]; funds += ch[3]; happy += ch[4];
+      cong += drift.c;
       // Happiness is a percentage, so it stays on a 0–100 scale: a long
       // run of kind choices used to push it to 160+, which inflated the
       // collection (it multiplies by happy / 100) and the season score.
@@ -4166,8 +4247,15 @@
       histCong.push(cong); histHappy.push(happy);
       var collection = Math.round(cong * (happy / 100) * collMult);
       var costs = costBase + Math.round(cong * costPer);
-      funds += collection - costs;
+      funds += collection - costs + drift.f;
       histFunds.push(funds);
+      // Register this choice's standing effect, if it has one and the
+      // parish is not already living with it.
+      var newStanding = null;
+      if (ch[5] && !standing.some(function (s) { return s.label === ch[5].label; })) {
+        newStanding = { f: ch[5].f || 0, c: ch[5].c || 0, label: ch[5].label };
+        standing.push(newStanding);
+      }
       // The ledger names what the choice itself did, apart from the week's
       // collection and costs, so the player can tell the decision from the
       // arithmetic.
@@ -4176,7 +4264,9 @@
         return (d > 0 ? '+' : '-') + (isMoney ? '$' + Math.abs(d).toLocaleString() : Math.abs(d));
       };
       ledgerEntry('<b>Week ' + (week + 1) + ' — ' + esc(ev[0]) + ':</b> ' + esc(ch[0]) + ' — ' + esc(ch[1]) +
+        (newStanding ? '<br><i>And it stays: ' + esc(newStanding.label) + '.</i>' : '') +
         '<br><span class="pastor-nums">Choice: congregation ' + fmtDelta(ch[2]) + ' &middot; funds ' + fmtDelta(ch[3], true) + ' &middot; happiness ' + fmtDelta(ch[4]) +
+        ((drift.f || drift.c) ? '<br>Standing: funds ' + fmtDelta(drift.f, true) + ' &middot; congregation ' + fmtDelta(drift.c) : '') +
         '<br>Collection +' + money(collection) + ' &middot; Costs -' + money(costs) +
         ' &middot; Congregation ' + cong + ' &middot; Funds ' + money(funds) + ' &middot; Happiness ' + happy + '</span>');
       if (funds < 0 && fundsBefore >= 0 && !overdraftWarned) {
@@ -4199,6 +4289,7 @@
       histCong = s.histCong.slice(); histHappy = s.histHappy.slice(); histFunds = s.histFunds.slice();
       ledger.innerHTML = s.ledgerHtml;
       overdraftWarned = s.overdraftWarned; halfwayNoted = s.halfwayNoted;
+      standing = (s.standing || []).map(function (x) { return { f: x.f, c: x.c, label: x.label }; });
       undoAvailable = false; undoUsed = true; undoSnapshot = null;
       ledgerEntry('<i>Last week taken back. The one second chance is spent.</i>');
       showWeek();
@@ -4227,10 +4318,11 @@
       week = 0; cong = startCong; funds = startFunds; happy = startHappy; over = false; started = true;
       histCong = [startCong]; histHappy = [startHappy]; histFunds = [startFunds];
       undoAvailable = false; undoUsed = false; undoSnapshot = null; overdraftWarned = false; halfwayNoted = false;
+      standing = [];
       ledger.innerHTML = '';
       showWeek();
     }
-    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd your parish for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Keep the pews full, the books out of the red, and the people glad. Your season score is congregation + happiness + funds &divide; 10. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + gameMark('pastor') + '</p>' +
+    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd your parish for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Some decisions stay with the parish — hire help, start something, rent something — and help or cost you every week that follows, so think past this Sunday. Keep the pews full, the books out of the red, and the people glad. Your season score is congregation + happiness + funds &divide; 10. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + gameMark('pastor') + '</p>' +
       diffPickerHtml('pastor', diff) +
       '<button type="button" class="big-btn press" id="pastor-start">Begin the season</button>' +
       kbdHint('Keyboard: Space or Enter begins the season · 1, 2 or 3 picks a choice.');
@@ -4262,11 +4354,13 @@
   }
 
   // ================= Catholic Trivia =================
-  // Ten questions a round, drawn from the difficulty's pool of 30
-  // (180 questions in all). 100 points per right answer, 1,000 for a
-  // perfect round. Every question shows the correct answer and a
-  // one-line explanation after the player answers, so it teaches as
-  // well as tests. Keyboard: 1-4 or A-D to answer, Enter for next.
+  // Ten questions a round, drawn from the difficulty's pool of 60
+  // (180 questions in all). 100 points per right answer, plus a streak
+  // bonus: each right answer in a row adds 10 more than the last, up
+  // to +50, so a perfect round pays 1,350 and a broken streak is felt.
+  // Every question shows the correct answer and a one-line explanation
+  // after the player answers, so it teaches as well as tests.
+  // Keyboard: 1-4 or A-D to answer, Enter for next.
   // The questions come from window.RMF_TRIVIA_ARCADE, embedded by
   // the server on the games page.
   var TRIVIA_ROUND = 10, TRIVIA_POINTS = 100;
@@ -4285,6 +4379,7 @@
     var best = readBest('trivia');
     var pools = (typeof window !== 'undefined' && window.RMF_TRIVIA_ARCADE) || null;
     var round = [], qi = 0, correct = 0, answered = false, over = false;
+    var streak = 0, bestStreak = 0, scoreNow = 0; // the streak bonus makes a run of right answers worth more than the same answers scattered
     function shuffle(arr) {
       var a = arr.slice();
       for (var i = a.length - 1; i > 0; i--) { var j = randInt(0, i); var t = a[i]; a[i] = a[j]; a[j] = t; }
@@ -4292,6 +4387,7 @@
     }
     function startRound() {
       over = false; qi = 0; correct = 0; answered = false;
+      streak = 0; bestStreak = 0; scoreNow = 0;
       var pool = pools && pools[diff] ? pools[diff] : [];
       round = shuffle(pool).slice(0, TRIVIA_ROUND).map(function (q) {
         var order = shuffle([0, 1, 2, 3]);
@@ -4306,7 +4402,7 @@
       if (!q) { showFinal(); return; }
       card.innerHTML =
         diffPickerHtml('trivia', diff) +
-        '<p class="small" style="margin:0 0 4px;">Question ' + (qi + 1) + ' of ' + round.length + ' &middot; ' + esc(q.topic) + ' &middot; Score ' + (correct * TRIVIA_POINTS) + ' &middot; Best ' + best + '</p>' +
+        '<p class="small" style="margin:0 0 4px;">Question ' + (qi + 1) + ' of ' + round.length + ' &middot; ' + esc(q.topic) + ' &middot; Score ' + scoreNow + (streak >= 2 ? ' &middot; Streak ' + streak : '') + ' &middot; Best ' + best + '</p>' +
         '<h3 style="margin:6px 0 14px;">' + esc(q.q) + '</h3>' +
         '<div class="trivia-answers">' +
         q.answers.map(function (a, i) {
@@ -4325,7 +4421,17 @@
       answered = true;
       var q = round[qi];
       var right = i === q.correct;
-      if (right) correct += 1;
+      var pay = 0, bonus = 0;
+      if (right) {
+        correct += 1;
+        streak += 1;
+        if (streak > bestStreak) bestStreak = streak;
+        bonus = Math.min(50, (streak - 1) * 10);
+        pay = TRIVIA_POINTS + bonus;
+        scoreNow += pay;
+      } else {
+        streak = 0;
+      }
       var btns = card.querySelectorAll('.trivia-answer');
       btns.forEach(function (b) {
         var bi = Number(b.getAttribute('data-i'));
@@ -4334,7 +4440,7 @@
         else if (bi === i) b.classList.add('is-wrong');
       });
       var fb = card.querySelector('.trivia-feedback');
-      fb.innerHTML = '<p style="margin:12px 0 4px;font-weight:700;">' + (right ? 'Right! +100' : 'Not quite. The answer is ' + esc(q.answers[q.correct]) + '.') + '</p>' +
+      fb.innerHTML = '<p style="margin:12px 0 4px;font-weight:700;">' + (right ? 'Right! +' + pay + (bonus ? ' (streak of ' + streak + ')' : '') : 'Not quite. The answer is ' + esc(q.answers[q.correct]) + '.') + '</p>' +
         '<p class="small" style="margin:0 0 10px;">' + esc(q.why) + '</p>' +
         '<button type="button" class="press trivia-next">' + (qi + 1 >= round.length ? 'See your score' : 'Next question') + '</button>';
       var next = fb.querySelector('.trivia-next');
@@ -4343,13 +4449,13 @@
     }
     function showFinal() {
       over = true;
-      var score = correct * TRIVIA_POINTS;
+      var score = scoreNow;
       best = writeBest('trivia', score);
       card.innerHTML =
         diffPickerHtml('trivia', diff) +
         '<h3 style="margin:6px 0;">' + (correct === round.length ? 'A perfect round!' : correct >= 7 ? 'Well played.' : 'Good effort.') + '</h3>' +
         '<p style="font-size:20px;margin:6px 0;"><strong>' + score + ' points</strong> &middot; ' + correct + ' of ' + round.length + ' right</p>' +
-        '<p class="small">Best: ' + best + ' &middot; ' + DIFF_LABEL[diff] + ' &middot; 100 points per right answer.</p>' +
+        '<p class="small">Best: ' + best + ' &middot; ' + DIFF_LABEL[diff] + ' &middot; 100 points per right answer, plus a streak bonus up to +50' + (bestStreak >= 3 ? ' &middot; Longest streak: ' + bestStreak : '') + '.</p>' +
         '<p class="trivia-cap-note small"></p>' +
         '<button type="button" class="press trivia-again">Play again</button>';
       wireDiffButtons(card, 'trivia', function () { return diff; }, function (d) { diff = d; writeDiff('trivia', d); startRound(); });
@@ -4394,7 +4500,7 @@
   // Fright lasts 6.5s on level 1, -0.8s per level, 2s minimum.
   // Scatter/chase: 7s scatter, 20s chase, 7s scatter, 20s chase, 5s scatter,
   // then chase forever; sins reverse at each switch.
-  // Speeds: player 111+3/level (cap 126); sins 100+5/level (cap 122);
+  // Speeds: player 111+3/level (cap 126); sins 94+4/level (cap 112);
   // Sloth 93%; frightened 62%. 3 lives; "The candles go dark" ends the run.
   // The maze wall layout is a rebuild (the inspection gave dimensions and
   // rules, not the wall map); the centre was opened so the chalice spawns
@@ -4466,7 +4572,13 @@
     function modeName() { return modeIdx % 2 === 0 ? 'scatter' : 'chase'; }
     function playerSpeed() { return Math.min(126, 111 + 3 * (level - 1)) * playerMult; }
     function sinSpeed(s) {
-      var sp = Math.min(122, 100 + 5 * (level - 1)) * sinMult;
+      // Dec 2026: the sins hunted at 92% of Father's pace with four
+      // distinct targeting brains, and a decent player was dead inside
+      // a minute with a third of the vigil lit. They now run at about
+      // 85% of his pace on level 1 and gain more slowly, so a chase can
+      // be escaped and the vigil can actually be finished on Medium;
+      // Hard's multiplier keeps its hunt frightening.
+      var sp = Math.min(112, 94 + 4 * (level - 1)) * sinMult;
       if (s.name === 'Sloth') sp *= 0.93;
       if (frightT > 0) sp *= 0.62;
       if (s.state === 'eyes') return 200;
@@ -5173,6 +5285,63 @@
       if (dashGateFactor !== 1) {
         L.gates.forEach(function (g) { g.m = 1 + (g.m - 1) * dashGateFactor; });
       }
+      // Speed-aware thorn fairness (Dec 2026): the generator's clearances
+      // were fixed distances, but the cube's jump carries further the
+      // faster it travels — and speed grows with distance and steps up
+      // at the gates. Late in the course a fixed 300px gap could be
+      // shorter than one jump, so the cube landed on the next cluster
+      // no matter when it jumped: an unmakeable jump at full speed.
+      // This pass walks the thorn clusters in order and shifts each one
+      // right until the gap before it fits the jump the player actually
+      // has at that speed, keeping the pew clearance rule too. It is
+      // deterministic, so Retry still replays the same course.
+      var airtime = 2 * dashJump / dashGrav;
+      // The gate multiplier eases toward its target over about half a
+      // second, so just past a downward gate the cube is still travelling
+      // at close to the old, faster multiplier. Fairness has to be judged
+      // at the worst speed the cube can actually have at that point: the
+      // largest multiplier in effect anywhere in the last stretch.
+      function gateAt(x) {
+        var cur = 1, prev = 1, curX = -1;
+        L.gates.forEach(function (g) { if (g.x <= x) { prev = cur; cur = g.m; curX = g.x; } });
+        if (curX >= 0 && x - curX < 420 && prev > cur) return prev; // still easing down from the faster gate
+        return cur;
+      }
+      function jumpDistAt(x) { return Math.min(dashCap, dashBase + dashSlope * x) * gateAt(x) * airtime; }
+      // group the spikes into clusters (spikes within 40px belong together)
+      var clusters = [];
+      L.spikes.slice().sort(function (a, b) { return a.x - b.x; }).forEach(function (sp) {
+        var lastC = clusters[clusters.length - 1];
+        if (lastC && sp.x - lastC.end <= 40) { lastC.spikes.push(sp); lastC.end = sp.x + sp.w; }
+        else clusters.push({ start: sp.x, end: sp.x + sp.w, spikes: [sp] });
+      });
+      var prevEnd = 0;
+      clusters.forEach(function (c) {
+        var need = prevEnd + jumpDistAt(c.start) * 0.78 + 30;
+        // keep the documented pew rule as well: never start within a pew
+        // or the landing room after one (the cube also needs the fall
+        // off the pew's end before it can jump again)
+        L.pews.forEach(function (p) {
+          var clearAfter = p.x + p.w + Math.max(160, jumpDistAt(c.start) * 0.75);
+          if (c.start >= p.x - 40 && c.start < clearAfter) need = Math.max(need, clearAfter);
+        });
+        // and the censer rule the generator never had: a censer hangs
+        // where a jump would carry the cube into it, so a thorn cluster
+        // may not sit in the arc window before a censer, nor hard after
+        // one — the player must be able to pass under the censer on the
+        // ground and still have a full jump left for the thorns
+        L.censers.forEach(function (cn) {
+          var jd = jumpDistAt(c.start);
+          if (c.start < cn.x + jd * 0.6 && c.end > cn.x - jd * 0.75) need = Math.max(need, cn.x + jd * 0.6);
+        });
+        if (c.start < need) {
+          var shift = need - c.start;
+          c.spikes.forEach(function (sp) { sp.x += shift; });
+          c.end += shift; c.start = need;
+        }
+        prevEnd = c.end;
+      });
+      L.spikes = L.spikes.filter(function (sp) { return sp.x < 9050; });
       return L;
     }
     var layout = makeDashLayout();
@@ -5802,13 +5971,17 @@
       return { x: DEF_PATH[DEF_PATH.length - 1][0], y: DEF_PATH[DEF_PATH.length - 1][1] };
     }
     var state = 'ready', paused = false, destroyed = false, raf = 0, last = 0;
-    var coins = 0, lives = 0, wave = 0, wavesDone = 0, earned = 0, popped = 0, leaked = 0;
+    var coins = 0, lives = 0, wave = 0, wavesDone = 0, earned = 0, popScore = 0, popped = 0, leaked = 0;
     var towers = [], sins = [], projs = [], rings = [], queue = [], spawnT = 0;
     var phase = 'build'; // build (between waves) | wave
     var pending = 'bell'; // tower type the next plot tap places
     var selected = -1; // index into towers, or -1
     var best = readBest('defence');
-    function score() { return earned + 25 * wavesDone; }
+    // Score is decoupled from income (Dec 2026 rebalance): a pop pays a
+    // flat 2 points and a turned-back wave 50, however rich the run gets.
+    // Coins still grow with the waves, so the economy snowballs without
+    // the score dwarfing the shared parish daily cap in one long run.
+    function score() { return popScore + 50 * wavesDone; }
     function compFor(w) {
       var pool = ['sloth', 'pride'];
       if (w >= 2) pool.push('envy');
@@ -5852,7 +6025,7 @@
     function startGame() {
       applyDiff();
       parishSubmitted['defence'] = false;
-      coins = startCoins; lives = startLives; wave = 0; wavesDone = 0; earned = 0; popped = 0; leaked = 0;
+      coins = startCoins; lives = startLives; wave = 0; wavesDone = 0; earned = 0; popScore = 0; popped = 0; leaked = 0;
       towers = []; sins = []; projs = []; rings = []; queue = [];
       phase = 'build'; pending = 'bell'; selected = -1; state = 'playing'; paused = false;
       api.pauseBtn.textContent = 'Pause';
@@ -5882,7 +6055,10 @@
     }
     function spawnSin(type, dist) {
       var d = DEF_SINS[type];
-      var hp = Math.round(d.hp * hpMult * (1 + (wave - 1) * 0.25));
+      // Past wave 8 the sins also harden a little each wave (compounding),
+      // so a maxed defence meets its match in the late twenties instead of
+      // farming past wave 35; before that the curve is the classic one.
+      var hp = Math.round(d.hp * hpMult * (1 + (wave - 1) * 0.25) * Math.pow(1.055, Math.max(0, wave - 8)));
       sins.push({ type: type, hp: hp, maxHp: hp, dist: dist || 0, slowT: 0, slowF: 1, sinceHit: 9, dead: false });
     }
     function hurt(s, dmg, pierce) {
@@ -5895,8 +6071,8 @@
     function killSin(s) {
       if (s.dead) return;
       s.dead = true; popped += 1;
-      var r = DEF_SINS[s.type].reward + Math.floor(wave / 3);
-      coins += r; earned += r;
+      var r = DEF_SINS[s.type].reward + Math.floor(wave / 4);
+      coins += r; earned += r; popScore += 2;
       if (rings.length < 40) { var p = posAt(s.dist); rings.push({ x: p.x, y: p.y, r: 4, life: 0.3 }); }
       if (s.type === 'greed') { // splitting: two imps carry on from where it fell
         spawnSin('imp', Math.max(0, s.dist - 8));
@@ -5988,7 +6164,7 @@
         s.sinceHit += dt;
         if (s.type === 'wrath' && s.sinceHit > 0.8 && s.hp < s.maxHp) s.hp = Math.min(s.maxHp, s.hp + 4 * dt); // regenerating
         if (s.slowT > 0) s.slowT -= dt;
-        var spd = DEF_SINS[s.type].speed * speedMult * (s.slowT > 0 ? s.slowF : 1);
+        var spd = DEF_SINS[s.type].speed * speedMult * (1 + 0.01 * Math.max(0, wave - 10)) * (s.slowT > 0 ? s.slowF : 1);
         s.dist += spd * dt;
         if (s.dist >= pathTotal) {
           s.dead = true; leaked += 1; lives -= 1;
@@ -6045,7 +6221,7 @@
       // Wave cleared?
       if (phase === 'wave' && !queue.length && !sins.length) {
         phase = 'build'; wavesDone = wave; coins += 10;
-        api.showBanner('Wave ' + wave + ' turned back. +25 score, +10 coins', 1700);
+        api.showBanner('Wave ' + wave + ' turned back. +50 score, +10 coins', 1700);
         renderPanel();
       }
       updateHud();
@@ -6201,6 +6377,39 @@
   ];
   // The parish's gift at each promotion, in coins: rising costs a little.
   var PILGRIM_FEES = [0, 0, 10, 15, 20, 25];
+  // Crossroads mornings (Dec 2026): from the third day, some mornings
+  // open with a choice that cannot be walked past — two honest options
+  // with real trade-offs, answered before the day can begin. They exist
+  // because the road used to reward the efficient and the random almost
+  // alike: the four places always pay, so only the mornings could make
+  // judgement itself worth points. d holds the deltas; energy and coins
+  // are clamped to what he has.
+  var PILGRIM_CROSSROADS = [
+    { title: 'The stranger at the gate', text: 'A traveller at the gate asks for money for the road — or a bed for the night, if the house can spare one. The purse is not heavy, and the day has not begun.',
+      options: [
+        { label: 'Give him coins for the road', result: 'He grips the coins like a rope thrown to him, and blesses the house by name.', d: { coins: -8, charity: 3, rep: 1 } },
+        { label: 'The house is full — send him on', result: 'He nods like he expected it, and walks on into the road. The gate feels colder afterwards, and word travels.', d: { rep: -2 } } ] },
+    { title: 'The bishop\u2019s letter', text: 'The bishop writes: preach at the cathedral this Sunday. The same Sunday, the food bank expects him, as it has every month. Both letters sit on the desk.',
+      options: [
+        { label: 'Preach at the cathedral', result: 'The cathedral is full, and his name is spoken kindly in high places. The food bank managed — just.', d: { rep: 4, faith: 1 } },
+        { label: 'Keep your word to the food bank', result: 'Crates lifted, lists kept, nobody turned away. Word of that travels too, in its own way.', d: { charity: 3, rep: 1 } } ] },
+    { title: 'The old book', text: 'A bookseller in the town has a commentary he has wanted for years — one copy, priced like it knows. His purse holds just enough, if nothing else goes wrong.',
+      options: [
+        { label: 'Buy it, and be careful after', result: 'The book is his. The purse is empty, and the margins are already filling with notes.', d: { coins: -12, wisdom: 4 } },
+        { label: 'Copy what he needs in the shop', result: 'An hour standing at the counter, copying by hand. The bookseller pretends not to mind.', d: { wisdom: 2, energy: -1 } } ] },
+    { title: 'The night bell', text: 'The bell rings at two in the morning: a sick call, an old woman asking for a priest. Tomorrow was set aside for study, and the walk is long in the dark.',
+      options: [
+        { label: 'Go at once', result: 'He goes, and sits with her until the sky lightens. The study day is gone, and it does not matter.', d: { faith: 2, charity: 2, energy: -2 } },
+        { label: 'Send word: at dawn', result: 'She sleeps, and he comes at dawn as promised. Some in the town think the night should have won.', d: { wisdom: 1, rep: -1 } } ] },
+    { title: 'The harvest', text: 'The farmers are short of hands for the harvest, and the weather will not wait. The same day was promised to the chapel, for quiet. Both are calling.',
+      options: [
+        { label: 'Work the harvest', result: 'A day in the fields, paid fairly and fed well. His hands ache; the barns are full.', d: { coins: 10, charity: 1, energy: -2 } },
+        { label: 'Keep the retreat day', result: 'A whole day of quiet. He comes back with his shoulders down and his mind clear.', d: { faith: 3 } } ] },
+    { title: 'The dispute', text: 'Two parishioners are quarrelling over a fence line, and both have asked him to judge it. Each is certain. Each has brought witnesses.',
+      options: [
+        { label: 'Hear them both, at length', result: 'Two hours of listening, and the fence moves half a foot. Both men shake his hand, then — carefully — each other\u2019s.', d: { wisdom: 2, rep: 2, energy: -2 } },
+        { label: 'Pray with them first, then talk', result: 'The prayer is awkward, then less so. The talk after it is shorter than anyone expected.', d: { faith: 2, charity: 1 } } ] }
+  ];
   function mountPilgrim(parent, onBack) {
     var wrap = el('div', 'pilgrim-wrap');
     var head = el('div', 'game-head');
@@ -6231,6 +6440,7 @@
     var best = readBest('pilgrim');
     var day = 1, rank = 0, faith = 5, wisdom = 5, charity = 5, rep = 0, coins = 20, energy = maxEnergy;
     var over = false, started = false, note = '';
+    var pendingChoice = null, lastCrossroads = -1; // the crossroads morning waiting to be answered
     function reqFor(target) {
       var base = PILGRIM_REQS[target];
       if (!base) return null;
@@ -6353,6 +6563,22 @@
       var acts = actions();
       var html = '<h3>Day ' + day + ' \u2014 ' + PILGRIM_RANKS[rank] + '</h3>';
       if (note) html += '<p class="pilgrim-scene">' + esc(note) + '</p>';
+      if (pendingChoice) {
+        // A crossroads morning: the choice is answered before the day
+        // can begin — no actions, no rest, no promotion until he picks.
+        html += '<div class="pilgrim-crossroads"><h4 style="margin:4px 0 6px;">' + esc(pendingChoice.title) + '</h4>' +
+          '<p style="margin:0 0 10px;">' + esc(pendingChoice.text) + '</p><div class="pilgrim-actions">' +
+          pendingChoice.options.map(function (o, i) {
+            return '<button type="button" class="pilgrim-choice-btn pilgrim-action press" data-i="' + i + '"><b>' + esc(o.label) + '</b>' + kbdChip(String(i + 1)) + '</button>';
+          }).join('') + '</div></div>' +
+          kbdHint('Keyboard: 1 or 2 answers.');
+        card.innerHTML = html;
+        card.querySelectorAll('.pilgrim-choice-btn').forEach(function (btn) {
+          btn.addEventListener('click', function () { chooseCrossroads(parseInt(btn.getAttribute('data-i'), 10)); });
+        });
+        renderStats();
+        return;
+      }
       if (rank < 5) {
         html += '<p class="pilgrim-next">Next: <b>' + PILGRIM_RANKS[rank + 1] + '</b> \u2014 needs ' + reqText(rank + 1) +
           (PILGRIM_FEES[rank + 1] > 0 ? ' \u00b7 and ' + PILGRIM_FEES[rank + 1] + ' coins as the parish\u2019s gift' : '') + '.</p>';
@@ -6381,8 +6607,24 @@
       if (rest) rest.addEventListener('click', restDay);
       renderStats();
     }
+    function chooseCrossroads(i) {
+      if (over || !started || !pendingChoice) return;
+      var o = pendingChoice.options[i];
+      if (!o) return;
+      var d = o.d || {};
+      faith = clamp(faith + (d.faith || 0), 0, 100);
+      wisdom = clamp(wisdom + (d.wisdom || 0), 0, 100);
+      charity = clamp(charity + (d.charity || 0), 0, 100);
+      rep = clamp(rep + (d.rep || 0), 0, 100);
+      coins = Math.max(0, coins + (d.coins || 0));
+      energy = clamp(energy + (d.energy || 0), 0, maxEnergy);
+      note = o.result;
+      ledgerEntry('<b>Day ' + day + ' \u2014 ' + esc(pendingChoice.title) + ':</b> ' + esc(o.label) + '. ' + esc(o.result));
+      pendingChoice = null;
+      showDay();
+    }
     function doAction(i) {
-      if (over || !started) return;
+      if (over || !started || pendingChoice) return;
       var a = actions()[i];
       if (!a || energy < a.cost) return;
       energy -= a.cost;
@@ -6422,12 +6664,26 @@
       showDay();
     }
     function restDay() {
-      if (over || !started) return;
+      if (over || !started || pendingChoice) return;
       if (day >= dayLimit) { endRun('The road ends here \u2014 for now.', false); return; }
       day += 1;
       var paid = Math.min(coins, upkeep);
       coins -= paid;
       energy = maxEnergy;
+      // A crossroads morning, about one rest in three from the third
+      // day: a choice waits at the gate, and the day cannot begin until
+      // it is answered. When one comes, it replaces the passive morning
+      // events below (which also run a little less often than they did).
+      if (day >= 3 && Math.random() < 0.38) {
+        var ci = randInt(0, PILGRIM_CROSSROADS.length - 1);
+        if (ci === lastCrossroads) ci = (ci + 1) % PILGRIM_CROSSROADS.length;
+        lastCrossroads = ci;
+        pendingChoice = PILGRIM_CROSSROADS[ci];
+        note = 'At the gate this morning, a choice was waiting.';
+        ledgerEntry('<b>Day ' + day + ':</b> A crossroads morning \u2014 ' + esc(pendingChoice.title) + '. <span class="pilgrim-nums">Upkeep -' + paid + ' coins \u00b7 Energy restored.</span>');
+        showDay();
+        return;
+      }
       // The world remembers: from the third morning on, some days begin
       // with the parish answering back. A charitable pilgrim hears from
       // grateful givers most of all.
@@ -6437,7 +6693,7 @@
           var gift = randInt(5, 10);
           coins += gift;
           morning = 'A gift at the door before Mass: ' + gift + ' coins from a family he once fed, with a note that just says thank you.';
-        } else if (Math.random() < 0.30) {
+        } else if (Math.random() < 0.18) {
           // Easter egg, far rarer than any ordinary morning: most runs
           // never see it, and it pays no more than the rosary does.
           if (Math.random() < 0.04) {
@@ -6463,13 +6719,13 @@
       applyPilgrimDiff();
       parishSubmitted['pilgrim'] = false;
       day = 1; rank = 0; faith = 5; wisdom = 5; charity = 5; rep = 0; coins = 20; energy = maxEnergy;
-      over = false; started = true;
+      over = false; started = true; pendingChoice = null; lastCrossroads = -1;
       note = 'First morning in the seminary. Plain room, plain cassock, one long road ahead of him.';
       ledger.innerHTML = '';
       ledgerEntry('<b>Day 1:</b> The path begins. Pray, study, serve and work \u2014 and mind the coins, for rising costs a little.');
       showDay();
     }
-    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One stick figure, one calling. Each day, spend his energy at the chapel, the library, the parish hall or in the town, and rise from Seminarian to Bishop before the days run out. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides \u2014 no single road gets him there. Score counts each virtue up to the measure a bishop needs, Reputation up to 50, a little for his coins, and 100 for every rank, less 3 for every day taken, so a swift balanced walk outscores a long grind. ' + gameMark('pilgrim') + '</p>' +
+    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One stick figure, one calling. Each day, spend his energy at the chapel, the library, the parish hall or in the town, and rise from Seminarian to Bishop before the days run out. Some mornings open with a crossroads \u2014 a choice at the gate with something real on both sides \u2014 and the day waits until he answers it. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides \u2014 no single road gets him there. Score counts each virtue up to the measure a bishop needs, Reputation up to 50, a little for his coins, and 100 for every rank, less 3 for every day taken, so a swift balanced walk outscores a long grind. ' + gameMark('pilgrim') + '</p>' +
       diffPickerHtml('pilgrim', diff) +
       '<button type="button" class="big-btn press" id="pilgrim-start">Begin the path</button>' +
       kbdHint('Keyboard: Space or Enter begins the path \u00b7 1 to 4 chooses a place.');
@@ -6481,6 +6737,7 @@
       if (kbdTyping(e)) return;
       var k = e.key.toLowerCase();
       if (k === '1' || k === '2' || k === '3' || k === '4') {
+        if (!over && started && pendingChoice) { if (k === '1' || k === '2') chooseCrossroads(parseInt(k, 10) - 1); return; }
         if (!over && started && card.querySelector('.pilgrim-action')) doAction(parseInt(k, 10) - 1);
         return;
       }

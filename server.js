@@ -1103,17 +1103,31 @@ const LOST_SHEEP_SCRIPT = `
     var elapsed = ROUND_MS - timeLeft;
     var visible = cfg.visible - Math.min(300, elapsed / 150);
     setTimeout(function () {
-      if (cell.kind && cell.popSeq === myPop) clearCell(cell);
+      if (cell.kind && cell.popSeq === myPop) {
+        // A sheep that slips away breaks the streak (Dec 2026): the
+        // streak bonus used to be free, because only the wolf could
+        // break it and ignoring a sheep cost nothing. Now the flock
+        // escaping is the mistake, and the wolf is the trap.
+        if (kind !== 'wolf' && streak > 0) {
+          streak = 0;
+          streakEl.textContent = '0';
+        }
+        clearCell(cell);
+      }
     }, visible);
   }
   function schedulePop() {
     var cfg = DIFFS[diff];
     var elapsed = ROUND_MS - timeLeft;
-    var interval = Math.max(380, cfg.pop - Math.min(200, elapsed / 150));
+    // The last ten seconds, the flock panics (Dec 2026): pops come a
+    // third faster and doubles are likelier, so the round ends in a
+    // scramble instead of winding down at the same pace it began.
+    var panic = timeLeft <= 10000;
+    var interval = Math.max(380, cfg.pop - Math.min(200, elapsed / 150)) * (panic ? 0.72 : 1);
     popTimer = setTimeout(function () {
       if (!running) return;
       popOne();
-      if (elapsed > cfg.doubleAfter && Math.random() < 0.35) popOne();
+      if ((elapsed > cfg.doubleAfter || panic) && Math.random() < (panic ? 0.5 : 0.35)) popOne();
       schedulePop();
     }, interval);
   }
@@ -1125,10 +1139,14 @@ const LOST_SHEEP_SCRIPT = `
     timer = setTimeout(tick, 100);
   }
   function verdict(n) {
-    if (n >= 20) return 'Legendary Shepherd - the whole flock, home before dark.';
-    if (n >= 15) return 'Master Shepherd. Not one sheep left behind.';
-    if (n >= 10) return 'A fine shepherd - the flock trusts you.';
-    if (n >= 5) return 'A steady shepherd. The flock is mostly home.';
+    // Recalibrated (Dec 2026): the tiers were set when a sheep was a
+    // point, but the streak bonus pays up to four a catch, so every
+    // tapping hand was "Legendary". The titles now sit on the real
+    // scale of a 45-second round.
+    if (n >= 240) return 'Legendary Shepherd - the whole flock, home before dark.';
+    if (n >= 170) return 'Master Shepherd. Hardly a sheep left behind.';
+    if (n >= 110) return 'A fine shepherd - the flock trusts you.';
+    if (n >= 55) return 'A steady shepherd. The flock is mostly home.';
     return 'The flock is still wandering. Give it another round.';
   }
   function startGame() {
@@ -1160,7 +1178,7 @@ const LOST_SHEEP_SCRIPT = `
       try { window.localStorage.setItem('rmf_lost_sheep_best', String(best)); } catch (e) {}
       bestEl.textContent = String(best);
     }
-    var msg = 'Time! You rounded up ' + score + ' sheep. ' + verdict(score);
+    var msg = 'Time! You scored ' + score + '. ' + verdict(score);
     if (bestStreak >= 5) msg += ' Best streak: ' + bestStreak + ' in a row.';
     if (isBest) msg += ' A new best!';
     endText.textContent = msg;
@@ -1251,7 +1269,7 @@ function errorPage(opts) {
     + '<div class="game-bar" aria-hidden="true"><i id="sheep-bar"></i></div>'
     + '<div class="diff-row"><span class="lbl">Difficulty</span><button type="button" class="diff-btn sheep-diff-btn" data-diff="easy" aria-pressed="false">Easy</button><button type="button" class="diff-btn sheep-diff-btn" data-diff="medium" aria-pressed="true">Medium</button><button type="button" class="diff-btn sheep-diff-btn" data-diff="hard" aria-pressed="false">Hard</button></div>'
     + '<div class="game-grid" id="sheep-grid"></div>'
-    + '<div class="game-overlay" id="sheep-start-panel"><p>Sheep pop out of the bushes. Tap one to round it up. A golden sheep is worth 3, and catching sheep in a row builds your streak: every 5 in a row adds a bonus point per sheep. Mind the wolf &mdash; tapping him costs a sheep and breaks your streak.</p><p class="kbd-hint">On a computer, keys 1 to 9 catch the sheep in each bush. Space starts a round.</p><p><button class="btn" id="sheep-start" type="button">Start rounding them up</button></p></div>'
+    + '<div class="game-overlay" id="sheep-start-panel"><p>Sheep pop out of the bushes. Tap one to round it up. A golden sheep is worth 3, and catching sheep in a row builds your streak: every 5 in a row adds a bonus point per sheep. But a sheep that slips away breaks your streak, and in the last ten seconds the flock panics and runs faster. Mind the wolf &mdash; tapping him costs a sheep and breaks your streak too.</p><p class="kbd-hint">On a computer, keys 1 to 9 catch the sheep in each bush. Space starts a round.</p><p><button class="btn" id="sheep-start" type="button">Start rounding them up</button></p></div>'
     + '<div class="game-overlay" id="sheep-end-panel" hidden><p id="sheep-end-text"></p><p><button class="btn" id="sheep-again" type="button">Play again</button></p></div>'
     + '</section>'
     + '<p class="small"><a href="/">Home</a> &middot; <a href="/browse">Browse priests</a> &middot; <a href="/games">Arcade</a> &middot; <a href="/about">About</a></p>'
@@ -1385,6 +1403,40 @@ app.get('/', async (req, res) => {
     </section>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
+  // Daily trivia (the scored round) lives here (moved back Dec 1, 2026
+  // at the owner's direction: it was in the way of the games on /games).
+  // The full presentation — display name, speed-decayed points, the
+  // shared daily leaderboard in trivia_daily_scores — with every
+  // element id and the window.RMF_TRIVIA payload trivia.js has always
+  // used. It sits last on the page, below Highest rated, so the page
+  // still reads hero, verse, ratings, then the round.
+  const triviaRound = dailyTriviaQuestions();
+  let triviaTop = [];
+  try {
+    const { rows: tt } = await pool.query(`SELECT name, points, correct, ms FROM trivia_daily_scores WHERE day=$1 ORDER BY points DESC, ms ASC LIMIT 5`, [triviaRound.date]);
+    triviaTop = tt;
+  } catch (e) { console.error('trivia board query failed', e.message); }
+  const triviaBest = triviaTop[0] || null;
+  const triviaBestLine = triviaBest
+    ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
+    : 'No one has played today yet. Be the first.';
+  const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
+  const triviaHtml = `<section class="home-section games-daily" id="trivia">
+  <div class="section-head">
+  <p class="eyebrow">Every day</p>
+  <h2>Daily trivia</h2>
+  <p class="lede">Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
+  </div>
+  <p class="trivia-best" id="trivia-best">${esc(triviaBestLine)}</p>
+  ${triviaBoardHtml}
+  <div class="trivia-start">
+  <label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label>
+  <div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn btn--gold press" id="trivia-start">Start</button></div>
+  </div>
+  <div id="trivia-panel" aria-live="polite"></div>
+  <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
+  <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
+  </section>`;
   res.send(page('Home', `
     <section class="hero">
       <div class="hero-photo">
@@ -1403,7 +1455,8 @@ app.get('/', async (req, res) => {
       </div>
     </section>${GLASS}
     ${verseHtml}
-    ${ratingsHtml}`, '', {
+    ${ratingsHtml}
+    ${triviaHtml}`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
     description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
     canonical: '/',
@@ -1902,52 +1955,22 @@ app.post('/api/trivia/score', async (req, res) => {
 });
 
 app.get('/games', async (req, res) => {
-  // Daily trivia (the scored round) lives here now (Dec 1, 2026
-  // homepage redesign): the full game — display name, speed-decayed
-  // points, the shared daily leaderboard in trivia_daily_scores —
-  // moved off the homepage intact, with every element id and the
-  // window.RMF_TRIVIA payload trivia.js has always used. The homepage
-  // shows the same three questions in a quiet tap-to-reveal form
-  // instead. The arcade's own trivia game further down is a separate
-  // practice pool (RMF_TRIVIA_ARCADE) and is not this round.
-  const triviaRound = dailyTriviaQuestions();
-  let triviaTop = [];
-  try {
-    const { rows: tt } = await pool.query(`SELECT name, points, correct, ms FROM trivia_daily_scores WHERE day=$1 ORDER BY points DESC, ms ASC LIMIT 5`, [triviaRound.date]);
-    triviaTop = tt;
-  } catch (e) { console.error('trivia board query failed', e.message); }
-  const triviaBest = triviaTop[0] || null;
-  const triviaBestLine = triviaBest
-    ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
-    : 'No one has played today yet. Be the first.';
-  const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
+  // This page is just the games (Dec 1, 2026): the scored daily trivia
+  // round moved back to the homepage at the owner's direction, because
+  // it sat in the way of the arcade here. The arcade's own trivia game
+  // is a separate practice pool (RMF_TRIVIA_ARCADE) and is not the
+  // daily round.
   res.send(page('Games', `
   <div class="section-head">
   <p class="eyebrow">Play</p>
   <h1>Games</h1>
-  <p class="lede">The scored daily trivia round, and ten short, reverent games for the pews.</p>
+  <p class="lede">Ten short, reverent games for the pews, plus the arcade's own trivia game.</p>
   </div>
-  <section class="home-section games-daily" id="trivia">
-  <div class="section-head">
-  <p class="eyebrow">Every day</p>
-  <h2>Daily trivia</h2>
-  <p class="lede">Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
-  </div>
-  <p class="trivia-best" id="trivia-best">${esc(triviaBestLine)}</p>
-  ${triviaBoardHtml}
-  <div class="trivia-start">
-  <label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label>
-  <div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn btn--gold press" id="trivia-start">Start</button></div>
-  </div>
-  <div id="trivia-panel" aria-live="polite"></div>
-  <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
-  <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
-  </section>
   <section class="home-section">
   <div class="section-head">
   <p class="eyebrow">The arcade</p>
   <h2>Eleven little games</h2>
-  <p class="lede">The arcade shelf, with a leaderboard for every game. Its trivia game is a separate practice pool, not the daily round above.</p>
+  <p class="lede">The arcade shelf, with a leaderboard for every game. Its trivia game is a separate practice pool; the scored daily round lives on the home page.</p>
   </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
@@ -1964,7 +1987,7 @@ app.get('/games', async (req, res) => {
       if (rb) rb.addEventListener('click', function () { location.reload(); });
     }, 6000);
   })();</script>
-  </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, plus the daily trivia round, with leaderboards for every game.' }));
+  </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, with a leaderboard for every game.' }));
 });
 
 // Saved priests: the list lives in the visitor's own browser (localStorage),
@@ -2622,7 +2645,9 @@ app.get('/browse', async (req, res) => {
     kindParam ? `<input type="hidden" name="kind" value="${kindParam}">` : '',
   ].join('');
   const placeOpts = await placeOptions(state, city, diocese);
-  // Find by place lives below the results now, in its own form: pick a
+  // Find by place sits inside the browse controls panel (clean pass,
+  // Dec 1, 2026), collapsed under a "Find by place" disclosure unless a
+  // place filter is already active, in its own form: pick a
   // state, then a city, then a diocese, then Browse priests to filter.
   // The search form keeps the active place filter as hidden inputs, so
   // refining the text search cannot silently drop it (the selects used
@@ -2630,15 +2655,17 @@ app.get('/browse', async (req, res) => {
   // likewise carries the text query and category filter, so picking a
   // place never drops those either. places.js works wherever the
   // .place-filters block sits in the page; it does not need the form.
-  const placeSection = `<form action="/browse" method="get" class="place-form">
+  const placeSection = `<details class="place-details"${state || city || diocese ? ' open' : ''}>
+    <summary>Find by place</summary>
+    <form action="/browse" method="get" class="place-form">
     <div class="place-section">
-    <h2>Find by place</h2>
     <p class="explainer">Pick a state, then a city, then a diocese. Type in any box to search the list.</p>
     ${placeFiltersHtml(placeOpts, state, city, diocese, true)}
     ${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}${FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : ''}${sort ? `<input type="hidden" name="sort" value="${esc(sort)}">` : ''}${dirHidden}
     <p class="section-more"><button type="submit" class="btn btn--gold btn-pill press">Browse priests</button></p>
     </div>
-  </form>`;
+    </form>
+  </details>`;
   // The category filter select was removed from the search row to keep it one
   // box; an active filter is kept as a hidden input so refining the text
   // search does not silently drop it. Entry points are the home chips.
@@ -2710,48 +2737,53 @@ app.get('/browse', async (req, res) => {
     <h1>${esc(heading)}</h1>
     <p class="lede">${browseLede}</p>
     </div>
+    <div class="browse-controls">
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
         <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search"></span>
         ${filterHidden}${placeHidden}${dirHidden}
         <button type="submit">Search</button>
       </div>
-      ${FILTERS[filter] ? '' : `<div class="sort-row"><label for="browse-sort">Sort by</label>
+      <div class="filter-grid">
+      ${FILTERS[filter] ? '' : `<div class="filter-field"><label for="browse-sort">Sort by</label>
       <select id="browse-sort" name="sort">
         <option value="">${words.length ? 'Best matches' : 'Name, A to Z'}</option>
         <option value="name"${sort === 'name' ? ' selected' : ''}>Name, A to Z</option>
         <option value="top"${sort === 'top' ? ' selected' : ''}>Highest rated</option>
         <option value="most"${sort === 'most' ? ' selected' : ''}>Most reviewed</option>
         <option value="recent"${sort === 'recent' ? ' selected' : ''}>Recently reviewed</option>
-      </select>
-      <span class="small">Highest rated weights priests with few reviews toward the overall average; counts are on every card.</span></div>`}
-      <div class="sort-row"><label for="browse-rated">Rating</label>
+      </select></div>`}
+      <div class="filter-field"><label for="browse-rated">Rating</label>
       <select id="browse-rated" name="rated">
         <option value="">Rated and unrated</option>
         <option value="rated"${ratedParam === 'rated' ? ' selected' : ''}>Rated only</option>
         <option value="unrated"${ratedParam === 'unrated' ? ' selected' : ''}>Not yet rated</option>
-      </select>
-      <label for="browse-minrev">Reviews</label>
+      </select></div>
+      <div class="filter-field"><label for="browse-minrev">Reviews</label>
       <select id="browse-minrev" name="minrev">
         <option value="">Any number</option>
         ${[1, 2, 3, 5, 10].map((n) => `<option value="${n}"${minrev === n ? ' selected' : ''}>At least ${n}</option>`).join('')}
-      </select>
-      <label for="browse-assign">Assignment</label>
+      </select></div>
+      <div class="filter-field"><label for="browse-assign">Assignment</label>
       <select id="browse-assign" name="assign">
         <option value="">Current and historical</option>
         <option value="current"${assignParam === 'current' ? ' selected' : ''}>Verified current</option>
         <option value="listing"${assignParam === 'listing' ? ' selected' : ''}>2017 listing only</option>
-      </select>
-      <label for="browse-kind">Listing type</label>
+      </select></div>
+      <div class="filter-field"><label for="browse-kind">Listing type</label>
       <select id="browse-kind" name="kind">
         <option value="">All types</option>
         ${LISTING_KINDS.map((k) => `<option value="${k}"${kindParam === k ? ' selected' : ''}>${KIND_LABELS[k]}</option>`).join('')}
       </select></div>
+      </div>
+      ${FILTERS[filter] ? '' : '<p class="controls-note small">Highest rated weights priests with few reviews toward the overall average; counts are on every card.</p>'}
     </form>
     <script${cspNonceAttr()}>(function(){var f=document.getElementById('browse-form');if(!f)return;f.querySelectorAll('select').forEach(function(s){s.addEventListener('change',function(){f.submit();});});})();</script>
-    ${chipsHtml}${regionLinks}${directoryLinks}${note}${suggestHtml}${matchLine}
+    ${placeSection}
+    </div>
+    ${chipsHtml}${regionLinks || directoryLinks ? `<div class="browse-ways">${regionLinks}${directoryLinks}</div>` : ''}${note}${suggestHtml}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
-    <div class="cards">${body}</div>${pagerHtml}${placeSection}`, '', browseMeta));
+    <div class="cards">${body}</div>${pagerHtml}`, '', browseMeta));
 });
 
 // Attendance-duration answers for the review form (required dropdown).
