@@ -15,7 +15,7 @@
     if (open) {
       if (!greeted) {
         greeted = true;
-        log.insertAdjacentHTML('beforeend', '<div class="msg">Hi. Ask me about a priest by name, or ask for a quick Mass, a great homily, or a lovable priest. I only use approved-review averages, with review counts.</div>');
+        log.insertAdjacentHTML('beforeend', '<div class="msg">Hi. Ask me about a priest by name, a parish, or a place (try "top rated priest in Erie" or "how many priests in Erie"), or ask for a quick Mass, a great homily, or a lovable priest. I only use approved-review averages, with review counts.</div>');
       }
       input.focus();
     }

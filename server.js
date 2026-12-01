@@ -2785,6 +2785,59 @@ app.get('/moderation', (req, res) => res.send(infoPage('Content & Moderation Pol
   <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>`)));
 
 // ---------- chatbot: site data only, aggregated approved scores with counts ----------
+// Chat place handling: the demo chatbot answered geographic questions
+// against its static snapshot; the production bot originally could not.
+// These helpers give production the same abilities from live queries,
+// under the same place rule as directory search: a bare place name
+// resolves to the largest same-named city only when that city clearly
+// dominates (more priests than every other match combined and more than
+// the priests matching the phrase as a personal name), and the other
+// same-named cities are named in the answer. Directory facts in answers
+// are phrased as listings; ratings are always labelled as averages of
+// approved reviews, with counts, and no individual review is ever
+// quoted or presented as fact.
+function chatNormText(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9\s'-]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// A US state named in the message: a full state name anywhere, or a
+// two-letter code as the final word (bare codes are too ambiguous
+// mid-sentence: "in", "or", "me" are also Indiana, Oregon, Maine).
+function chatFindState(norm, rawLower) {
+  const entries = Object.entries(STATE_NAMES).sort((a, b) => b[1].length - a[1].length);
+  const padded = ` ${norm} `;
+  for (const [code, name] of entries) {
+    if (padded.includes(` ${name.toLowerCase()} `)) return { code, name };
+  }
+  const tail = rawLower.replace(/[^a-z ]/g, ' ').trim().split(/\s+/).pop();
+  if (tail && tail.length === 2) {
+    const code = tail.toUpperCase();
+    if (STATE_NAMES[code] && !['IN', 'OR', 'ME', 'AM', 'AS', 'AT', 'HI', 'OK', 'ID'].includes(code)) return { code, name: STATE_NAMES[code] };
+  }
+  return null;
+}
+// Resolve a normalized place phrase to one city, or return null when no
+// city clearly dominates (the same test directory search applies).
+async function chatResolveCity(phrase) {
+  const normCityExpr = `BTRIM(${searchNormField('city')})`;
+  const cityRows = (await pool.query(
+    `SELECT MAX(city) AS city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${normCityExpr} ILIKE $1 GROUP BY ${normCityExpr}, state ORDER BY n DESC`,
+    [phrase])).rows;
+  if (!cityRows.length) return null;
+  const dom = cityRows[0];
+  const tRow = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)`,
+    [`%${searchLikeEscape(phrase)}%`]);
+  const T = tRow.rows[0]?.n || 0;
+  const nRow = await pool.query(
+    `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (' ' || regexp_replace(${searchNormField('name')}, '[^a-z0-9]+', ' ', 'gi') || ' ') ILIKE $1`,
+    [`% ${phrase} %`]);
+  const N = nRow.rows[0]?.n || 0;
+  if (dom.n > T - dom.n && dom.n > N) return { city: dom.city, state: dom.state, others: cityRows.slice(1, 4) };
+  if (cityRows.length > 1 && N <= T) return { ambiguous: cityRows.slice(0, 5) };
+  return null;
+}
+const CHAT_SCAFFOLD = new Set(['who', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being']);
+
 app.post('/api/chat', chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
   // is capped at 500 chars server-side (truncated, not rejected — a
@@ -2797,6 +2850,157 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   let filter = null;
   for (const [phrase, f] of filterMap) if (lower.includes(phrase)) { filter = f; break; }
   const col = filter ? FILTERS[filter] : null;
+
+  const toCards = (list) => list.map(({ p, st }) => ({
+    id: p.id, url: `/priest/${p.id}`, name: p.name,
+    assignment: assignmentText(p),
+    userAdded: !!p.user_added,
+    reviewCount: st ? st.n : 0,
+    averages: st ? { pace: fmtAvg(st.pace), homily: fmtAvg(st.homily), likability: fmtAvg(st.likability) } : null,
+    ratedText: st ? `Pace of Mass ${fmtAvg(st.pace)}, homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)} (based on ${st.n} review${st.n === 1 ? '' : 's'})` : 'Not rated yet',
+  }));
+  const orderExpr = col ? `AVG(r.${col})` : `(AVG(r.pace) + AVG(r.homily) + AVG(r.likability)) / 3`;
+  // Ranked priests (approved reviews) inside an extra WHERE fragment,
+  // plus how many are listed there and how many of them are rated.
+  async function placeData(extraWhere, params) {
+    const total = (await pool.query(
+      `SELECT COUNT(*)::int AS n FROM priests p WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}`, params)).rows[0].n;
+    const ratedCount = (await pool.query(
+      `SELECT COUNT(DISTINCT p.id)::int AS n FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}`, params)).rows[0].n;
+    const ratedRows = ratedCount ? (await pool.query(
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} GROUP BY p.id ORDER BY ${orderExpr} DESC, COUNT(r.id) DESC LIMIT 5`, params)).rows : [];
+    const sample = ratedCount ? [] : (await pool.query(
+      `SELECT p.* FROM priests p WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} ORDER BY p.name LIMIT 3`, params)).rows;
+    return { total, ratedCount,
+      rated: ratedRows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } })),
+      sample: sample.map((p) => ({ p, st: null })) };
+  }
+  function placeAnswer(label, d, countOnly) {
+    let text;
+    if (!d.total) return null;
+    if (!d.rated.length) {
+      text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, but none has an approved review yet, so there are no ratings to compare.`;
+      return { text, cards: toCards(d.sample) };
+    }
+    const top = d.rated[0];
+    const topAvg = col ? fmtAvg(top.st[col]) : fmtAvg(overallAvg(top.st));
+    if (countOnly) {
+      text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${top.p.name} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
+    } else if (filter) {
+      text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts):`;
+    } else {
+      text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards):`;
+    }
+    return { text, cards: toCards(d.rated) };
+  }
+
+  // ---- geographic parsing ----
+  const norm = chatNormText(msg);
+  const zipHit = (msg.match(/\b\d{5}\b/) || [])[0] || null;
+  const stateHit = chatFindState(norm, lower);
+  const countOnly = /\bhow many\b/.test(norm);
+  let workWords = norm.split(' ').filter(Boolean);
+  if (stateHit) {
+    const nameWords = stateHit.name.toLowerCase().split(' ');
+    workWords = workWords.filter((w) => !nameWords.includes(w) && w !== stateHit.code.toLowerCase());
+  }
+  if (zipHit) workWords = workWords.filter((w) => w !== zipHit);
+  const candWords = workWords.filter((w) => !CHAT_SCAFFOLD.has(w));
+  const candPhrase = candWords.map(searchNormWord).join(' ').trim();
+
+  try {
+    // ZIP: resolve to its metro city/state, then answer for that area.
+    if (zipHit) {
+      const area = areaForZip(zipHit);
+      if (area) {
+        const d = await placeData('p.city ILIKE $1 AND p.state = $2', [area.city, area.state]);
+        const ans = placeAnswer(`${area.city}, ${area.state}`, d, countOnly);
+        if (ans) return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. ${ans.text}`, cards: ans.cards });
+        return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area, but no priests are listed there in the directory.`, cards: [] });
+      }
+    }
+    // Parish intent: "priests at <parish>", "who is at <parish>", or a
+    // parish marker word. Historical listings count here (a priest who
+    // has moved or retired still answers, labelled as historical);
+    // deceased priests are excluded because their profiles are not
+    // served. An "in <place>" tail scopes the parish to that place.
+    const atMatch = norm.match(/\bat\s+(.+)$/);
+    const parishMarker = /\b(parish|church|mission|cathedral|basilica|shrine|chapel)\b/.test(norm);
+    if (atMatch || parishMarker) {
+      let pPhrase = atMatch ? atMatch[1] : candPhrase;
+      let scope = null;
+      const inTail = pPhrase.match(/^(.+?)\s+in\s+(.+)$/);
+      if (inTail && atMatch) {
+        const tailCity = await chatResolveCity(inTail[2].split(' ').filter((w) => !CHAT_SCAFFOLD.has(w)).map(searchNormWord).join(' '));
+        if (tailCity) { scope = tailCity; pPhrase = inTail[1]; }
+      }
+      pPhrase = pPhrase.split(' ').filter((w) => !CHAT_SCAFFOLD.has(w) && !['parish', 'church', 'mission', 'cathedral', 'basilica', 'shrine', 'chapel'].includes(w)).map(searchNormWord).join(' ').trim();
+      if (pPhrase.length >= 4) {
+        async function parishQuery(phrase, sc) {
+          const params = [`%${searchLikeEscape(phrase)}%`];
+          let where = `p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND ${searchNormField('p.parish')} ILIKE $1`;
+          if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $2 AND p.state = $3`; }
+          return (await pool.query(
+            `SELECT p.* FROM priests p WHERE ${where} ORDER BY (p.life_status = 'active' AND p.verification_status = 'verified') DESC, p.name LIMIT 25`, params)).rows;
+        }
+        let rows = await parishQuery(pPhrase, scope);
+        if (!rows.length && !scope) {
+          // "at St. George, Erie" without the word "in": try the last
+          // one or two words as the place and the rest as the parish.
+          const ws = pPhrase.split(' ');
+          for (const tailLen of [1, 2]) {
+            if (ws.length - tailLen < 2) break;
+            const tailCity = await chatResolveCity(ws.slice(ws.length - tailLen).join(' '));
+            if (tailCity && !tailCity.ambiguous) {
+              const head = ws.slice(0, ws.length - tailLen).join(' ');
+              const scoped = await parishQuery(head, tailCity);
+              if (scoped.length) { rows = scoped; scope = tailCity; break; }
+            }
+          }
+        }
+        if (rows.length) {
+          const stats = await statsFor(rows.slice(0, 5).map((r) => r.id));
+          const cards = toCards(rows.slice(0, 5).map((p) => ({ p, st: stats[p.id] })));
+          const first = rows[0];
+          let text;
+          if (rows.length === 1) {
+            const verifiedCurrent = first.life_status === 'active' && first.verification_status === 'verified';
+            const historical = first.life_status && first.life_status !== 'active';
+            if (verifiedCurrent) text = `${first.name} currently serves at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
+            else if (historical) text = `${first.name} was listed at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
+            else text = `${first.name} is listed at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''} in the 2017 directory listing; it has not been independently verified as current.`;
+          } else {
+            text = `${rows.length} priests are listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
+          }
+          return res.json({ text, cards });
+        }
+      }
+    }
+    // City intent, under the place-resolution rule.
+    if (candPhrase) {
+      const resolved = await chatResolveCity(candPhrase);
+      if (resolved && resolved.ambiguous) {
+        const names = resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ');
+        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${names}. Add the state, for example "priests in ${resolved.ambiguous[0].city}, ${resolved.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
+      }
+      if (resolved) {
+        const d = await placeData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]);
+        const ans = placeAnswer(`${resolved.city}, ${resolved.state}`, d, countOnly);
+        if (ans) {
+          if (resolved.others.length) ans.text += ` (There are also priests listed under ${resolved.city} in ${resolved.others.map((o) => `${o.city}, ${o.state}`).join(' and ')}; add the state to see those.)`;
+          return res.json(ans);
+        }
+      }
+    }
+    // State intent.
+    if (stateHit) {
+      const d = await placeData('p.state = $1', [stateHit.code]);
+      const ans = placeAnswer(stateHit.name, d, countOnly);
+      if (ans) return res.json(ans);
+      return res.json({ text: `No priests are listed in ${stateHit.name} in the directory.`, cards: [] });
+    }
+  } catch (e) { console.error('chat place intent failed', e.message); }
+
   let priests = [];
   if (filter) {
     // Rank across ALL rated priests, not just the first 200 alphabetical rows.
@@ -2813,7 +3017,16 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       // in "Zzqx No Such Priest") return an unrelated priest such as
       // "Bandsuch", instead of the no-match path with the add link.
       const cond = terms.map((_, i) => `name ILIKE $${i + 1}`).join(' AND ');
-      const { rows } = await pool.query(`SELECT * FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cond}) ORDER BY name LIMIT 10`, like);
+      let { rows } = await pool.query(`SELECT * FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cond}) ORDER BY name LIMIT 10`, like);
+      let historical = false;
+      if (!rows.length) {
+        // Historical fallback: a priest who has moved, retired, or is
+        // otherwise no longer listed as serving still answers a direct
+        // name question, labelled as a historical listing. Deceased
+        // priests stay excluded: their profiles are not served.
+        const h = await pool.query(`SELECT * FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND (${cond}) ORDER BY name LIMIT 10`, like);
+        rows = h.rows; historical = rows.length > 0;
+      }
       // Rank by how many search terms the name actually contains, with a
       // bonus when the whole query phrase matches at a word boundary, so an
       // exact-name match (e.g. "Lech") outranks a mid-word substring match
@@ -2832,25 +3045,28 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       });
       const stats = stats0;
       priests = rows.slice(0, 5).map((p) => ({ p, st: stats[p.id] }));
+      if (historical && priests.length) {
+        const first = priests[0].p;
+        const markerParish = ['Retired', 'Laicized', 'Suspended', 'Leave of Absence'].includes(first.parish);
+        return res.json({
+          text: markerParish
+            ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+            : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`,
+          cards: toCards(priests),
+        });
+      }
     }
   }
   if (!priests.length) {
     return res.json({ text: `I could not find a matching priest in the directory. You can add a priest for moderation review.`, cards: [], addLink: '/add-priest' });
   }
-  const cards = priests.map(({ p, st }) => ({
-    id: p.id, url: `/priest/${p.id}`, name: p.name,
-    assignment: `Listed at ${p.parish || 'an unlisted parish'}${p.city || p.state ? `, ${[p.city, p.state].filter(Boolean).join(', ')}` : ''}`,
-    userAdded: !!p.user_added,
-    reviewCount: st ? st.n : 0,
-    averages: st ? { pace: fmtAvg(st.pace), homily: fmtAvg(st.homily), likability: fmtAvg(st.likability) } : null,
-    ratedText: st ? `Pace of Mass ${fmtAvg(st.pace)}, homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)} (based on ${st.n} review${st.n === 1 ? '' : 's'})` : 'Not rated yet',
-  }));
+  const cards = toCards(priests);
   const first = cards[0];
   const text = filter
     ? `Top priests for ${FILTER_LABELS[filter]} (approved reviews only, with review counts):`
     : (first.reviewCount === 0
       ? `${first.name} is listed but has no reviews yet: Not rated yet.`
-      : `${first.name} is listed at ${first.assignment.replace(/^Listed at /, '')}. Approved-review averages with counts are shown on the card.`);
+      : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
   res.json({ text, cards });
 });
 
