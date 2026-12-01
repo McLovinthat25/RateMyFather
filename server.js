@@ -2987,7 +2987,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         const d = await placeData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]);
         const ans = placeAnswer(`${resolved.city}, ${resolved.state}`, d, countOnly);
         if (ans) {
-          if (resolved.others.length) ans.text += ` (There are also priests listed under ${resolved.city} in ${resolved.others.map((o) => `${o.city}, ${o.state}`).join(' and ')}; add the state to see those.)`;
+          if (resolved.others.length) ans.text += ` (Priests are also listed under the name ${resolved.city} in ${resolved.others.map((o) => o.state).join(', ')}; add the state to see those.)`;
           return res.json(ans);
         }
       }
