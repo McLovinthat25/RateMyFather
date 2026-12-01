@@ -1326,22 +1326,18 @@ async function audit(action, targetType, targetId, detail) {
 // ---------- public pages ----------
 app.get('/', async (req, res) => {
   const regions = ['Northeast', 'Midwest', 'South', 'West', 'Other listings'];
-  const regionHtml = regions.map((r) => `<li><a href="/browse?region=${encodeURIComponent(r)}">${r}</a></li>`).join('');
+  const regionLinks = regions.map((r) => `<a href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' &middot; ');
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
   // Verse of the day: same verse for every visitor on a given day, a new
   // one tomorrow. Computed from the Eastern date, no database involved.
   const verse = dailyVerse();
-  const verseHtml = `<section class="home-section verse-of-day">
-    <div class="band">
-    <p class="eyebrow">Verse of the day</p>
-    <blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote>
-    <p class="verse-ref">${esc(verse.ref)}</p>
-    <div class="rule" aria-hidden="true"><span></span></div>
-    <p class="verse-date">${esc(verse.dateStr)} &middot; A new verse every day</p>
-    </div>
-    </section>`;
+  // Demoted (Dec 1, 2026 homepage simplification): the verse is one
+  // line in the slim extras strip at the foot of the page, not a full
+  // section of its own.
+  const verseHtml = `<p class="extra-verse"><span class="extra-label">Verse of the day</span> &ldquo;${esc(verse.text)}&rdquo; <span class="extra-ref">${esc(verse.ref)}</span></p>`;
   // Highest rated: real data only, top 3 by overall average among rated
-  // priests. The section is omitted entirely when nobody is rated yet.
+  // priests. Rendered as cards inside the one combined ratings section
+  // assembled below; empty when nobody is rated yet.
   let topRated = '';
   try {
     const means = await globalMeans();
@@ -1351,60 +1347,46 @@ app.get('/', async (req, res) => {
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     if (rows.length) {
-      topRated = `<section class="home-section">
-    <div class="section-head">
-    <p class="eyebrow">By overall average</p>
-    <h2>Highest rated</h2>
-    <p class="lede">The best-reviewed priests in the directory, by overall average (homily and likability; pace of Mass is speed only and is not part of the overall score). Priests with few reviews are weighted toward the overall average, so one review cannot put a priest at the top by itself. Every score carries its review count.</p>
-    </div>
-    <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
-    </section>`;
+      topRated = `<div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
-  // Freshly rated: the most recently rated priests, most recent
-  // first. Rendered only when at least one approved review exists.
+  // Freshly rated: the most recently rated priests, most recent first.
+  // Rendered as compact rows inside the combined ratings section, not
+  // a second card stack. Only when at least one approved review exists.
   let freshHtml = '';
   try {
     const { rows } = await pool.query(
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability, MAX(r.created_at) AS latest
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY latest DESC, p.id LIMIT 3`);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY latest DESC, p.id LIMIT 4`);
     if (rows.length) {
-      freshHtml = `<section class="home-section">
-    <div class="section-head">
-    <p class="eyebrow">Just rated</p>
-    <h2>Recently rated</h2>
-    <p class="lede">The most recently rated priests in the directory, most recent first. Every score carries its review count.</p>
-    </div>
-    <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability }) + `<p class="small fresh-date">Rated ${new Date(p.latest).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</p>`).join('')}</div>
-    </section>`;
+      freshHtml = `<div class="rated-sub">
+    <h3>Recently rated</h3>
+    <ul class="rated-rows">${rows.map((p) => { const avg = overallAvg({ n: p.n, pace: p.pace, homily: p.homily, likability: p.likability }); return `<li><a class="rr-name" href="/priest/${p.id}">${esc(p.name)}</a><span class="rr-where">${esc(assignmentText(p))}</span><span class="rr-score">${avg == null ? '' : `${avg.toFixed(1)} out of 5`}</span><span class="rr-meta">${p.n} review${p.n === 1 ? '' : 's'} &middot; rated ${new Date(p.latest).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}</span></li>`; }).join('')}</ul>
+    </div>`;
     }
   } catch (e) { console.error('fresh-from-pews query failed', e.message); }
-  // Most reviewed: the priests with the most approved reviews, count
-  // first — the homepage miniature of the directory's most-reviewed
-  // ordering (/browse?sort=most). Averages rest on the most evidence
-  // here; counts are on every card, as everywhere.
-  let mostReviewedHtml = '';
-  try {
-    const mMeans = await globalMeans();
-    const { rows } = await pool.query(
-      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
-       FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY COUNT(r.id) DESC, ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(mMeans))} DESC, p.id LIMIT 3`);
-    if (rows.length) {
-      mostReviewedHtml = `<section class="home-section">
+  // One combined ratings section (Dec 1, 2026 simplification): Highest
+  // rated cards, then the Recently rated rows, under a single head.
+  // Most reviewed no longer takes a third card stack here; its full
+  // list lives in the directory (/browse?sort=most) and is linked from
+  // the section foot. Same queries, same ranking math as before.
+  let ratingsHtml = '';
+  if (topRated || freshHtml) {
+    ratingsHtml = `<section class="home-section">
     <div class="section-head">
-    <p class="eyebrow">Most reviewed</p>
-    <h2>Most reviewed priests</h2>
-    <p class="lede">The priests with the most approved reviews, so their averages rest on the most evidence. The full list is the directory&rsquo;s <a href="/browse?sort=most">most reviewed</a> ordering.</p>
+    <p class="eyebrow">From the pews</p>
+    <h2>Highest rated</h2>
+    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Priests with few reviews are weighted toward the overall average, so one review cannot put a priest at the top by itself. Every score carries its review count.</p>
     </div>
-    <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
+    ${topRated}
+    ${freshHtml}
+    <p class="section-more"><a href="/browse?sort=most">Most reviewed priests &rsaquo;</a> &middot; <a href="/browse?sort=top">All highest rated &rsaquo;</a></p>
     </section>`;
-    }
-  } catch (e) { console.error('most-reviewed query failed', e.message); }
+  }
   // Be the first to rate: three states with no published reviews at all,
-  // rotated by day of year so the section changes daily. One real directory
-  // priest from each. Nothing here is rated; the section is an invitation.
+  // rotated by day of year so the picks change daily. Rendered as one
+  // line inside the merged help block below, not a card stack.
   let firstHtml = '';
   try {
     const { rows: states } = await pool.query(
@@ -1413,22 +1395,8 @@ app.get('/', async (req, res) => {
       const doy = Math.floor((Date.now() - Date.UTC(new Date().getUTCFullYear(), 0, 0)) / 86400000);
       const count = Math.min(3, states.length);
       const picked = Array.from({ length: count }, (_, i) => states[(doy + i) % states.length]);
-      const priests = [];
-      for (const s of picked) {
-        const { rows: pr } = await pool.query(`SELECT * FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 ORDER BY RANDOM() LIMIT 1`, [s.state]);
-        if (pr.length) priests.push(pr[0]);
-      }
-      if (priests.length) {
-        const names = picked.map((s) => stateName(s.state)).join(', ');
-        firstHtml = `<section class="home-section">
-    <div class="section-head">
-    <p class="eyebrow">Be the first</p>
-    <h2>No ratings yet — be the first</h2>
-    <p class="lede">No priest in ${esc(names)} has a published review yet. Pick one, go to Mass, and leave the first rating.</p>
-    </div>
-    <div class="cards">${priests.map((p) => priestCard(p, null)).join('')}</div>
-    </section>`;
-      }
+      const links = picked.map((s) => `<a href="/browse?state=${encodeURIComponent(s.state)}">${esc(stateName(s.state))}</a>`).join(', ');
+      firstHtml = `<p class="help-line">No ratings yet in ${links} — be the first to rate a priest there.</p>`;
     }
   } catch (e) { console.error('be-first query failed', e.message); }
   // Daily trivia: three questions drawn from the pool by the Eastern
@@ -1448,12 +1416,12 @@ app.get('/', async (req, res) => {
     ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
     : 'No one has played today yet. Be the first.';
   const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
-  const triviaSectionHtml = `<section class="home-section" id="trivia">
-    <div class="section-head">
-    <p class="eyebrow">Daily trivia</p>
-    <h2>Test your faith, three questions</h2>
-    <p class="lede">Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day. Answer fast: each right answer is worth up to 1,000 points, and the quicker you answer, the more you earn. One shared leaderboard for the day.</p>
-    </div>
+  // Compact trivia entry (Dec 1, 2026 simplification): one line in the
+  // slim extras strip, keeping every element id trivia.js hooks into
+  // (trivia, trivia-best, trivia-board, trivia-name, trivia-start,
+  // trivia-panel) and the same shared daily leaderboard.
+  const triviaSectionHtml = `<div class="extra-trivia" id="trivia">
+    <p class="extra-line"><span class="extra-label">Daily trivia</span> Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
     <p class="trivia-best" id="trivia-best">${esc(triviaBestLine)}</p>
     ${triviaBoardHtml}
     <div class="trivia-start">
@@ -1463,7 +1431,7 @@ app.get('/', async (req, res) => {
     <div id="trivia-panel" aria-live="polite"></div>
     <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
     <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
-    </section>`;
+    </div>`;
   // Find by place: state, then city, then diocese. The selects are
   // server-rendered (see placeOptions) and enhanced by places.js.
   const placeOpts = await placeOptions('', '', '');
@@ -1477,6 +1445,7 @@ app.get('/', async (req, res) => {
     ${placeFiltersHtml(placeOpts, '', '', '', false)}
     <p class="section-more"><button type="submit" class="btn btn--gold btn-pill press">Browse priests</button></p>
     </form>
+    <p class="region-line">Browse by region: ${regionLinks} &middot; <a href="/browse">Whole directory</a> &middot; <a href="/saved">Saved priests</a></p>
     </section>`;
   res.send(page('Home', `
     <section class="hero">
@@ -1496,65 +1465,27 @@ app.get('/', async (req, res) => {
       </div>
     </section>${GLASS}
     ${placeSectionHtml}
-    <section class="home-section band">
-    <div class="section-head">
-    <p class="eyebrow">The directory</p>
-    <h2>Browse by region</h2>
-    <p class="lede">Pick a corner of the country to start, then narrow it down by state, city, or diocese.</p>
-    </div>
-    <ul class="regions">${regionHtml}</ul>
-    <p class="section-more"><a href="/browse">Search the whole directory &rsaquo;</a> &middot; <a href="/saved">Saved priests</a></p>
+    ${ratingsHtml}
+    <section class="home-section slim">
+    <p class="cat-line"><span class="cat-line-label">Browse by what matters:</span> <a href="/browse?filter=quick">Quick Mass</a> for a brisk pace &middot; <a href="/browse?filter=homily">Great homily</a> for preaching worth sitting still for &middot; <a href="/browse?filter=lovable">Lovable priest</a> for a priest worth crossing town for</p>
+    <p class="small">Rated priests only, ranked by that category with small samples weighted toward the average. Pace of Mass is speed only, never a quality grade. Review counts always shown.</p>
     </section>
-    ${freshHtml}${mostReviewedHtml}${topRated}
-    <section class="home-section">
-    <div class="section-head">
-    <p class="eyebrow">What matters to you</p>
-    <h2>Find priests by what matters to you</h2>
-    <p class="lede">Category lists show rated priests only, ranked by that category with small samples weighted toward the average, with review counts always shown.</p>
-    </div>
-    <div class="cat-grid">
-      <div class="cat-card card--ruled card-lift"><h3>Quick Mass</h3><p>Priests whose Sunday Mass moves briskly, ranked by pace of Mass. Pace of Mass is speed only, never a quality grade.</p><a href="/browse?filter=quick">Browse Quick Mass &rsaquo;</a></div>
-      <div class="cat-card card--ruled card-lift"><h3>Great homily</h3><p>Preaching worth sitting still for, ranked by homily, highest first.</p><a href="/browse?filter=homily">Browse great homilies &rsaquo;</a></div>
-      <div class="cat-card card--ruled card-lift"><h3>Lovable priest</h3><p>Priests people would cross town to see, ranked by likability.</p><a href="/browse?filter=lovable">Browse lovable priests &rsaquo;</a></div>
-    </div>
+    <section class="home-section slim band">
+    <p class="steps-line"><strong>How it works:</strong> <a href="/browse">Find a priest</a> &rarr; <a href="/browse?filter=quick">Read the pews</a> &rarr; <a href="/how">Rate your Mass</a>. Anonymous, 1 to 5, no account, no name, no email, under a minute.</p>
     </section>
-    <section class="home-section">
-    <div class="section-head">
-    <p class="eyebrow">How it works</p>
-    <h2>Three steps</h2>
-    <p class="lede">No account, no name, no email. Just the Mass you went to.</p>
-    </div>
-    <div class="steps">
-      <div class="step"><span class="step-num">01</span><h3><a href="/browse">Find a priest</a></h3><p>Search by name, parish, or city, or browse by region.</p></div>
-      <div class="step"><span class="step-num">02</span><h3><a href="/browse?filter=quick">Read the pews</a></h3><p>See what others thought, with review counts on every score.</p></div>
-      <div class="step"><span class="step-num">03</span><h3><a href="/how">Rate your Mass</a></h3><p>Anonymous, 1 to 5, in under a minute. No name, no email.</p></div>
-    </div>
-    </section>
-    <section class="home-section about-center">
+    <section class="home-section slim about-center">
     <p class="eyebrow">About</p>
     <h2>A passion project</h2>
     <div class="rule" aria-hidden="true"><span></span></div>
-    <p class="explainer">RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Free and ad free, built to help you find a Mass you love.</p>
-    <p><a href="/about">Read more about RateMyFather &rsaquo;</a></p>
-    </section>
+    <p class="explainer">RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Free and ad free, built to help you find a Mass you love. <a href="/about">Read more about RateMyFather &rsaquo;</a></p>
     ${firstHtml}
-    <section class="home-section">
-      <div class="cta-card">
-        <h2>Know a priest who is not listed?</h2>
-        <p>Submit them for moderation review. Approved user-added priests are marked as user-added, and every submission is checked before it goes public.</p>
-        <p><a class="btn btn-pill press" href="/add-priest">Add a priest</a></p>
-      </div>
+    <p class="help-line">Know a priest who is not listed? <a href="/add-priest">Add a priest &rsaquo;</a> Approved user-added priests are marked as user-added, and every submission is checked before it goes public.</p>
     </section>
+    <section class="home-section slim extras">
     ${verseHtml}
-    <section class="breather breather--feature card-lift">
-      <div class="breather-text">
-      <p class="eyebrow">Take a breather</p>
-      <h2>Need a breather?</h2>
-      <p class="explainer">Take a break between Masses with ten little games in the arcade. Best scores live only in your browser.</p>
-      </div>
-      <a class="btn btn--gold btn-pill press" href="/games">Play the arcade</a>
-    </section>
-    ${triviaSectionHtml}`, '', {
+    ${triviaSectionHtml}
+    <p class="extra-line extra-arcade"><span class="extra-label">Need a breather?</span> <a href="/games">Play the arcade</a> — ten little games for between Masses. Best scores live only in your browser.</p>
+    </section>`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
     description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
     canonical: '/',
