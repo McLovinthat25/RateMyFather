@@ -3630,7 +3630,7 @@ async function chatResolveCity(phrase) {
   if (cityRows.length > 1 && N <= T) return { ambiguous: cityRows.slice(0, 5) };
   return null;
 }
-const CHAT_SCAFFOLD = new Set(['who', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being']);
+const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being']);
 
 app.post('/api/chat', chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
