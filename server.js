@@ -681,22 +681,40 @@ function dailyVerse() {
   return { text: verse.text, ref: verse.ref, dateStr };
 }
 
-function layout(title, body, extraHead = '') {
-  const description = 'Anonymous ratings of Catholic priests on pace of Mass, homily, and likability. Searchable by name, parish, city, state, ZIP, or diocese.';
+const SITE_URL = 'https://ratemyfather.com';
+const DEFAULT_DESCRIPTION = 'Anonymous ratings of Catholic priests on pace of Mass, homily, and likability. Searchable by name, parish, city, state, ZIP, or diocese.';
+// opts (audit items 4, 5, 12): description (per-page meta description),
+// canonical (path of the one canonical URL), fullTitle (use as the
+// whole <title> instead of "title | RateMyFather"), ogType, ogImage,
+// jsonLd (object serialized into a JSON-LD script), noindex.
+function layout(title, body, extraHead = '', opts = {}) {
+  const description = opts.description || DEFAULT_DESCRIPTION;
+  const fullTitle = opts.fullTitle || `${title} | RateMyFather`;
+  const canonicalUrl = opts.canonical ? SITE_URL + opts.canonical : null;
+  const ogImage = opts.ogImage || `${SITE_URL}/og-image.png`;
   // Per-request CSP nonce (audit F-02, Iteration 2), carried from the
   // header middleware via AsyncLocalStorage. Every inline script on the
   // page carries it; without it the enforcing CSP blocks the script.
   const nonce = (cspStore.getStore() || {}).nonce || '';
   const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
+  const jsonLd = opts.jsonLd ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c')}</script>` : '';
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="${description}">
-  <meta property="og:title" content="${esc(title)} | RateMyFather">
-  <meta property="og:description" content="${description}">
-  <meta property="og:type" content="website">
-  <meta name="theme-color" content="#7a1f2b">
+  <meta name="description" content="${esc(description)}">
+  ${canonicalUrl ? `<link rel="canonical" href="${canonicalUrl}">` : ''}
+  ${opts.noindex ? '<meta name="robots" content="noindex">' : ''}
+  <meta property="og:title" content="${esc(fullTitle)}">
+  <meta property="og:description" content="${esc(description)}">
+  <meta property="og:type" content="${esc(opts.ogType || 'website')}">
+  <meta property="og:url" content="${canonicalUrl || SITE_URL + '/'}">
+  <meta property="og:image" content="${ogImage}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="${esc(fullTitle)}">
+  <meta name="twitter:description" content="${esc(description)}">
+  <meta name="twitter:image" content="${ogImage}">
+  <meta name="theme-color" content="#7a1f2b">${jsonLd}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-  <title>${esc(title)} | RateMyFather</title>
+  <title>${esc(fullTitle)}</title>
   <link rel="stylesheet" href="/style.css">${extraHead}
   <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});</script>
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY"></script>
@@ -722,7 +740,7 @@ function layout(title, body, extraHead = '') {
   <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script>
   <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script></body></html>`;
 }
-function page(title, inner, extraHead = '') { return layout(title, inner, extraHead); }
+function page(title, inner, extraHead = '', opts = {}) { return layout(title, inner, extraHead, opts); }
 // ` nonce="..."` for an inline script tag rendered outside layout()
 // (the per-page JSON blobs and the games fallback script). Reads the
 // per-request nonce from the same AsyncLocalStorage the header
@@ -1420,7 +1438,18 @@ app.get('/', async (req, res) => {
       </div>
       <a class="btn btn--gold btn-pill press" href="/games">Play the arcade</a>
     </section>
-    ${triviaSectionHtml}`));
+    ${triviaSectionHtml}`, '', {
+    fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
+    description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
+    canonical: '/',
+    jsonLd: {
+      '@context': 'https://schema.org',
+      '@graph': [
+        { '@type': 'WebSite', name: 'RateMyFather', url: SITE_URL + '/', potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: SITE_URL + '/browse?q={search_term_string}' }, 'query-input': 'required name=search_term_string' } },
+        { '@type': 'Organization', name: 'RateMyFather', url: SITE_URL + '/' },
+      ],
+    },
+  }));
 });
 
 // Diocese codes (2017 directory) to full names, for the Find by place filters.
@@ -1914,7 +1943,7 @@ app.get('/games', (req, res) => res.send(page('Games', `
       var rb = document.getElementById('games-retry');
       if (rb) rb.addEventListener('click', function () { location.reload(); });
     }, 6000);
-  })();</script>`)));
+  })();</script>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, plus the daily trivia round, with leaderboards for every game.' })));
 
 // Saved priests: the list lives in the visitor's own browser (localStorage),
 // so this page is a shell that public/saved.js fills in. No account,
@@ -1926,7 +1955,7 @@ app.get('/saved', (req, res) => res.send(page('Saved priests', `
     <p class="lede">Priests you saved while browsing. Saved only in this browser, on this device. No account, nothing leaves your browser.</p>
     </div>
     <div id="saved-root"><p>Loading your saved priests&hellip;</p><div class="skeleton" style="height:96px;margin-top:12px"></div><div class="skeleton" style="height:96px;margin-top:12px"></div></div>
-    <noscript><p class="notice">Saved priests live in this browser, so this page needs JavaScript to show them.</p></noscript>`)));
+    <noscript><p class="notice">Saved priests live in this browser, so this page needs JavaScript to show them.</p></noscript>`, '', { canonical: '/saved', noindex: true, description: 'Your saved priests on RateMyFather, stored only in this browser.' })));
 
 // Batch lookup for saved priests: full rows (with review stats) for ids
 // stored in the visitor's own browser. Public directory data only; no auth,
@@ -2420,6 +2449,26 @@ app.get('/browse', async (req, res) => {
     city ? `<input type="hidden" name="city" value="${esc(city)}">` : '',
     diocese ? `<input type="hidden" name="diocese" value="${esc(diocese)}">` : '',
   ].join('');
+  // Canonical + description for browse (audit item 5): the canonical
+  // URL is the first page of the same filter/place view, without sort,
+  // page, or free-text search parameters. Search-result pages and
+  // paginated pages get no canonical rather than a wrong one.
+  let browseCanonical = null;
+  if (pageNum === 1 && !q) {
+    if (filter) browseCanonical = `/browse?filter=${filter}`;
+    else if (diocese) browseCanonical = `/browse?diocese=${encodeURIComponent(diocese.toUpperCase())}`;
+    else if (state && city) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
+    else if (state) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}`;
+    else if (!zip) browseCanonical = '/browse';
+  }
+  const browseMeta = {
+    canonical: browseCanonical || undefined,
+    description: filter
+      ? `${heading} on RateMyFather: priests ranked by ${FILTERS[filter] === 'pace' ? 'pace of Mass' : FILTERS[filter]} from approved parishioner reviews, with review counts always shown.`
+      : (placeLabel && placeLabel !== 'your area'
+        ? `Priests listed in ${placeLabel} on RateMyFather, with ratings and reviews from the pews where they exist.`
+        : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.'),
+  };
   res.send(page(heading, `<div class="section-head">
     <p class="eyebrow">The directory</p>
     <h1>${esc(heading)}</h1>
@@ -2443,7 +2492,7 @@ app.get('/browse', async (req, res) => {
     <script${cspNonceAttr()}>(function(){var s=document.getElementById('browse-sort');if(s)s.addEventListener('change',function(){s.form.submit();});})();</script>
     ${chipsHtml}${regionLinks}${note}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
-    <div class="cards">${body}</div>${pagerHtml}${placeSection}`));
+    <div class="cards">${body}</div>${pagerHtml}${placeSection}`, '', browseMeta));
 });
 
 // Attendance-duration answers for the review form (required dropdown).
@@ -2651,7 +2700,23 @@ app.get('/priest/:id', async (req, res) => {
       <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
     </form>
   </section>`;
-  res.send(page(p.name, `<article class="profile-card">
+  // Per-profile SEO (audit item 5): the title carries the parish and
+  // place context, the description reflects whether the priest is rated,
+  // and rated profiles carry Person + aggregateRating structured data
+  // (never for unrated profiles, and church beauty never appears in it).
+  const profilePlace = [p.city, p.state].filter(Boolean).join(', ');
+  const profileTitle = !p.user_added && assignmentKind(p) === 'parish' && p.parish
+    ? `${p.name} — ${p.parish}${profilePlace ? `, ${profilePlace}` : ''}`
+    : (profilePlace ? `${p.name} — ${profilePlace}` : p.name);
+  const profileDesc = st && st.n
+    ? `${p.name} is rated ${overallAvg(st).toFixed(1)} out of 5 from ${st.n} approved review${st.n === 1 ? '' : 's'} on RateMyFather (homily ${Number(st.homily).toFixed(1)}, likability ${Number(st.likability).toFixed(1)}, pace of Mass ${Number(st.pace).toFixed(1)}). Read the reviews or add your own.`
+    : `Ratings and reviews for ${p.name}${p.parish && assignmentKind(p) === 'parish' ? ` of ${p.parish}` : ''}${profilePlace ? ` in ${profilePlace}` : ''} on RateMyFather. No reviews yet — be the first to rate him from the pews.`;
+  const profileLd = st && st.n ? {
+    '@context': 'https://schema.org', '@type': 'Person', name: p.name, jobTitle: 'Catholic priest',
+    url: `${SITE_URL}/priest/${p.id}`,
+    aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 },
+  } : null;
+  res.send(page(profileTitle, `<article class="profile-card">
     <div class="profile-banner" aria-hidden="true"></div>
     <div class="profile-body">
       <header class="profile-head">
@@ -2686,7 +2751,7 @@ app.get('/priest/:id', async (req, res) => {
     </div>
     ${reviewHtml}
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
-  </section>`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>'));
+  </section>`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
 });
 
 app.post('/priest/:id/review', async (req, res) => {
@@ -2832,7 +2897,34 @@ app.post('/legal', submitLimiter, async (req, res) => {
 });
 
 // ---------- informational pages ----------
-function infoPage(title, inner) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${inner}</div>`); }
+function infoPage(title, inner, opts = {}) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${inner}</div>`, '', opts); }
+// ---------- sitemap + robots (audit item 4) ----------
+// The sitemap lists every indexable page: the main routes, the three
+// category lists, and one URL per approved, non-deceased priest profile
+// (deceased profiles 404, so they are excluded; retired profiles render
+// with their notice and stay listed). City and diocese landing pages
+// are added by buildSitemap when they exist. Cached for an hour; no
+// lastmod is printed because no honest per-page date exists.
+let sitemapCache = { at: 0, xml: '' };
+async function buildSitemap() {
+  const paths = ['/', '/browse', '/browse?filter=quick', '/browse?filter=homily', '/browse?filter=lovable',
+    '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/add-priest'];
+  const { rows } = await pool.query(`SELECT id FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' ORDER BY id`);
+  const lines = paths.map((u) => `  <url><loc>${SITE_URL}${u}</loc></url>`);
+  for (const r of rows) lines.push(`  <url><loc>${SITE_URL}/priest/${r.id}</loc></url>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
+}
+app.get('/sitemap.xml', async (req, res) => {
+  try {
+    if (!sitemapCache.xml || Date.now() - sitemapCache.at > 3600e3) {
+      sitemapCache = { at: Date.now(), xml: await buildSitemap() };
+    }
+    res.type('application/xml').send(sitemapCache.xml);
+  } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
+});
+app.get('/robots.txt', (req, res) => res.type('text/plain').send(
+  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+
 app.get('/about', async (req, res) => {
   // The verification statistics are computed from the database at
   // render time, with the definitions the page itself states, so the
@@ -2875,7 +2967,7 @@ app.get('/about', async (req, res) => {
     <h2>Buy the creator a coffee</h2>
     <p>RateMyFather is a passion project, kept free and ad free. If it has helped you find a Mass you love, a small tip keeps it that way.</p>
     <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
-  </section></div>`));
+  </section></div>`, '', { canonical: '/about', description: 'About RateMyFather: where the priest directory comes from, how profiles are verified against current diocese and parish sources, and how the ratings work.' }));
 });
 // Star tables for the How page, built from ANCHORS itself so the page can
 // never drift from what the review form shows. 5 first, 1 last.
@@ -2934,14 +3026,14 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <section class="how-section"><h2>Anonymous reviews</h2>
   <p>Reviews are anonymous. No name or email is collected. For abuse prevention only, the site stores a hashed token derived from request data (see Privacy Policy).</p></section>
   <section class="how-section"><h2>Opinions, not verified facts</h2>
-  <p>Reviews are user opinions, not verified facts. The site does not verify or endorse them. If you believe a review is unlawful or about you, use the <a href="/legal">Legal notices</a> page or the correction form on the priest's profile.</p></section></div>`)));
+  <p>Reviews are user opinions, not verified facts. The site does not verify or endorse them. If you believe a review is unlawful or about you, use the <a href="/legal">Legal notices</a> page or the correction form on the priest's profile.</p></section></div>`, '', { canonical: '/how', description: 'How RateMyFather ratings work: the overall score is homily and likability, pace of Mass is speed only, rankings weight small samples toward the average, and every review is screened.' })));
 app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews are user-generated opinions. They are the individual reviewer's own opinion, not statements of fact, not verified by RateMyFather, and not endorsed by RateMyFather. A rating reflects one person's experience, not a finding about a priest.</p>
   <p>By submitting a review, you confirm you are 18 or older and that the review is your own honest opinion. You are responsible for what you submit. You must not submit private contact details, unverified factual allegations about identifiable people, or content you do not have the right to post.</p>
   <p>RateMyFather is not liable for user-submitted content. The site hosts reviews as a platform for user opinions; it does not adopt, verify, or stand behind them.</p>
   <p>The owner may approve, hold, reject, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to stay published.</p>
   <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the correction form on a priest's profile to request a correction, a right of reply, or a removal. Links to both are in the footer of every page.</p>
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
-  <p>This site does not claim that the site or its owner is immune from suit.</p>`)));
+  <p>This site does not claim that the site or its owner is immune from suit.</p>`, { canonical: '/terms', description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings, how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
@@ -2951,11 +3043,11 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4, run in cookieless mode. It sets no cookies, collects no name, email, or IP address, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
-  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`)));
+  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the anonymous review token, analytics consent, and how to request removal.' })));
 app.get('/moderation', (req, res) => res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
   <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations are force-held with an abuse flag and never auto-approved. Reviews with private contact details are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted.</p>
-  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>`)));
+  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>`, { canonical: '/moderation', description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' })));
 
 // ---------- chatbot: site data only, aggregated approved scores with counts ----------
 // Chat place handling: the demo chatbot answered geographic questions
