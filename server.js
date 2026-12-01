@@ -1343,25 +1343,6 @@ async function audit(action, targetType, targetId, detail) {
   try { await pool.query('INSERT INTO moderation_audit (action, target_type, target_id, detail) VALUES ($1,$2,$3,$4)', [action, targetType, targetId, detail || null]); } catch (e) { console.error('audit failed', e.message); }
 }
 
-// Deterministic answer order for the homepage reveal questions: the
-// trivia pool stores the right answer first (correct is an index into
-// answers), so the choices are shuffled with a small seeded hash of
-// the date and question — the same order for every visitor all day,
-// and the right answer is not always in the same spot. Display only;
-// nothing about the scored round on /games depends on it.
-function revealOrder(seedStr) {
-  let h = 2166136261;
-  for (let i = 0; i < seedStr.length; i++) { h ^= seedStr.charCodeAt(i); h = Math.imul(h, 16777619); }
-  let s = h >>> 0;
-  const order = [0, 1, 2, 3];
-  for (let i = order.length - 1; i > 0; i--) {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    const j = Math.floor((s / 4294967296) * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
-  }
-  return order;
-}
-
 // ---------- public pages ----------
 app.get('/', async (req, res) => {
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
@@ -1404,34 +1385,6 @@ app.get('/', async (req, res) => {
     </section>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
-  // Today's questions, in reveal form (Dec 1, 2026 homepage redesign):
-  // the same three questions as the scored daily trivia round, drawn
-  // by dailyTriviaQuestions() so every visitor sees the same set, but
-  // presented as a quiet read rather than a game — tap a choice and
-  // the right answer is revealed with its one-line explanation. No
-  // timer, no points, no display name, no leaderboard, and nothing is
-  // written anywhere. The scored round itself lives on /games.
-  const triviaRound = dailyTriviaQuestions();
-  const revealLetters = ['A', 'B', 'C', 'D'];
-  const revealHtml = triviaRound.questions.map((q, qi) => {
-    const order = revealOrder(`${triviaRound.date}|${qi}|${q.q}`);
-    return `<div class="reveal-q" data-reveal>
-    <p class="reveal-topic">${esc(q.topic)}</p>
-    <h3 class="reveal-question">${esc(q.q)}</h3>
-    <div class="reveal-answers">${order.map((oi, pos) => `<button type="button" class="reveal-answer" data-correct="${oi === q.correct ? '1' : '0'}"><span class="reveal-key" aria-hidden="true">${revealLetters[pos]}</span><span>${esc(q.answers[oi])}</span></button>`).join('')}</div>
-    <p class="reveal-why" hidden>${esc(q.why)}</p>
-    </div>`;
-  }).join('');
-  const gamesHtml = `<section class="home-section home-games">
-    <div class="section-head">
-    <p class="eyebrow">Games</p>
-    <h2>Today's questions</h2>
-    <p class="lede">Three questions from today's trivia round. Tap an answer to see the right one. No score and no clock, just the questions.</p>
-    </div>
-    <div class="reveal-list">${revealHtml}</div>
-    <p class="section-more">Prefer to play? <a href="/games">The games page &rsaquo;</a> has the full arcade and the scored daily round.</p>
-    <script${cspNonceAttr()}>(function(){document.querySelectorAll('[data-reveal]').forEach(function(box){box.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('.reveal-answer'):null;if(!b||box.classList.contains('is-revealed'))return;box.classList.add('is-revealed');box.querySelectorAll('.reveal-answer').forEach(function(x){x.disabled=true;if(x.getAttribute('data-correct')==='1')x.classList.add('is-correct');else if(x===b)x.classList.add('is-wrong');});var w=box.querySelector('.reveal-why');if(w)w.hidden=false;});});})();</script>
-    </section>`;
   res.send(page('Home', `
     <section class="hero">
       <div class="hero-photo">
@@ -1450,8 +1403,7 @@ app.get('/', async (req, res) => {
       </div>
     </section>${GLASS}
     ${verseHtml}
-    ${ratingsHtml}
-    ${gamesHtml}`, '', {
+    ${ratingsHtml}`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
     description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
     canonical: '/',

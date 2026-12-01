@@ -32,28 +32,10 @@
 .parish-priest .btn{margin-left:8px}
 .directory-links{margin-top:4px}
 
-/* Homepage calm layer (Dec 1, 2026 redesign): the homepage is four
-   movements — search, verse, highest rated, today's questions — on
-   one spacing rhythm, with nothing competing for attention. The
-   reveal questions carry no card chrome and no nested boxes: a topic
-   line, the question in serif, four full-width choices with generous
-   tap targets, and the explanation in quiet text once revealed. Same
-   burgundy/amber palette and the scored game's correct/wrong tints;
-   air and restraint only. */
+/* Homepage calm layer (Dec 1, 2026 redesign): the homepage is three
+   movements — search, verse, highest rated — on one spacing rhythm,
+   with nothing competing for attention. Same burgundy/amber palette;
+   air and restraint only. (The "Today's questions" reveal block added
+   in the redesign was removed the same day at the owner's direction;
+   the scored daily round lives on /games.) */
 .verse-of-day .band{padding-top:clamp(30px,6vw,46px);padding-bottom:clamp(30px,6vw,46px)}
-.reveal-list{display:grid;gap:36px;max-width:620px}
-.reveal-q{margin:0}
-.reveal-q + .reveal-q{border-top:1px solid var(--border);padding-top:36px}
-.reveal-topic{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.16em;color:var(--gold-ink);margin:0 0 8px}
-.reveal-question{font-size:22px;line-height:1.35;margin:0 0 18px}
-.reveal-answers{display:grid;gap:10px}
-.reveal-answer{display:flex;align-items:center;gap:12px;text-align:left;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:var(--radius);padding:14px 18px;min-height:56px;font-size:16px;font-weight:600;cursor:pointer;width:100%}
-.reveal-key{flex:none;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:6px;background:var(--surface-alt);border:1px solid var(--border);color:var(--dim);font-size:13px;font-weight:700}
-.reveal-answer.is-correct{border-color:#2e7d32;background:#e8f5e9;color:#1b5e20}
-.reveal-answer.is-correct .reveal-key{background:#2e7d32;border-color:#2e7d32;color:#fff}
-.reveal-answer.is-wrong{border-color:#b3261e;background:#fdecea;color:#7a1f1a}
-.reveal-answer.is-wrong .reveal-key{background:#b3261e;border-color:#b3261e;color:#fff}
-.reveal-q.is-revealed .reveal-answer{cursor:default}
-.reveal-q.is-revealed .reveal-answer:not(.is-correct):not(.is-wrong){opacity:.55}
-.reveal-why{margin:16px 0 0;color:var(--dim);font-size:15.5px;line-height:1.6;max-width:56ch}
-.home-games .section-more{margin-top:36px}
