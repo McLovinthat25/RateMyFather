@@ -1504,8 +1504,16 @@ function dioceseFactHtml(p) {
 
 // Full state names for the "Be the first to rate" section, which names the
 // states that have no published reviews yet. Codes are what the directory stores.
-const STATE_NAMES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming' };
-function stateName(code) { return STATE_NAMES[code] || code; }
+const STATE_NAMES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', DC: 'District of Columbia', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+  // Territories present in the directory data (Workstream 1.5): without
+  // names, filters and cards rendered the bare codes PR, GU, VI, AS, MP.
+  PR: 'Puerto Rico', GU: 'Guam', VI: 'U.S. Virgin Islands', AS: 'American Samoa', MP: 'Northern Mariana Islands' };
+// Display-only names for state values that are not two-letter codes.
+// Italy is stored as the full word, not a code; it must not join
+// STATE_NAMES, whose keys the search-box state detection upper-cases
+// before comparing against the stored value.
+const STATE_NAME_EXTRA = { Italy: 'Italy' };
+function stateName(code) { return STATE_NAMES[code] || STATE_NAME_EXTRA[code] || code; }
 
 // ---- Mass times link (outbound link only, no data copied) ----
 // MassTimes.org is a JavaScript app. Its own deep link format is
@@ -1938,7 +1946,7 @@ app.get('/games', async (req, res) => {
   <section class="home-section">
   <div class="section-head">
   <p class="eyebrow">The arcade</p>
-  <h2>Ten little games</h2>
+  <h2>Eleven little games</h2>
   <p class="lede">The arcade shelf, with a leaderboard for every game. Its trivia game is a separate practice pool, not the daily round above.</p>
   </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
@@ -2050,6 +2058,9 @@ function searchNormWord(w) {
 }
 function searchLikeEscape(s) {
   return s.replace(/\\/g, '\\\\').replace(/%/g, '\\%').replace(/_/g, '\\_');
+}
+function searchRegexEscape(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 // Qualify bare priest column names for the FILTERS join (p.name, p.parish...).
 function qualifyPriestFragment(w) {
@@ -2172,13 +2183,42 @@ app.get('/browse', async (req, res) => {
     }
     where.push(`(${matchParts.join(' OR ')})`);
     relevance = `(${relParts.join(' + ')})`;
+    // Relevance floor for multi-word searches (Workstream 1.3): the OR
+    // matching above has no floor, so a nonsense query whose words only
+    // occur mid-word inside longer words ("Zzqx No Such" — "such" sits
+    // inside Bandsuch, Osuch, Sucharski) was presented as a counted
+    // result set. A word-start floor is not enough (Sucharski passes
+    // it), so the floor is whole-word effectiveness: if NO search word
+    // occurs as a whole word in any visible name, parish, or city, the
+    // query matches nobody and the page renders its honest zero state
+    // with the did-you-mean path below, exactly as the chatbot already
+    // answers the same input. Genuine multi-word searches always have
+    // at least one whole-word hit (a surname, a parish word, a city),
+    // so their results are untouched; single-word searches keep their
+    // substring behaviour, which is what makes a misspelling like
+    // "Demartinos" findable. When the floor trips, the phrase gates and
+    // place resolution below are skipped: there is no place in a query
+    // that matches nothing.
+    let searchDead = false;
+    if (words.length >= 2) {
+      try {
+        for (const w of words) {
+          const ex = await pool.query(
+            `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('name')} ~* $1 OR ${searchNormField('parish')} ~* $1 OR ${searchNormField('city')} ~* $1)) AS yes`,
+            [`\\y${searchRegexEscape(w)}\\y`]);
+          if (ex.rows[0]?.yes) { searchDead = false; break; }
+          searchDead = true;
+        }
+      } catch (e) { console.error('search relevance floor failed', e.message); searchDead = false; }
+      if (searchDead) where.push('false');
+    }
     // The place phrase this query resolved to, if any: the full phrase
     // when the whole query is a place, a subsequence when a place hides
     // inside a longer query, or the single word when it names a city.
     // Used by place resolution below.
     let placePhrase = null;
     let placeRaw = null;
-    if (rawWords.length >= 2) {
+    if (rawWords.length >= 2 && !searchDead) {
       // A multi-word query that matches a city or parish as a phrase is a
       // place query, not a name query: restrict to rows matching the phrase
       // in city or parish, so priests who merely share a word of the place
@@ -2953,13 +2993,29 @@ app.get('/priest/:id', async (req, res) => {
   let relatedHtml = '';
   try {
     const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
+    // Related priests (Workstream 1.1 fix): every tier is gated on the
+    // priest's own state, so a same-name parish in another state can
+    // never appear. Tier 0 is genuine parish identity — parish string
+    // AND city AND state, the same key the parish landing pages use.
+    // Tier 1 is the same city + state. Tier 2 is the same diocese code
+    // within the same state (several diocese_code values are religious-
+    // order or section codes spanning many states, so the code alone is
+    // not geography). The old tier 0 matched the parish-name string
+    // alone, which put same-name parishes from other states ahead of
+    // genuinely nearby priests on about half of all profiles. When no
+    // tier yields anyone, the block does not render at all — an empty
+    // section is correct, filler from another state is not.
     const rel = (await pool.query(
       `SELECT p2.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
-              CASE WHEN $2 <> '' AND p2.parish = $2 THEN 0 WHEN p2.city = $3 AND p2.state = $4 THEN 1 ELSE 2 END AS tier
+              CASE WHEN $2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4 THEN 0
+                   WHEN $3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4 THEN 1
+                   ELSE 2 END AS tier
        FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved'
        WHERE p2.status='approved' AND (COALESCE(p2.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p2.parish IS DISTINCT FROM 'Retired' AND p2.parish IS DISTINCT FROM 'Laicized' AND p2.parish IS DISTINCT FROM 'Suspended' AND p2.parish IS DISTINCT FROM 'Leave of Absence') OR p2.life_status = 'active'))
          AND p2.id <> $1
-         AND (($2 <> '' AND p2.parish = $2) OR (p2.city = $3 AND p2.state = $4 AND $3 <> '') OR (p2.diocese_code = $5 AND $5 <> ''))
+         AND (($2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4)
+              OR ($3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4)
+              OR ($5 <> '' AND $4 <> '' AND p2.diocese_code = $5 AND p2.state = $4))
        GROUP BY p2.id ORDER BY tier, (COUNT(r.id) > 0) DESC, p2.name LIMIT 6`,
       [p.id, parishKey, p.city || '', p.state || '', p.diocese_code || ''])).rows;
     let parishLinkHtml = '';
@@ -2970,10 +3026,14 @@ app.get('/priest/:id', async (req, res) => {
       } catch (e) { console.error('profile parish link failed', e.message); }
     }
     if (rel.length) {
+      // The heading may claim "at this parish" only when the parish
+      // tier actually contributed someone; a block of city or diocese
+      // neighbours is headed "Priests nearby" instead.
+      const hasParishTier = rel.some((r) => Number(r.tier) === 0);
       relatedHtml = `<section class="related-block" id="related">
     <div class="section-head">
       <p class="eyebrow">Nearby and related</p>
-      <h2>Other priests at this parish and nearby</h2>
+      <h2>${hasParishTier ? 'Other priests at this parish and nearby' : 'Priests nearby'}</h2>
     </div>
     ${parishLinkHtml}
     <div class="cards">${rel.map((q) => priestCard(q, q)).join('')}</div>
@@ -3400,8 +3460,17 @@ app.get('/place/:state/:city', async (req, res) => {
   const cityRows = (await pool.query(
     `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
   const match = cityRows.filter((r) => slugifyPlace(r.city) === slug).sort((a, b) => b.n - a.n)[0];
-  if (!match || match.n < CITY_PAGE_MIN) {
+  if (!match) {
     return res.status(404).send(page('Not found', '<h1>Place not found</h1><p>We do not have a landing page for that place. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
+  // Below the landing-page threshold (Workstream 1.6): the city exists
+  // in the directory but has no landing page, so a guessed or shared
+  // /place/ URL redirects to the equivalent browse view — the same
+  // fallback profile breadcrumbs already use — instead of a hard 404.
+  // A 302, not a 301: the city may cross the threshold later and earn
+  // its page, and a cached permanent redirect would keep bypassing it.
+  if (match.n < CITY_PAGE_MIN) {
+    return res.redirect(`/browse?state=${state}&city=${encodeURIComponent(match.city)}`);
   }
   const city = match.city;
   const means = await globalMeans();
@@ -3807,8 +3876,9 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
+  <li><strong>Arcade parish leaderboard:</strong> if you pick a home parish in the games, the parish name, city, and state you picked, together with your finished game scores, are sent to and stored on the server, and parish totals are shown on the public per-game leaderboards. The pick itself is kept only in your browser, and if you never pick a home parish, no scores are submitted. No name or account is attached to a score.</li>
   <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
-  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
+  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
@@ -3896,7 +3966,14 @@ async function chatResolveCity(phrase) {
   if (cityRows.length > 1 && N <= T) return { ambiguous: cityRows.slice(0, 5) };
   return null;
 }
-const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being']);
+const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being',
+  // Category superlatives and framing words (Workstream 1.2): without
+  // these, "quickest Mass in Philadelphia" built the candidate place
+  // phrase "quickest philadelphia", city resolution failed, and the
+  // question silently fell through to the national ranking — the place
+  // was dropped with no disclosure. These words frame a question; they
+  // are never part of a place or a name.
+  'quickest', 'fastest', 'slowest', 'shortest', 'longest', 'greatest', 'most']);
 
 app.post('/api/chat', chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
@@ -4158,7 +4235,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   const cards = toCards(priests);
   const first = cards[0];
   const text = filter
-    ? `Top priests for ${FILTER_LABELS[filter]} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`
+    ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`
     : (first.reviewCount === 0
       ? `${first.name} is listed but has no reviews yet: Not rated yet.`
       : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
