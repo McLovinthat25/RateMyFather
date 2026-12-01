@@ -243,15 +243,57 @@ function starsHtml(avg) {
   for (let i = 1; i <= 5; i++) s += i <= filled ? '★' : '<span class="empty">★</span>';
   return `<span class="stars" aria-label="${avg.toFixed(1)} out of 5">${s}</span>`;
 }
+// ---------- assignment types ----------
+// The 2017 directory's "parish" field is not always a parish. It can be
+// a section heading (Retired, Absent on Leave, ...), a religious order's
+// province or house, or a diocesan office or role. Presenting any of
+// those as a parish assignment — worst of all as a VERIFIED CURRENT
+// assignment — is how the site came to print "Currently at Retired".
+// assignmentKind() classifies the stored value so every surface can
+// label it for what it is. Classification is presentation only: it
+// never changes the stored data, and a value it does not recognize
+// stays a parish (the common case by far).
+const SECTION_PARISH_LABELS = new Set(['Retired', 'Laicized', 'Suspended', 'Leave of Absence',
+  'Absent on Leave', 'Absent On Leave', 'Absent on Sick Leave', 'Absent', 'On Leave', 'On Leave of Absence',
+  'On Leave/Unassigned', 'Unassigned', 'Unassigned or Leave of Absence', 'Absent on Leave, Sick, Disabled or Inactive',
+  'Administrative Leave', 'Senior Priests', 'Special Assignment', 'Other Assignments',
+  'Special or Other Diocesan Assignment', 'Graduate Studies', 'Lend Lease',
+  'On Duty Outside the Diocese', 'On Duty Outside the Archdiocese']);
+const OFFICE_PARISH_RE = /(presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\bjudges\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest'?s senate|archdiocesan consultors|ex officio|hospitals|department of veterans affairs|army chaplains|air force|navy chaplains|military chaplains|military services|national guard|army reserve|bishop'?s priest secretary|clergy, vicar)/i;
+const ORDER_PARISH_RE = /(\bprovince\b|provincial|society of|congregation of|missionaries|missionary society|order of|divine word|opus dei|\babbey\b|monastery|friars|oblates|monks of|provincialate)/i;
+function assignmentKind(p) {
+  const raw = String((p && p.parish) || '').trim();
+  if (!raw) return 'none';
+  if (SECTION_PARISH_LABELS.has(raw)) return 'section';
+  if (OFFICE_PARISH_RE.test(raw)) return 'office';
+  if (ORDER_PARISH_RE.test(raw)) return 'order';
+  return 'parish';
+}
+// True only when the row supports the site's strongest claim: a real
+// parish, a sweep-verified record, and an active life status. Every
+// surface that says "currently" or "verified current assignment" must
+// go through this, so a section label can never carry the claim again.
+function isVerifiedCurrent(p) {
+  return p.life_status === 'active' && p.verification_status === 'verified' && assignmentKind(p) === 'parish';
+}
 function assignment(p) {
   const parts = [];
   if (p.parish) {
-    const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
-    // A sweep-verified active assignment is a current claim, not just a
-    // listing: say "Currently at" so it cannot be confused with the
-    // unverified 2017 listings, which stay "Listed at".
-    const verifiedCurrent = p.life_status === 'active' && p.verification_status === 'verified';
-    parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish));
+    const kind = assignmentKind(p);
+    if (kind === 'section') {
+      parts.push('2017 directory section: ' + esc(p.parish));
+    } else if (kind === 'order') {
+      parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(religious order listing in the 2017 directory; no parish assignment recorded)</span>');
+    } else if (kind === 'office') {
+      parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(diocesan office or role in the 2017 directory; not a parish assignment)</span>');
+    } else {
+      const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
+      // A sweep-verified active assignment is a current claim, not just a
+      // listing: say "Currently at" so it cannot be confused with the
+      // unverified 2017 listings, which stay "Listed at".
+      const verifiedCurrent = isVerifiedCurrent(p);
+      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish));
+    }
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(esc(loc));
@@ -261,9 +303,18 @@ function assignment(p) {
 function assignmentText(p) {
   const parts = [];
   if (p.parish) {
-    const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
-    const verifiedCurrent = p.life_status === 'active' && p.verification_status === 'verified';
-    parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish);
+    const kind = assignmentKind(p);
+    if (kind === 'section') {
+      parts.push('2017 directory section: ' + p.parish);
+    } else if (kind === 'order') {
+      parts.push('Listed under ' + p.parish + ' (religious order listing in the 2017 directory; no parish assignment recorded)');
+    } else if (kind === 'office') {
+      parts.push('Listed under ' + p.parish + ' (diocesan office or role in the 2017 directory; not a parish assignment)');
+    } else {
+      const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
+      const verifiedCurrent = isVerifiedCurrent(p);
+      parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish);
+    }
   }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(loc);
@@ -318,26 +369,43 @@ function conciseSource(src) {
   return t;
 }
 // Verification display, built only from the sweep columns actually stored
-// on the row (verification_status, verification_source, status_note).
-// There is no per-priest verified-date column in the data, so no
-// verification date is ever shown. The fact list shows the status and a
+// on the row (verification_status, verification_source, status_note, and
+// verified_at once migration 012 is applied). verified_at is stamped only
+// when a sweep or an owner action genuinely verifies or re-verifies the
+// record (see migrations/012_verified_at.sql); it is never backfilled, so
+// a "Verified on" line appears only when the column is populated. The
+// fact list shows the status and a
 // one-line source attribution; the full stored source text (and, for
 // active priests, the sweep's finding note, which appears nowhere else
 // on the page) sits in an expandable details block, so long verification
 // narratives no longer push the ratings down the page.
 // Returns a header badge (or '') and fact-list rows (or '').
+// Render a verified_at DATE value (a Date object from the driver, or a
+// 'YYYY-MM-DD' string) as e.g. 'November 30, 2026'. Parsed from the ISO
+// date parts directly so no timezone shift can move the day. Returns ''
+// for anything unparseable, in which case no date is shown.
+function fmtVerifiedDate(v) {
+  if (!v) return '';
+  const s = (v instanceof Date) ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '';
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return `${months[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
+}
 function verificationHtml(p) {
   const vs = p.verification_status || '';
   const attr = conciseSource(p.verification_source);
   const attrRow = attr ? `<div><dt>Verification source</dt><dd>${esc(attr)}</dd></div>` : '';
+  const vdate = (vs === 'verified') ? fmtVerifiedDate(p.verified_at) : '';
+  const dateRow = vdate ? `<div><dt>Verified on</dt><dd>${esc(vdate)}</dd></div>` : '';
   const detailParts = [];
   if (p.verification_source) detailParts.push(`<p><strong>Source:</strong> ${esc(p.verification_source)}</p>`);
   if (p.life_status === 'active' && p.status_note) detailParts.push(`<p><strong>What the directory review found:</strong> ${esc(p.status_note)}</p>`);
   const details = detailParts.length
     ? `<details class="verif-details"><summary>Verification details</summary>${detailParts.join('')}</details>`
     : '';
-  const statusRow = (ddText) => `<div><dt>Listing status</dt><dd>${ddText}${details}</dd></div>${attrRow}`;
-  if (vs === 'verified' && p.life_status === 'active') {
+  const statusRow = (ddText) => `<div><dt>Listing status</dt><dd>${ddText}${details}</dd></div>${attrRow}${dateRow}`;
+  if (vs === 'verified' && isVerifiedCurrent(p)) {
     return {
       badge: '<span class="badge badge-verified">Assignment verified</span>',
       fact: statusRow('Verified current assignment'),
@@ -373,6 +441,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
+      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Assignment verified</span>' : ''}
       ${avg == null ? '' : avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -1328,13 +1397,13 @@ const DIOCESE_NAMES = {
   BGP: 'Bridgeport', BIR: 'Birmingham', BIS: 'Bismarck', BLX: 'Biloxi', BO: 'Boston', BR: 'Baton Rouge',
   BRK: 'Brooklyn', BUF: 'Buffalo', BUR: 'Burlington', BWN: 'Brownsville', CAM: 'Camden',
   CC: 'Corpus Christi', CGS: 'Caguas', CHI: 'Chicago', CHK: 'Chalan Kanoa', CHL: 'Charlotte',
-  CHR: 'Charleston', CHY: 'Cheyenne', CIN: 'Cincinnati', CLV: 'Cleveland', COL: 'Columbus',
+  CHR: 'Charleston', CHY: 'Cheyenne', CI: 'Caroline Islands', CIN: 'Cincinnati', CLV: 'Cleveland', COL: 'Columbus',
   COS: 'Colorado Springs', COV: 'Covington', CR: 'Crookston', DAL: 'Dallas', DAV: 'Davenport',
   DEN: 'Denver', DET: 'Detroit', DM: 'Des Moines', DOD: 'Dodge City', DUB: 'Dubuque',
   DUL: 'Duluth', E: 'Erie', ELP: 'El Paso', EVN: 'Evansville', FAJ: 'Fajardo-Humacao', FAR: 'Fargo',
   FBK: 'Fairbanks', FR: 'Fall River', FRS: 'Fresno', FTW: 'Fort Wayne-South Bend',
   FWT: 'Fort Worth', GAL: 'Galveston-Houston', GB: 'Green Bay', GBG: 'Greensburg',
-  GF: 'Great Falls', GI: 'Grand Island', GLP: 'Gallup', GR: 'Grand Rapids', GRY: 'Gary',
+  GF: 'Great Falls', GI: 'Grand Island', GLD: 'Gaylord', GLP: 'Gallup', GR: 'Grand Rapids', GRY: 'Gary',
   HBG: 'Harrisburg', HEL: 'Helena', HON: 'Honolulu', HRT: 'Hartford', HT: 'Houma-Thibodaux',
   IND: 'Indianapolis', JC: 'Jefferson City', JKS: 'Jackson', JOL: 'Joliet', JUN: 'Juneau',
   KAL: 'Kalamazoo', KC: 'Kansas City', KCK: 'Kansas City in Kansas', KNX: 'Knoxville',
@@ -1347,7 +1416,7 @@ const DIOCESE_NAMES = {
   OKL: 'Oklahoma City', OM: 'Omaha', ORG: 'Orange', ORL: 'Orlando', OWN: 'Owensboro', P: 'Portland in Oregon',
   PAT: 'Paterson', PBL: 'Pueblo', PEO: 'Peoria', PH: 'Philadelphia', PHX: 'Phoenix',
   PIT: 'Pittsburgh', PMB: 'Palm Beach', PCE: 'Ponce', PRO: 'Providence', PRT: 'Portland in Maine',
-  PSC: 'Pensacola', RC: 'Rapid City', RCK: 'Rockford', R: 'Raleigh', RIC: 'Richmond', RNO: 'Reno',
+  PT: 'Pensacola-Tallahassee', RC: 'Rapid City', RCK: 'Rockford', R: 'Raleigh', RIC: 'Richmond', RNO: 'Reno',
   ROC: 'Rochester', RVC: 'Rockville Centre', SAC: 'Sacramento', SAG: 'Saginaw', SAL: 'Salina',
   SAN: 'San Angelo', SAT: 'San Antonio', SAV: 'Savannah', SB: 'San Bernardino',
   SC: 'Sioux City', SCL: 'Saint Cloud', SCR: 'Scranton', SD: 'San Diego', SEA: 'Seattle', SFD: 'Springfield in Illinois',
@@ -1360,7 +1429,45 @@ const DIOCESE_NAMES = {
   WDC: 'Washington', WH: 'Wheeling-Charleston', WIL: 'Wilmington', WIN: 'Winona-Rochester',
   WOR: 'Worcester', Y: 'Youngstown', YAK: 'Yakima',
 };
-function dioceseName(code) { return DIOCESE_NAMES[code] || code; }
+// Eastern eparchies, ordinariates, and other real jurisdictions whose
+// 2017 directory codes are not Latin dioceses. Each name was established
+// from the listings stored under the code itself (the parishes and
+// offices the directory files there), never assumed: PT is the Latin
+// Diocese of Pensacola-Tallahassee and PSC is the Byzantine Eparchy of
+// Passaic — an earlier map entry calling PSC "Pensacola" was wrong and
+// has been removed; the Pensacola-Tallahassee parishes sit under PT.
+const EPARCHY_NAMES = {
+  MO: 'Military Ordinariate', PSC: 'Passaic (Byzantine)', NTN: 'Newton (Melkite)',
+  STF: 'Stamford (Ukrainian)', SYM: 'Syro-Malabar (St. Thomas)', SAM: 'St. Maron of Brooklyn (Maronite)',
+  OLL: 'Our Lady of Lebanon (Maronite)', SJP: 'St. Josaphat (Ukrainian)', PBR: 'Pittsburgh (Byzantine)',
+  PHU: 'Philadelphia (Ukrainian)', PRM: 'Parma (Byzantine)', POC: 'Ordinariate of the Chair of St. Peter',
+  HPM: 'Holy Protection of Mary (Byzantine)', ROM: 'St. George (Romanian)',
+  EST: 'St. Thomas the Apostle (Chaldean)', MCE: 'Malankara Catholic',
+  OLD: 'Our Lady of Deliverance (Syriac)', OLN: 'Our Lady of Nareg (Armenian)',
+  MI: 'Marshall Islands (Apostolic Prefecture)',
+};
+// Directory section codes that are not jurisdictions at all: the 2017
+// index files these priests under a section (religious orders, a
+// prelature's houses, national organizations), so the honest label is a
+// description of the section, not a name. No name is invented for them.
+const SECTION_CODE_LABELS = {
+  FgM: 'Religious orders (2017 directory section)',
+  POD: 'Opus Dei prelature (2017 directory section)',
+  LIT: 'Lithuanian Catholic organizations (2017 directory section)',
+  ATH: 'Hungarian Catholic organizations (2017 directory section)',
+};
+function dioceseName(code) { return DIOCESE_NAMES[code] || EPARCHY_NAMES[code] || SECTION_CODE_LABELS[code] || code; }
+// The profile fact row for the directory code: a Latin diocese reads
+// "Diocese", an eparchy or ordinariate carries its own name, and a
+// section code is labelled as a directory listing so no visitor is told
+// a section is a diocese.
+function dioceseFactHtml(p) {
+  const code = p.diocese_code;
+  if (DIOCESE_NAMES[code]) return `<div><dt>Diocese</dt><dd>${esc(DIOCESE_NAMES[code])} (${esc(code)})</dd></div>`;
+  if (EPARCHY_NAMES[code]) return `<div><dt>Jurisdiction</dt><dd>${esc(EPARCHY_NAMES[code])} (${esc(code)})</dd></div>`;
+  if (SECTION_CODE_LABELS[code]) return `<div><dt>Directory listing</dt><dd>${esc(SECTION_CODE_LABELS[code])} (code ${esc(code)})</dd></div>`;
+  return `<div><dt>Directory code</dt><dd>${esc(code)}</dd></div>`;
+}
 
 // Full state names for the "Be the first to rate" section, which names the
 // states that have no published reviews yet. Codes are what the directory stores.
@@ -1401,6 +1508,10 @@ function massTimesUrl(p) {
   return 'https://masstimes.org/map?SearchQueryTerm=' + encodeURIComponent(term);
 }
 function massTimesHtml(p) {
+  // No Mass-times box when the stored "parish" is not a parish at all
+  // (a directory section, an order's province, a diocesan office): a
+  // "Find Mass times at United States Province" link is nonsense.
+  if (p.parish && assignmentKind(p) !== 'parish') return '';
   const parish = massTimesParish(p);
   const city = String(p.city || '').trim();
   const state = stateName(String(p.state || '').trim());
@@ -2222,7 +2333,7 @@ app.get('/browse', async (req, res) => {
   const chipDefs = [];
   if (state) chipDefs.push(['state', `State: ${esc(state.toUpperCase())}`]);
   if (city) chipDefs.push(['city', `City: ${esc(city)}`]);
-  if (diocese) chipDefs.push(['diocese', `Diocese: ${esc(dioceseName(diocese.toUpperCase()))}`]);
+  if (diocese) { const dc = diocese.toUpperCase(); chipDefs.push(['diocese', `${DIOCESE_NAMES[dc] ? 'Diocese: ' : ''}${esc(dioceseName(dc))}`]); }
   if (region) chipDefs.push(['region', `Region: ${esc(region)}`]);
   if (FILTERS[filter]) chipDefs.push(['filter', esc(FILTER_LABELS[filter])]);
   const chipsHtml = chipDefs.length
@@ -2420,7 +2531,7 @@ app.get('/priest/:id', async (req, res) => {
   // assignment(), worded exactly as before ("Listed at ..." is a historical
   // listing from the directory, not a claim about today).
   const factRows = [];
-  if (p.diocese_code) factRows.push(`<div><dt>Diocese</dt><dd>${esc(dioceseName(p.diocese_code))} (${esc(p.diocese_code)})</dd></div>`);
+  if (p.diocese_code) factRows.push(dioceseFactHtml(p));
   if (p.ordination_year) factRows.push(`<div><dt>Ordination year</dt><dd>${esc(p.ordination_year)} (as listed)</dd></div>`);
   factRows.push(`<div><dt>Source</dt><dd>${p.user_added ? 'User-added profile' : '2017 Official Catholic Directory'}</dd></div>`);
   // Verification status from the sweep columns (user-added profiles have
@@ -2682,7 +2793,26 @@ app.post('/legal', submitLimiter, async (req, res) => {
 
 // ---------- informational pages ----------
 function infoPage(title, inner) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${inner}</div>`); }
-app.get('/about', (req, res) => res.send(page('About', `<div class="prose about-page">
+app.get('/about', async (req, res) => {
+  // The verification statistics are computed from the database at
+  // render time, with the definitions the page itself states, so the
+  // figures can never drift from the directory again (the previous
+  // hardcoded "27,220 priests" went stale the day six duplicate
+  // profiles were merged). If the query fails, the paragraph falls back
+  // to the same wording without numbers rather than printing wrong ones.
+  let statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The browse directory lists the listings that, as far as we know, are still serving. Profiles the directory review confirmed in their current assignment are marked verified; profiles it resolved the other way (the priest had died, retired, moved, or otherwise left the listed assignment) were updated to say so, which is why those priests no longer appear in the browse directory. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
+  try {
+    const r = (await pool.query(`SELECT
+      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
+      COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND verification_status <> '')::int AS checked,
+      COUNT(*) FILTER (WHERE verification_status='verified' AND life_status='active')::int AS verified_current,
+      COUNT(*) FILTER (WHERE (verification_status IS NOT NULL AND verification_status <> '') AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
+      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND (verification_status IS NULL OR verification_status = ''))::int AS unchecked
+      FROM priests WHERE status='approved'`)).rows[0];
+    const approx = (n) => 'about ' + (Math.round(n / 100) * 100).toLocaleString();
+    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The browse directory currently lists ${r.browse.toLocaleString()} priests: the listings that, as far as we know, are still serving. ${approx(r.checked).replace(/^a/, 'A')} profiles have been checked in the directory review so far. ${approx(r.verified_current).replace(/^a/, 'A')} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${approx(r.resolved).replace(/^a/, 'A')} checks resolved the profile the other way: the priest had died, retired, moved, or otherwise left the listed assignment, and the profile was updated to say so, which is why those priests no longer appear in the browse directory. The rest of the listed priests, ${approx(r.unchecked)}, have not been checked yet. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
+  } catch (e) { console.error('about stats failed', e.message); }
+  res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
     <p class="eyebrow">About RateMyFather</p>
     <h1>About</h1>
@@ -2697,7 +2827,7 @@ app.get('/about', (req, res) => res.send(page('About', `<div class="prose about-
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>Where the profiles come from</h2>
   <p>The priest profiles come from the 2017 Official Catholic Directory Priests Index. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
-  <p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The browse directory currently lists 27,220 priests: the listings that, as far as we know, are still serving. About 22,600 profiles have been checked in the directory review so far. About 10,700 of those checks confirmed the priest in his current assignment, and those profiles are marked verified. About 11,900 checks resolved the profile the other way: the priest had died, retired, moved, or otherwise left the listed assignment, and the profile was updated to say so, which is why those priests no longer appear in the browse directory. The rest of the listed priests, about 15,500, have not been checked yet. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p></section>
+  ${statsPara}</section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>If something is wrong</h2>
   <p>If a listing is wrong or out of date, you can report it. Every priest's profile has a correction form, and the owner reviews each correction. ${DISCLAIMER}</p><p>No paid placement. No sponsored priests.</p></section>
@@ -2705,7 +2835,8 @@ app.get('/about', (req, res) => res.send(page('About', `<div class="prose about-
     <h2>Buy the creator a coffee</h2>
     <p>RateMyFather is a passion project, kept free and ad free. If it has helped you find a Mass you love, a small tip keeps it that way.</p>
     <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
-  </section></div>`)));
+  </section></div>`));
+});
 // Star tables for the How page, built from ANCHORS itself so the page can
 // never drift from what the review form shows. 5 first, 1 last.
 // Pace rows drop the repeated "on a Sunday" (stripSunday): the Sunday basis
@@ -2854,6 +2985,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   const toCards = (list) => list.map(({ p, st }) => ({
     id: p.id, url: `/priest/${p.id}`, name: p.name,
     assignment: assignmentText(p),
+    verified: !p.user_added && isVerifiedCurrent(p),
     userAdded: !!p.user_added,
     reviewCount: st ? st.n : 0,
     averages: st ? { pace: fmtAvg(st.pace), homily: fmtAvg(st.homily), likability: fmtAvg(st.likability) } : null,
@@ -2964,7 +3096,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           const first = rows[0];
           let text;
           if (rows.length === 1) {
-            const verifiedCurrent = first.life_status === 'active' && first.verification_status === 'verified';
+            const verifiedCurrent = isVerifiedCurrent(first);
             const historical = first.life_status && first.life_status !== 'active';
             if (verifiedCurrent) text = `${first.name} currently serves at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
             else if (historical) text = `${first.name} was listed at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
@@ -3142,7 +3274,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const priestRows = pendingPriests.map((p) => `<li>${esc(p.name)} (${assignment(p)})
     ${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></li>`).join('') || '<li>None</li>';
   const reportRows = pendingReports.map((r) => `<li>Review ${r.review_id || 'n/a'}: ${esc(r.reason)}${r.details ? `: ${esc(r.details)}` : ''} ${act('report-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
-  const corrRows = pendingCorrections.map((r) => `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${act('correction-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
+  const corrRows = pendingCorrections.map((r) => `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${act('correction-resolve', r.id)}Resolve</button></form> ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`).join('') || '<li>None</li>';
   const legalRows = pendingLegal.map((r) => `<li>${esc(r.details.slice(0, 200))} ${act('legal-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
     <p><a href="/owner/audit">View auto-approved audit list</a></p>
@@ -3196,6 +3328,17 @@ app.post('/owner/priest-delete/:id', ownerCsrf, requireOwner, async (req, res) =
   if (!rows[0].user_added) return res.status(403).send(page('Refused', '<h1>Refused</h1><p>Directory profiles cannot be deleted. Only user-added profiles can be removed.</p>'));
   await pool.query(`DELETE FROM priests WHERE id=$1`, [req.params.id]);
   await audit('priest_deleted', 'priest', Number(req.params.id), 'user-added only');
+  res.redirect('/owner');
+});
+// Owner verification action (requires migration 012): marks the priest
+// verified and stamps verified_at with the current date — the date the
+// owner actually consulted a source for this priest. Re-verifying an
+// already verified priest updates the date. This is the ONLY owner action
+// that writes verified_at; approving a user-added priest does not, since
+// approval is not verification of an assignment.
+app.post('/owner/priest-verify/:id', ownerCsrf, requireOwner, async (req, res) => {
+  await pool.query(`UPDATE priests SET verification_status='verified', verified_at=CURRENT_DATE WHERE id=$1`, [req.params.id]);
+  await audit('priest_verified', 'priest', Number(req.params.id), 'owner');
   res.redirect('/owner');
 });
 app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {

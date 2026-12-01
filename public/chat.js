@@ -37,7 +37,7 @@
       document.getElementById('chat-wait')?.remove();
       let html = `<div class="msg">${escapeHtml(data.text || '')}</div>`;
       (data.cards || []).forEach((c) => {
-        html += `<div class="chat-card"><a href="${escapeHtml(c.url)}">${escapeHtml(c.name)}</a><br>${escapeHtml(c.assignment)}<br>${escapeHtml(c.ratedText)}${c.userAdded ? '<br><em>User-added profile</em>' : ''}</div>`;
+        html += `<div class="chat-card"><a href="${escapeHtml(c.url)}">${escapeHtml(c.name)}</a><br>${escapeHtml(c.assignment)}<br>${escapeHtml(c.ratedText)}${c.verified ? '<br><em>Assignment verified</em>' : ''}${c.userAdded ? '<br><em>User-added profile</em>' : ''}</div>`;
       });
       if (data.addLink) html += `<div class="msg"><a href="${data.addLink}">Add this priest</a></div>`;
       log.insertAdjacentHTML('beforeend', html);
