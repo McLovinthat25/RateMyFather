@@ -554,6 +554,25 @@ function verificationHtml(p) {
 function saveBtn(p, label) {
   return `<button type="button" class="save-btn" data-priest-id="${p.id}" data-priest-name="${esc(p.name)}" data-label="${esc(label || 'Save')}" aria-pressed="false" aria-label="Save ${esc(p.name)}">☆ ${esc(label || 'Save')}</button>`;
 }
+// Share controls (growth initiative, Dec 1, 2026). One shared control
+// for every surface — profile, review confirmation, city / diocese /
+// state / parish landing pages — rendered as a button carrying
+// data-share attributes; the delegated click handler lives once in
+// layout() at the end of <body>, where the DOM exists. (The profile's
+// original per-page handler was emitted into <head> via extraHead and
+// ran before the button existed, so it never attached — the button
+// was decorative. This replaces it.) The handler fires the GA4
+// share_click event through the same gtag queue and Consent Mode
+// defaults as every other tracked event, opens the Web Share sheet
+// where available, and otherwise copies the link.
+// Shared links carry UTM tags so arrivals from shares can be told
+// apart in analytics: utm_source=share, utm_medium=<surface>.
+// Outbound channel links (community posts, etc.) use the convention
+// utm_source=<channel>, utm_medium=community, utm_campaign=<push>.
+function shareBtnHtml({ label, path, medium, text, title }) {
+  const url = `${SITE_URL}${path}?utm_source=share&utm_medium=${encodeURIComponent(medium)}`;
+  return `<button type="button" class="btn btn--ghost btn--sm" data-share data-share-url="${esc(url)}" data-share-text="${esc(text || '')}" data-share-title="${esc(title || '')}" data-share-surface="${esc(medium)}">${esc(label)}</button> <span class="small share-note" aria-live="polite"></span>`;
+}
 function priestCard(p, st) {
   const avg = overallAvg(st);
   const scoreBox = avg == null
@@ -831,7 +850,8 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
   </div>
   <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script><script src="/consent.js"></script>
-  <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script></body></html>`;
+  <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script>
+  <script${nonceAttr}>(function(){document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-share]'):null;if(!b)return;var url=b.getAttribute('data-share-url')||location.href;var text=b.getAttribute('data-share-text')||'';var title=b.getAttribute('data-share-title')||document.title;var surface=b.getAttribute('data-share-surface')||'';if(typeof gtag==='function')gtag('event','share_click',{event_category:'engagement',event_label:surface});var note=b.parentNode?b.parentNode.querySelector('.share-note'):null;if(navigator.share){navigator.share({title:title,text:text||undefined,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text?text+' '+url:url).then(function(){if(note)note.textContent='Link copied.';},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script></body></html>`;
 }
 function page(title, inner, extraHead = '', opts = {}) { return layout(title, inner, extraHead, opts); }
 // ` nonce="..."` for an inline script tag rendered outside layout()
@@ -3046,7 +3066,7 @@ app.get('/priest/:id', async (req, res) => {
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         <p>${saveBtn(p, 'Save this priest')}</p>
         <p class="small"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
-        <p><button type="button" class="btn btn--ghost btn--sm" id="share-priest-btn">Share this profile</button> <span class="small" id="share-priest-note" aria-live="polite"></span></p>
+        <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${p.name} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
       </header>
       <dl class="profile-facts">${factRows.join('')}</dl>
       <div class="rule" aria-hidden="true"><span></span></div>
@@ -3073,7 +3093,7 @@ app.get('/priest/:id', async (req, res) => {
   </section>
   ${rateSection}
   ${responsesHtml}
-  ${relatedHtml}`, '<script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined }));
+  ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined }));
 });
 
 app.get('/priest/:id/review', async (req, res) => {
@@ -3093,7 +3113,7 @@ app.get('/priest/:id/review', async (req, res) => {
   ensureSrcCookie(req, res);
   res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
   <h1>Rate ${esc(p.name)}</h1>
-${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}/review`, noindex: true, description: `Write an anonymous review of ${p.name} on RateMyFather: pace of Mass, homily, and likability.` }));
+${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: `Write an anonymous review of ${p.name} on RateMyFather: pace of Mass, homily, and likability.` }));
 });
 
 
@@ -3167,10 +3187,27 @@ app.post('/priest/:id/review', async (req, res) => {
     <li>${saveBtn({ id: pid, name: prow.name || '' }, 'Save this priest')}</li>
     <li><a href="/browse">Browse more priests</a></li>
   </ul>`;
+  // "Bring your pew" (review acquisition strategy T1, Dec 1, 2026):
+  // the one person qualified to recruit the next reviewer of this
+  // priest is the person who just reviewed him. The prompt asks them
+  // to share his page with fellow parishioners and invite an honest
+  // rating. Nothing is offered or rewarded, no sentiment is suggested,
+  // and the prefilled text writes no rating for anyone. It appears on
+  // the held confirmation too — the invitation is to share the
+  // priest's page, and that page already states plainly that the
+  // review itself is not public, so the prompt cannot imply otherwise.
+  const surname = (prow.name || '').split(',')[0].trim();
+  const fatherName = surname ? `Father ${surname}` : 'this priest';
+  const parishBit = prow.parish && assignmentKind(prow) === 'parish' ? prow.parish : null;
+  const pewShare = `<section class="pew-share card--ruled">
+    <h2>Bring your pew</h2>
+    <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share his page with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
+    <p>${shareBtnHtml({ label: 'Share his page', path: `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: prow.name || '' })}</p>
+  </section>`;
   if (status === 'approved') {
-    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
+    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -3354,7 +3391,8 @@ app.get('/place/:state/:city', async (req, res) => {
     <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     ${dioLinks ? `<p class="small">Directory: ${dioLinks}</p>` : ''}
-    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p></div>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p>
+    <p class="small">Know ${esc(city)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: cityLandingPath(state, city), medium: 'place', text: `Catholic priests in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${city}, ${state}` })}</p></div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>All listed priests in ${esc(city)}</h2></div>${listHtml}</section>
   `, '', {
@@ -3408,7 +3446,8 @@ app.get('/diocese/:code', async (req, res) => {
     ${breadcrumbsHtml(dioceseCrumbs)}
     <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
     <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
-    <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p></div>
+    <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p>
+    <p class="small">Know this diocese? Share its page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: dioceseLandingPath(code), medium: 'diocese', text: `Priests of the ${kindLabel} — ratings and reviews from the pews on RateMyFather`, title: `${kindLabel} priests` })}</p></div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
     <section class="home-section"><div class="section-head"><h2>Listed priests</h2></div>${listHtml}</section>

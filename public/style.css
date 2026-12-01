@@ -24,3 +24,6 @@
 .extra-line{margin:0}
 .extra-trivia{margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
 .extra-arcade{margin-top:18px;border-top:1px solid var(--border);padding-top:14px}
+.pew-share{margin:24px 0;padding:6px 20px 14px}
+.pew-share h2{margin-top:14px}
+.share-note{color:var(--dim)}
