@@ -228,11 +228,49 @@ function avgLine(st) {
   const caveat = st.n === 1 ? `<span class="caveat">Based on a single review.</span>` : '';
   return `<span class="scores">Pace of Mass ${fmtAvg(st.pace)} &middot; Homily ${fmtAvg(st.homily)} &middot; Likability ${fmtAvg(st.likability)} <span class="count">(${st.n} review${st.n === 1 ? '' : 's'})</span></span>${caveat}`;
 }
-// Overall average across the three categories (display only; the three
-// category averages are always shown alongside it).
+// ---------- ranking methodology (audit items 2 and 3, Nov 30, 2026) ----------
+// HEADLINE COMPOSITE: the "overall" score is the average of homily and
+// likability ONLY. Pace of Mass is a speed measurement, not a quality
+// grade — the site teaches exactly that — so pace is displayed as its
+// own metric and never enters the overall score. (Before this change,
+// overall averaged all three categories, so a slow, reverent Mass cost
+// a priest headline points for speed alone.)
 function overallAvg(st) {
   if (!st || !st.n) return null;
-  return (Number(st.pace) + Number(st.homily) + Number(st.likability)) / 3;
+  return (Number(st.homily) + Number(st.likability)) / 2;
+}
+// RANKING: every ranked list (browse "Highest rated", homepage,
+// category lists, chatbot) orders by a Bayesian-shrunk average:
+//     score = (n * avg + m * C) / (n + m)
+// where n is the priest's approved-review count, avg his raw average
+// (per category, or the homily+likability composite for "overall"),
+// C is the global mean of that same measure across all approved
+// reviews, and m = RANK_PRIOR_WEIGHT = 3 (the prior counts as three
+// average reviews). A single 5.0 review therefore ranks at about 4.03
+// instead of 5.0, and each additional review moves a priest toward his
+// own average. The DISPLAYED number is always the raw average with its
+// review count; shrinkage only decides the order. One shared
+// definition, applied in SQL at each ranked query and in JS here, so
+// no surface can drift from another.
+const RANK_PRIOR_WEIGHT = 3;
+let globalMeansCache = { at: 0, pace: 3.45, homily: 3.75, likability: 3.92 };
+async function globalMeans() {
+  if (globalMeansCache.at && Date.now() - globalMeansCache.at < 5 * 60 * 1000) return globalMeansCache;
+  try {
+    const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE status='approved'`);
+    if (rows[0] && rows[0].pace != null) {
+      globalMeansCache = { at: Date.now(), pace: Number(rows[0].pace), homily: Number(rows[0].homily), likability: Number(rows[0].likability) };
+    }
+  } catch (e) { console.error('global means failed', e.message); }
+  return globalMeansCache;
+}
+function meansOverallC(means) { return (means.homily + means.likability) / 2; }
+function shrunk(n, avg, C) { return (n * Number(avg) + RANK_PRIOR_WEIGHT * C) / (n + RANK_PRIOR_WEIGHT); }
+// SQL fragment for the shrunk score of an aggregate query whose groups
+// expose COUNT(r.id) and AVG(...) expressions. C is a number computed
+// server-side from the reviews table, never user input.
+function shrunkSql(avgExpr, C) {
+  return `((COUNT(r.id) * (${avgExpr}) + ${RANK_PRIOR_WEIGHT} * ${Number(C).toFixed(4)}) / (COUNT(r.id) + ${RANK_PRIOR_WEIGHT}))`;
 }
 // Gold stars for an average out of 5. Whole-star rounding only; the exact
 // number is always shown numerically next to the stars.
@@ -1195,17 +1233,18 @@ app.get('/', async (req, res) => {
   // priests. The section is omitted entirely when nobody is rated yet.
   let topRated = '';
   try {
+    const means = await globalMeans();
     const { rows } = await pool.query(
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
-              (AVG(r.pace) + AVG(r.homily) + AVG(r.likability)) / 3 AS overall
+              (AVG(r.homily) + AVG(r.likability)) / 2 AS overall
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY overall DESC, COUNT(r.id) DESC LIMIT 3`);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC LIMIT 3`);
     if (rows.length) {
       topRated = `<section class="home-section">
     <div class="section-head">
     <p class="eyebrow">By overall average</p>
     <h2>Highest rated</h2>
-    <p class="lede">The best-reviewed priests in the directory, by overall average. Every score carries its review count.</p>
+    <p class="lede">The best-reviewed priests in the directory, by overall average (homily and likability; pace of Mass is speed only and is not part of the overall score). Priests with few reviews are weighted toward the overall average, so one review cannot put a priest at the top by itself. Every score carries its review count.</p>
     </div>
     <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
     </section>`;
@@ -1338,7 +1377,7 @@ app.get('/', async (req, res) => {
     <div class="section-head">
     <p class="eyebrow">What matters to you</p>
     <h2>Find priests by what matters to you</h2>
-    <p class="lede">Category lists show rated priests only, sorted by that category average, highest first, with review counts always shown.</p>
+    <p class="lede">Category lists show rated priests only, ranked by that category with small samples weighted toward the average, with review counts always shown.</p>
     </div>
     <div class="cat-grid">
       <div class="cat-card card--ruled card-lift"><h3>Quick Mass</h3><p>Priests whose Sunday Mass moves briskly, ranked by pace of Mass. Pace of Mass is speed only, never a quality grade.</p><a href="/browse?filter=quick">Browse Quick Mass &rsaquo;</a></div>
@@ -2213,6 +2252,7 @@ app.get('/browse', async (req, res) => {
   }
   let cards = [];
   let totalCount = 0;
+  const means = await globalMeans();
   if (FILTERS[filter]) {
     // Rank across ALL rated priests matching the search, not just the first
     // 200 alphabetical rows: join approved reviews and order by category
@@ -2221,7 +2261,7 @@ app.get('/browse', async (req, res) => {
     const col = FILTERS[filter];
     const whereP = where.map(qualifyPriestFragment);
     const relP = relevance ? qualifyPriestFragment(relevance) : null;
-    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}AVG(r.${col}) DESC, COUNT(r.id) DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     try {
       const frows = (await pool.query(fsql, params)).rows;
       cards = frows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
@@ -2234,9 +2274,9 @@ app.get('/browse', async (req, res) => {
     // This only orders rows; the averages are the same ones statsFor and
     // the profile compute, and no score is created or changed here.
     const order = sort === 'top'
-      ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.overall DESC, s.n DESC, priests.name'
-      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.overall DESC, priests.name';
-    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, (AVG(pace) + AVG(homily) + AVG(likability)) / 3 AS overall FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+      ? '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.rank_score DESC, s.n DESC, priests.name'
+      : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, priests.name';
+    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
@@ -2398,7 +2438,7 @@ app.get('/browse', async (req, res) => {
         <option value="top"${sort === 'top' ? ' selected' : ''}>Highest rated</option>
         <option value="most"${sort === 'most' ? ' selected' : ''}>Most reviewed</option>
       </select>
-      <span class="small">Rated priests carry their review count on every card.</span></div>`}
+      <span class="small">Highest rated weights priests with few reviews toward the overall average; counts are on every card.</span></div>`}
     </form>
     <script${cspNonceAttr()}>(function(){var s=document.getElementById('browse-sort');if(s)s.addEventListener('change',function(){s.form.submit();});})();</script>
     ${chipsHtml}${regionLinks}${note}${matchLine}
@@ -2507,7 +2547,7 @@ app.get('/priest/:id', async (req, res) => {
   // enters the priest's score, and it has its own review count.
   const church = (await pool.query(`SELECT COUNT(*)::int AS n, AVG(church_beauty) AS avg FROM reviews WHERE priest_id=$1 AND status='approved' AND church_beauty IS NOT NULL`, [p.id])).rows[0];
   const reviewHtml = revs.length ? revs.map((r) => {
-    const ravg = (Number(r.pace) + Number(r.homily) + Number(r.likability)) / 3;
+    const ravg = (Number(r.homily) + Number(r.likability)) / 2;
     const date = r.created_at ? new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
     return `<article class="review card--ruled">
     <div class="review-head"><span class="review-score">${ravg.toFixed(1)} out of 5</span>${starsHtml(ravg)}<span class="review-date">${date}${r.mass_context ? ` &middot; ${esc(r.mass_context)}` : ''}</span></div>
@@ -2540,14 +2580,14 @@ app.get('/priest/:id', async (req, res) => {
   if (verif.fact) factRows.push(verif.fact);
   // Rating distribution: how the published reviews' overall scores spread
   // across the five stars. Shown only once there are enough reviews for a
-  // spread to mean anything; the per-review overall is the same mean of
-  // the three categories used everywhere else, rounded to the nearest
-  // star for display only. No score calculation changes.
+  // spread to mean anything; the per-review overall is the same
+  // homily-and-likability composite used everywhere else, rounded to the
+  // nearest star for display only.
   let distHtml = '';
   if (st && st.n >= 3) {
     try {
       const dist = (await pool.query(
-        `SELECT ROUND((pace + homily + likability) / 3.0)::int AS stars, COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND status='approved' GROUP BY 1`, [p.id])).rows;
+        `SELECT ROUND((homily + likability) / 2.0)::int AS stars, COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND status='approved' GROUP BY 1`, [p.id])).rows;
       const byStar = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
       for (const r of dist) if (byStar[r.stars] !== undefined) byStar[r.stars] = r.n;
       const rowsHtml = [5, 4, 3, 2, 1].map((s) => {
@@ -2630,7 +2670,7 @@ app.get('/priest/:id', async (req, res) => {
         <div class="score-row">${scoreBoxLg}${barsHtml ? `<div class="bars">${barsHtml}</div>` : ''}</div>
         ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'}${st.n === 1 ? ' &mdash; a first impression, not a consensus' : st.n < 5 ? ' &mdash; still a small sample, so treat the averages as early impressions' : ''}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
         ${distHtml}
-        ${st && st.n ? '<p class="small">Pace of Mass measures speed only, not quality.</p>' : ''}
+        ${st && st.n ? '<p class="small">The overall score is the average of homily and likability. Pace of Mass measures speed only, not quality, and is not part of the overall score.</p>' : ''}
       </section>
       ${church && church.n ? `<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score above.</p></div>` : '<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p>No church beauty ratings yet. When you review, you can rate how beautiful the building is. That rating is about the church, not the priest, and it never affects the priest\'s score.</p></div>'}
       ${massTimesHtml(p)}
@@ -2874,7 +2914,9 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <ul class="anchor-list">${anchorRows('church_beauty')}</ul></section>
   <section class="how-section"><h2>How averages work</h2>
   <p>Every average score is shown with its review count, everywhere it appears. Averages use approved reviews only. A held review counts toward nothing.</p>
-  <p>Category lists ("Quick Mass", "Great homily", "Lovable priest") show rated priests only, sorted by that category average highest first, tie-broken by review count. Listings based on a single review carry a single-review caveat.</p>
+  <p><strong>The overall score is the average of homily and likability only.</strong> Pace of Mass is a speed measurement, not a quality grade, so it is always shown as its own number and never enters the overall score.</p>
+  <p>Ranked lists (highest rated, the category lists, the chatbot's answers) are ordered with small samples weighted toward the average: a priest's ranking score blends his own average with the site-wide average for that category, counting the site-wide average as three reviews. One glowing review therefore cannot put a priest at the top by itself; the more reviews he earns, the more his own average decides his place. The number displayed is always his true average, with its review count.</p>
+  <p>Category lists ("Quick Mass", "Great homily", "Lovable priest") show rated priests only, ranked by that category under the same weighting, tie-broken by review count. Listings based on a single review carry a single-review caveat.</p>
   <p>Each review also says how long the reviewer has attended the parish or known the priest, from a first-time visitor to a lifelong parishioner, and that is printed on the review so readers can weigh it.</p></section>
   <section class="how-section"><h2>How reviews are checked</h2>
   <ul class="how-list">
@@ -2991,7 +3033,8 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     averages: st ? { pace: fmtAvg(st.pace), homily: fmtAvg(st.homily), likability: fmtAvg(st.likability) } : null,
     ratedText: st ? `Pace of Mass ${fmtAvg(st.pace)}, homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)} (based on ${st.n} review${st.n === 1 ? '' : 's'})` : 'Not rated yet',
   }));
-  const orderExpr = col ? `AVG(r.${col})` : `(AVG(r.pace) + AVG(r.homily) + AVG(r.likability)) / 3`;
+  const means = await globalMeans();
+  const orderExpr = col ? shrunkSql(`AVG(r.${col})`, means[col]) : shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means));
   // Ranked priests (approved reviews) inside an extra WHERE fragment,
   // plus how many are listed there and how many of them are rated.
   async function placeData(extraWhere, params) {
@@ -3137,7 +3180,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   if (filter) {
     // Rank across ALL rated priests, not just the first 200 alphabetical rows.
     const { rows } = await pool.query(
-      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY AVG(r.${col}) DESC, COUNT(r.id) DESC LIMIT 5`);
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC LIMIT 5`);
     priests = rows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
   } else {
     const words = lower.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);

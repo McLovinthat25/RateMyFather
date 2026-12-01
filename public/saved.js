@@ -35,7 +35,9 @@
   // Client-side card mirroring the server priestCard markup and classes.
   function cardHtml(p) {
     var n = p.n || 0;
-    var avg = n ? (Number(p.pace) + Number(p.homily) + Number(p.likability)) / 3 : null;
+    // Overall = homily + likability only (pace is speed, not quality),
+    // matching the server-side composite.
+    var avg = n ? (Number(p.homily) + Number(p.likability)) / 2 : null;
     var scoreBox = avg == null
       ? '<span class="score-box unrated">Not yet rated</span>'
       : '<span class="score-box"><span class="num">' + avg.toFixed(1) + '</span><span class="lbl">out of 5</span></span>';
@@ -71,7 +73,7 @@
     function cell(p, key) { return p.n ? fmt(p[key]) : 'Not rated yet'; }
     var head = '<tr><th>Priest</th><th>Parish</th><th>City, state</th><th>Ordination</th><th>Pace</th><th>Homily</th><th>Likability</th><th>Overall</th><th>Reviews</th><th>Church beauty (building)</th></tr>';
     var body = rows.map(function (p) {
-      var avg = p.n ? (Number(p.pace) + Number(p.homily) + Number(p.likability)) / 3 : null;
+      var avg = p.n ? (Number(p.homily) + Number(p.likability)) / 2 : null;
       return '<tr><td><a href="/priest/' + p.id + '">' + esc(p.name) + '</a></td>' +
         '<td>' + esc(p.parish || '—') + '</td>' +
         '<td>' + esc([p.city, p.state].filter(Boolean).join(', ') || '—') + '</td>' +
