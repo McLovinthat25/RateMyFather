@@ -2572,11 +2572,14 @@ function anchorLabelForAvg(key, v) {
 const MASS_TIMING_NOTE = 'Typical Sunday Mass runs about 71 minutes (median), and about 7 in 10 fall between 60 and 90 minutes. The spread is roughly 14 minutes either way. Weekday Mass is shorter, about 43 minutes at the median. Figures: Catholic Index, 209,000 Masses from 3,253 US parishes, March 2026.';
 
 // ---------- profile + rating ----------
-// One review per priest per browser: profile views plant a random
-// httpOnly cookie; a hash of it is stored with each review and the
-// duplicate check refuses when either the IP+UA source hash or the
-// browser cookie hash has already reviewed the priest. The cookie
-// holds no personal information and is never used for tracking.
+// One review per priest per browser: opening the review form for a
+// priest plants a random httpOnly cookie (a submission plants it too
+// if it is somehow absent); a hash of it is stored with each review
+// and the duplicate check refuses when either the IP+UA source hash
+// or the browser cookie hash has already reviewed the priest. The
+// cookie holds no personal information and is never used for tracking.
+// It is deliberately not planted on profile views or anywhere else:
+// only a visitor who goes to review a priest ever receives it.
 function ensureSrcCookie(req, res) {
   const m = /(?:^|;\s*)__Host-rmf_src=([^;]+)/.exec(req.headers.cookie || '');
   if (m) { try { return decodeURIComponent(m[1]); } catch (e) { return m[1]; } }
@@ -2588,8 +2591,62 @@ function srcCookieHash(raw) {
   return crypto.createHash('sha256').update('rmf_src:' + raw).digest('hex');
 }
 
+// The review form for one priest, rendered on its own page at
+// GET /priest/:id/review (the review flow). One star-rating control:
+// five radio inputs styled as stars (review.js paints the chosen
+// stars and fills the anchor line under the group with what the
+// chosen star means). Field names and values are exactly what
+// the POST handler has always read, so submission behavior is
+// unchanged.
+function reviewFormHtml(p) {
+  const starGroup = (name, legend, sub, prompt, required) => `<fieldset class="star-field"><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
+      <div class="star-input" data-star-group="${name}">
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="${name}" value="${v}"${required ? ' required' : ''}><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+      </div>
+      <p class="small" data-anchor="${name}">${prompt}</p>
+      </fieldset>`;
+  return `  <section class="rate-section">
+    <div class="section-head">
+      <p class="eyebrow">Your turn</p>
+      <h2>Rate this priest</h2>
+      <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
+    </div>
+    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">
+      <div class="form-progress" data-progress aria-hidden="true">
+        <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
+        <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
+        <span class="fp-item" data-step="3"><span class="fp-dot">3</span>Your visit</span>
+        <span class="fp-item" data-step="4"><span class="fp-dot">4</span>Notes <span class="fp-opt">(optional)</span></span>
+      </div>
+      <p class="small form-progress-text" data-progress-text aria-live="polite">Most reviews take under a minute.</p>
+      <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
+      ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
+      <p class="small">${MASS_TIMING_NOTE}</p>
+      ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
+      ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
+      <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
+      <fieldset class="star-field church-fieldset"><legend>Church beauty <span class="small">(the building itself)</span></legend>
+      <div class="star-input" data-star-group="church_beauty">
+        <label class="star-opt star-none"><input type="radio" name="church_beauty" value="" checked><span class="star-none-text">No rating</span></label>
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="church_beauty" value="${v}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+      </div>
+      <p class="small" data-anchor="church_beauty">Optional. Pick a rating to see what it means.</p>
+      <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
+      <p class="form-step">Step 3 of 4 &middot; Your visit</p>
+      <p><label>How long have you attended this parish or known this priest? (optional) <select name="attendance_duration">
+        <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
+      <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
+      <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
+      <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
+      <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
+      <p><label><input type="checkbox" name="attest" required> I confirm I am 18 or older and this review is my own honest opinion.</label></p>
+      <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
+    </form>
+  </section>`;
+}
+
+
 app.get('/priest/:id', async (req, res) => {
-  ensureSrcCookie(req, res);
   const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
   if (!rows.length) return sendErrorPage(res, 404, notFoundPage());
   const p = rows[0];
@@ -2657,57 +2714,19 @@ app.get('/priest/:id', async (req, res) => {
       distHtml = `<div class="dist"><p class="dist-title">How the ${st.n} reviews break down</p>${rowsHtml}</div>`;
     } catch (e) { console.error('distribution query failed', e.message); }
   }
-  // One star-rating control: five radio inputs styled as stars (review.js
-  // paints the chosen stars and fills the anchor line under the group with
-  // what the chosen star means). Field names and values are exactly what
-  // the POST handler has always read, so submission behavior is unchanged.
-  const starGroup = (name, legend, sub, prompt, required) => `<fieldset class="star-field"><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
-      <div class="star-input" data-star-group="${name}">
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="${name}" value="${v}"${required ? ' required' : ''}><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
-      </div>
-      <p class="small" data-anchor="${name}">${prompt}</p>
-      </fieldset>`;
-  // Priests who are not currently serving cannot be rated: the profile
-  // shows the status notice instead of the form.
+  // The review form lives on its own page (GET /priest/:id/review),
+  // which is also the only place the review guard cookie is planted;
+  // the profile links to it instead of embedding the form, so merely
+  // viewing a profile sets no cookie.
   const rateSection = INACTIVE_LIFE_SET.has(p.life_status)
     ? `<p class="notice">New ratings are closed for this priest.</p>`
     : `  <section class="rate-section">
     <div class="section-head">
       <p class="eyebrow">Your turn</p>
       <h2>Rate this priest</h2>
-      <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
+      <p class="lede">Share your experience from the pews: pace of Mass, homily, and likability, plus an optional note. Your review is anonymous: no name, no email, no account.</p>
+      <p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>
     </div>
-    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">
-      <div class="form-progress" data-progress aria-hidden="true">
-        <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
-        <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
-        <span class="fp-item" data-step="3"><span class="fp-dot">3</span>Your visit</span>
-        <span class="fp-item" data-step="4"><span class="fp-dot">4</span>Notes <span class="fp-opt">(optional)</span></span>
-      </div>
-      <p class="small form-progress-text" data-progress-text aria-live="polite">Most reviews take under a minute.</p>
-      <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
-      ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
-      <p class="small">${MASS_TIMING_NOTE}</p>
-      ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
-      ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
-      <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
-      <fieldset class="star-field church-fieldset"><legend>Church beauty <span class="small">(the building itself)</span></legend>
-      <div class="star-input" data-star-group="church_beauty">
-        <label class="star-opt star-none"><input type="radio" name="church_beauty" value="" checked><span class="star-none-text">No rating</span></label>
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="church_beauty" value="${v}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
-      </div>
-      <p class="small" data-anchor="church_beauty">Optional. Pick a rating to see what it means.</p>
-      <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
-      <p class="form-step">Step 3 of 4 &middot; Your visit</p>
-      <p><label>How long have you attended this parish or known this priest? (optional) <select name="attendance_duration">
-        <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
-      <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
-      <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
-      <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
-      <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
-      <p><label><input type="checkbox" name="attest" required> I confirm I am 18 or older and this review is my own honest opinion.</label></p>
-      <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
-    </form>
   </section>`;
   // Breadcrumbs, related priests, and published responses (audit items
   // 10 and 14). The city breadcrumb links to the city's landing page
@@ -2814,8 +2833,29 @@ app.get('/priest/:id', async (req, res) => {
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
   </section>
   ${responsesHtml}
-  ${relatedHtml}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script><script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
+  ${relatedHtml}`, '<script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
 });
+
+app.get('/priest/:id/review', async (req, res) => {
+  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
+  if (!rows.length) return sendErrorPage(res, 404, notFoundPage());
+  const p = rows[0];
+  // Deceased priests are not served at all, exactly as on the profile.
+  if (p.life_status === 'deceased') return sendErrorPage(res, 404, notFoundPage());
+  if (INACTIVE_LIFE_SET.has(p.life_status)) {
+    return res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
+  <h1>Rate ${esc(p.name)}</h1>
+  <p class="notice">New ratings are closed for this priest.</p>`, '', { canonical: `/priest/${p.id}/review`, noindex: true }));
+  }
+  // Opening the review form is the one place the review guard cookie
+  // is planted. (A submission also plants it if it is somehow absent;
+  // see the POST handler.)
+  ensureSrcCookie(req, res);
+  res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
+  <h1>Rate ${esc(p.name)}</h1>
+${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}/review`, noindex: true, description: `Write an anonymous review of ${p.name} on RateMyFather: pace of Mass, homily, and likability.` }));
+});
+
 
 app.post('/priest/:id/review', async (req, res) => {
   const pid = Number(req.params.id);
@@ -3259,10 +3299,10 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings, how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
   <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (IP address plus user agent). Only the hash is stored, never the raw IP address or user agent string. It is used only to refuse duplicates, enforce the hourly review limit, and detect review spikes.</li>
-  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you view a priest profile. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser.</li>
+  <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
-  <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4, run in cookieless mode. It sets no cookies, collects no name, email, or IP address, and is used only to see which pages are visited.</li></ul>
+  <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the anonymous review token, analytics consent, and how to request removal.' })));
 app.get('/moderation', async (req, res) => {
