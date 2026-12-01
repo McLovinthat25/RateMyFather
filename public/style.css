@@ -37,5 +37,31 @@
    with nothing competing for attention. Same burgundy/amber palette;
    air and restraint only. (The "Today's questions" reveal block added
    in the redesign was removed the same day at the owner's direction;
-   the scored daily round lives on /games.) */
+   the scored daily round moved to /games that day and back to the
+   homepage, below Highest rated, later the same day.) */
 .verse-of-day .band{padding-top:clamp(30px,6vw,46px);padding-bottom:clamp(30px,6vw,46px)}
+
+/* Browse clean pass (Dec 1, 2026): the directory page's controls live
+   in one calm panel — search on top, the five refinement selects in a
+   single labelled grid, Find by place folded into a disclosure inside
+   the same panel — and the region/directory link rows sit in one quiet
+   block under it. Result cards get one consistent rhythm: name,
+   assignment, stars/badges, category scores, each on its own line.
+   Same palette and fonts; layout and spacing only. */
+.browse-controls{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 18px 14px;margin-top:20px}
+.browse-controls .search{margin:0}
+.filter-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:14px}
+.filter-field label{display:block;font-size:13px;font-weight:600;color:var(--dim);margin:0 0 6px}
+.filter-field select{width:100%;padding:10px 12px;min-height:44px;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);color:var(--text);font-size:15px}
+.controls-note{margin:12px 0 2px;color:var(--dim)}
+.place-details{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}
+.place-details summary{cursor:pointer;font-weight:700;font-size:16px;padding:4px 0}
+.place-details .place-section{margin-top:8px}
+.browse-ways{margin-top:14px}
+.browse-ways .region-links{margin:6px 0}
+.cards{gap:12px}
+.priest-card{padding:18px 20px}
+.priest-main{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
+.priest-main .assign{margin:0}
+.priest-main .scores{line-height:1.45}
+@media (max-width:639px){.browse-controls{padding:14px 14px 10px}.filter-grid{grid-template-columns:1fr 1fr}}

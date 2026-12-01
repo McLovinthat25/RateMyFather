@@ -17,7 +17,7 @@
 // the score is not saved under it; the player is asked to pick a
 // different name.
 // The day's questions come from window.RMF_TRIVIA (rendered into the
-// games page by the server); the answer order is shuffled per round so the
+// home page by the server); the answer order is shuffled per round so the
 // right answer is not always in the same spot. Keyboard: 1-4 or A-D
 // answers a question, Enter moves on, so a round can be played without
 // touching the mouse.
