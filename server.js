@@ -2596,6 +2596,28 @@ app.get('/browse', async (req, res) => {
   const regionLinks = (!q && !state && !city && !diocese && !region && !FILTERS[filter] && !ratedParam && !minrev && !assignParam && !kindParam)
     ? `<p class="region-links"><span class="filter-chips-label">Browse by region</span> ${['Northeast', 'Midwest', 'South', 'West', 'Other listings'].map((r) => `<a class="chip" href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' ')}</p>`
     : '';
+  // Internal linking toward the landing pages (growth initiative
+  // Part 2, Dec 1, 2026): on the plain directory view, link the
+  // largest city, diocese, and state directories — the priority
+  // markets the keyword research named (Chicago, New York,
+  // Philadelphia, Pittsburgh lead the city list on live counts) — so
+  // the landing pages are reachable from the site's main index and
+  // not only from search. Every list is computed live under the same
+  // thresholds the landing routes themselves enforce.
+  let directoryLinks = '';
+  if (!q && !state && !city && !diocese && !region && !FILTERS[filter] && !ratedParam && !minrev && !assignParam && !kindParam) {
+    try {
+      const topCities = (await pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`)).rows;
+      const topDios = (await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`)).rows
+        .filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
+      const stateRows = (await pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`)).rows;
+      directoryLinks = `<div class="directory-links">
+      <p class="region-links"><span class="filter-chips-label">Largest city directories</span> ${topCities.map((c) => `<a class="chip" href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a>`).join(' ')}</p>
+      <p class="region-links"><span class="filter-chips-label">Largest dioceses</span> ${topDios.map((d) => `<a class="chip" href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' ')}</p>
+      <p class="region-links"><span class="filter-chips-label">State directories</span> ${stateRows.map((s) => `<a class="chip" href="${stateLandingPath(s.state)}">${esc(stateName(s.state))}</a>`).join(' ')}</p>
+      </div>`;
+    } catch (e) { console.error('directory links failed', e.message); }
+  }
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
   // Find by place: the visible state, city, and diocese selects carry the
   // place filter, so refining the text search cannot silently drop it.
@@ -2646,8 +2668,9 @@ app.get('/browse', async (req, res) => {
   // filtered views stop competing with each other and with the
   // landing pages. Place-filtered views canonical to the place's
   // landing page where one exists (the same thresholds the landing
-  // routes use); state views are self-canonical (no state landing
-  // pages exist); category and region views are self-canonical.
+  // routes use); state views canonical to the state landing page
+  // where the state clears STATE_PAGE_MIN and are self-canonical
+  // below it; category and region views are self-canonical.
   // Search URLs (q present) and ZIP views get no canonical rather
   // than a wrong one.
   let browseCanonical = null;
@@ -2673,7 +2696,15 @@ app.get('/browse', async (req, res) => {
       browseCanonical = cn >= CITY_PAGE_MIN
         ? cityLandingPath(state, city)
         : `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
-    } else if (state) browseCanonical = `/browse?state=${encodeURIComponent(state.toUpperCase())}`;
+    } else if (state) {
+      let sn = 0;
+      try {
+        sn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state.toUpperCase()])).rows[0].n;
+      } catch (e) { console.error('browse canonical state count failed', e.message); }
+      browseCanonical = sn >= STATE_PAGE_MIN
+        ? stateLandingPath(state)
+        : `/browse?state=${encodeURIComponent(state.toUpperCase())}`;
+    }
     else if (region && (REGIONS[region] || region === 'Other listings')) browseCanonical = `/browse?region=${encodeURIComponent(region)}`;
     else if (!zip) browseCanonical = '/browse';
   }
@@ -2731,7 +2762,7 @@ app.get('/browse', async (req, res) => {
       </select></div>
     </form>
     <script${cspNonceAttr()}>(function(){var f=document.getElementById('browse-form');if(!f)return;f.querySelectorAll('select').forEach(function(s){s.addEventListener('change',function(){f.submit();});});})();</script>
-    ${chipsHtml}${regionLinks}${note}${suggestHtml}${matchLine}
+    ${chipsHtml}${regionLinks}${directoryLinks}${note}${suggestHtml}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
     <div class="cards">${body}</div>${pagerHtml}${placeSection}`, '', browseMeta));
 });
@@ -2984,12 +3015,20 @@ app.get('/priest/:id', async (req, res) => {
          AND (($2 <> '' AND p2.parish = $2) OR (p2.city = $3 AND p2.state = $4 AND $3 <> '') OR (p2.diocese_code = $5 AND $5 <> ''))
        GROUP BY p2.id ORDER BY tier, (COUNT(r.id) > 0) DESC, p2.name LIMIT 6`,
       [p.id, parishKey, p.city || '', p.state || '', p.diocese_code || ''])).rows;
+    let parishLinkHtml = '';
+    if (parishKey && p.city && p.state) {
+      try {
+        const info = await parishPageInfo(parishKey, p.city, p.state);
+        if (info) parishLinkHtml = `<p class="small"><a href="${parishLandingPath(p.state, p.city, parishKey)}">See every priest listed at ${esc(parishKey)}</a> &middot; ${info.n} listed, ${info.rated} rated.</p>`;
+      } catch (e) { console.error('profile parish link failed', e.message); }
+    }
     if (rel.length) {
       relatedHtml = `<section class="related-block" id="related">
     <div class="section-head">
       <p class="eyebrow">Nearby and related</p>
       <h2>Other priests at this parish and nearby</h2>
     </div>
+    ${parishLinkHtml}
     <div class="cards">${rel.map((q) => priestCard(q, q)).join('')}</div>
   </section>`;
     }
@@ -3180,10 +3219,20 @@ app.post('/priest/:id/review', async (req, res) => {
   // working page, not a dead end — view the profile, rate another priest
   // at the same parish (the profile's related block), save the priest,
   // or keep browsing.
-  const prow = (await pool.query(`SELECT name, parish FROM priests WHERE id=$1`, [pid])).rows[0] || {};
+  const prow = (await pool.query(`SELECT name, parish, city, state FROM priests WHERE id=$1`, [pid])).rows[0] || {};
+  // The "rate another" step goes to the parish page when the parish
+  // has one (the T2 second door), and falls back to the profile's
+  // related block when it does not.
+  let parishHref = `/priest/${pid}#related`;
+  if (prow.parish && prow.city && prow.state) {
+    try {
+      const info = await parishPageInfo(prow.parish, prow.city, prow.state);
+      if (info) parishHref = parishLandingPath(prow.state, prow.city, prow.parish);
+    } catch (e) { console.error('confirmation parish link failed', e.message); }
+  }
   const nextSteps = `<h2>What next?</h2><ul class="next-steps">
     <li><a href="/priest/${pid}">View the profile</a></li>
-    <li><a href="/priest/${pid}#related">Rate another priest${prow.parish && assignmentKind(prow) === 'parish' ? ` at ${esc(prow.parish)}` : ' nearby'}</a></li>
+    <li><a href="${parishHref}">Rate another priest${prow.parish && assignmentKind(prow) === 'parish' ? ` at ${esc(prow.parish)}` : ' nearby'}</a></li>
     <li>${saveBtn({ id: pid, name: prow.name || '' }, 'Save this priest')}</li>
     <li><a href="/browse">Browse more priests</a></li>
   </ul>`;
@@ -3304,16 +3353,70 @@ function infoPage(title, inner, opts = {}) { return page(title, `<div class="pro
 // instead. Every figure on a landing page is computed live.
 const CITY_PAGE_MIN = 30;
 const DIOCESE_PAGE_MIN = 100;
+// State landing pages (growth initiative Part 2, Dec 1, 2026): the
+// keyword research found Pennsylvania's 1,562 listed priests make it
+// the natural first state page, and the same meaningful-content test
+// is applied as a general rule rather than a one-state special case —
+// a state page exists only where the directory lists at least
+// STATE_PAGE_MIN browse-visible priests. Seven states clear it today
+// (NY, CA, IL, TX, PA, NJ, MA). Below it the route 404s, as the city
+// and diocese routes do below theirs.
+const STATE_PAGE_MIN = 1000;
+// Parish pages (review acquisition strategy T2, Dec 1, 2026): a
+// parish gets a page only where at least PARISH_PAGE_MIN priests are
+// listed at it AND at least one of them is a verified current
+// assignment or has an approved review — the anchor that keeps the
+// page from being a bare name list. The page renders for every
+// qualifying parish (it is the same-parish "second door" for
+// reviewers), but only the indexable tier — PARISH_INDEX_MIN or more
+// listed priests, or any rated priest — is indexed and listed in the
+// sitemap; the rest render with noindex, the same discipline the
+// thin-profile rule applies to profiles.
+const PARISH_PAGE_MIN = 2;
+const PARISH_INDEX_MIN = 3;
 function slugifyPlace(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
 function cityLandingPath(state, city) { return `/place/${String(state || '').toLowerCase()}/${slugifyPlace(city)}`; }
 function dioceseLandingPath(code) { return `/diocese/${String(code || '').toLowerCase()}`; }
+function stateLandingPath(state) { return `/state/${String(state || '').toLowerCase()}`; }
+function parishLandingPath(state, city, parish) { return `/parish/${String(state || '').toLowerCase()}/${slugifyPlace(city)}/${slugifyPlace(parish)}`; }
+// The parish-page gate, in one place so the route, the sitemap, and
+// every link to a parish page agree. Returns the group's figures when
+// the parish qualifies, null when it does not (including when the
+// stored listing is not a parish at all under the site's own
+// classification).
+async function parishPageInfo(parish, city, state) {
+  if (!parish || !city || !state || assignmentKind({ parish }) !== 'parish') return null;
+  const r = (await pool.query(
+    `SELECT COUNT(DISTINCT p.id)::int AS n,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS vc,
+            COUNT(DISTINCT r.priest_id)::int AS rated
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
+    [parish, city, state])).rows[0];
+  if (!r || r.n < PARISH_PAGE_MIN || (r.vc < 1 && r.rated < 1)) return null;
+  return { n: r.n, vc: r.vc, rated: r.rated, indexable: r.n >= PARISH_INDEX_MIN || r.rated >= 1 };
+}
 async function landingPaths() {
   const cities = (await pool.query(
     `SELECT state, city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY state, city`)).rows;
   const dioceses = (await pool.query(
     `SELECT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY diocese_code`)).rows
     .filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
-  return { cities, dioceses };
+  const states = (await pool.query(
+    `SELECT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY state`)).rows;
+  // Parish paths for the sitemap: only the indexable tier of the
+  // parish gate (see PARISH_INDEX_MIN above). The grouped query
+  // applies the base gate in SQL; the classification and the tier
+  // test run here so the sitemap uses exactly the route's own rule.
+  const parishGroups = (await pool.query(
+    `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
+            COUNT(DISTINCT r.priest_id)::int AS rated
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
+     GROUP BY p.parish, p.city, p.state
+     HAVING COUNT(DISTINCT p.id) >= ${PARISH_PAGE_MIN} AND (COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`)).rows;
+  const parishes = parishGroups.filter((g) => assignmentKind(g) === 'parish' && (g.n >= PARISH_INDEX_MIN || g.rated >= 1));
+  return { cities, dioceses, states, parishes };
 }
 function breadcrumbsHtml(items) {
   const parts = items.map((it, i) => {
@@ -3363,18 +3466,34 @@ app.get('/place/:state/:city', async (req, res) => {
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city])).rows[0];
   const top = await landingTopRated('p.state=$1 AND p.city=$2', [state, city], means);
   const list = (await pool.query(
-    `SELECT id, name, parish FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY parish NULLS LAST, name LIMIT 400`, [state, city])).rows;
+    `SELECT id, name, parish FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY parish NULLS LAST, name LIMIT 5000`, [state, city])).rows;
   const byParish = new Map();
   for (const r of list) { const k = r.parish || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
+  // Parish headings link to the parish page where the parish clears
+  // the parish gate (the same rule the route and sitemap use).
+  const parishInfos = new Map();
+  try {
+    const groups = (await pool.query(
+      `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS vc,
+              COUNT(DISTINCT r.priest_id)::int AS rated
+       FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 AND p.parish IS NOT NULL AND p.parish <> ''
+       GROUP BY p.parish`, [state, city])).rows;
+    for (const g of groups) {
+      if (assignmentKind(g) === 'parish' && g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1)) parishInfos.set(g.parish, g);
+    }
+  } catch (e) { console.error('city parish links failed', e.message); }
   const listHtml = [...byParish.entries()].map(([parish, rs]) =>
-    `<h3>${esc(parish)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a></li>`).join('')}</ul>`).join('');
+    `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a></li>`).join('')}</ul>`).join('');
   const dioRows = (await pool.query(
     `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 3`, [state, city])).rows;
   const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
-  const cityCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: `/browse?state=${state}` }, { label: `${city}, ${state}` }];
+  const stateCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n;
+  const cityCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` }, { label: `${city}, ${state}` }];
   // Landing-page structured data (Part 1 batch, Dec 1, 2026): a
   // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
   // the priests actually listed on the page — the same rows the page
@@ -3426,7 +3545,7 @@ app.get('/diocese/:code', async (req, res) => {
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
-    `SELECT id, name, parish, city, state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY city NULLS LAST, name LIMIT 400`, [code])).rows;
+    `SELECT id, name, parish, city, state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY city NULLS LAST, name LIMIT 5000`, [code])).rows;
   const byCity = new Map();
   for (const r of list) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
   const listHtml = [...byCity.entries()].map(([place, rs]) =>
@@ -3457,6 +3576,127 @@ app.get('/diocese/:code', async (req, res) => {
     description: `${count} Catholic priests listed under the ${kindLabel} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
   }));
 });
+app.get('/state/:state', async (req, res) => {
+  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
+  const count = /^[A-Z]{2}$/.test(state)
+    ? (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n
+    : 0;
+  if (count < STATE_PAGE_MIN) {
+    return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have a landing page for that state. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
+  const name = stateName(state);
+  const means = await globalMeans();
+  const stats = (await pool.query(
+    `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
+            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.parish)::int AS parishes,
+            COUNT(DISTINCT p.city)::int AS cities
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1`, [state])).rows[0];
+  const top = await landingTopRated('p.state=$1', [state], means);
+  const cityRows = (await pool.query(
+    `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY n DESC LIMIT 24`, [state])).rows;
+  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN
+    ? `<li><a href="${cityLandingPath(state, c.city)}">${esc(c.city)}</a> (${c.n})</li>`
+    : `<li><a href="/browse?state=${state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}</a> (${c.n})</li>`).join('');
+  const dioRows = (await pool.query(
+    `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 12`, [state])).rows;
+  const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
+    ? `<li><a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`
+    : `<li><a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`).join('');
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(name)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const stateCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: name }];
+  // Same structured-data pair as the other landing pages: a
+  // BreadcrumbList, and an ItemList of what the page actually lists —
+  // here, its largest cities with their landing or browse URLs.
+  const stateLd = [
+    breadcrumbLd(stateCrumbs, stateLandingPath(state)),
+    {
+      '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${name}`,
+      itemListElement: cityRows.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
+    },
+  ];
+  res.send(page(`Priests in ${name}`, `
+    ${breadcrumbsHtml(stateCrumbs)}
+    <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(name)}</h1>
+    <p class="lede">${count} priests are listed in ${esc(name)} across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}">Browse ${esc(name)} priests</a></p>
+    <p class="small">Know ${esc(name)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: stateLandingPath(state), medium: 'state', text: `Catholic priests in ${name} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${name}` })}</p></div>
+    ${topHtml}
+    <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Dioceses and jurisdictions</h2></div><ul class="landing-list">${dioLinks}</ul></section>
+  `, '', {
+    canonical: stateLandingPath(state),
+    jsonLd: stateLd,
+    description: `${count} Catholic priests listed in ${name} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
+  }));
+});
+app.get('/parish/:state/:city/:parish', async (req, res) => {
+  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
+  const citySlug = slugifyPlace(req.params.city);
+  const parishSlug = slugifyPlace(req.params.parish);
+  const notFound = () => res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a page for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
+  const cityRows = (await pool.query(
+    `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
+  const cityMatch = cityRows.filter((r) => slugifyPlace(r.city) === citySlug).sort((a, b) => b.n - a.n)[0];
+  if (!cityMatch) return notFound();
+  const city = cityMatch.city;
+  const groups = (await pool.query(
+    `SELECT parish, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
+  const gMatch = groups.filter((r) => slugifyPlace(r.parish) === parishSlug).sort((a, b) => b.n - a.n)[0];
+  if (!gMatch) return notFound();
+  const parish = gMatch.parish;
+  const info = await parishPageInfo(parish, city, state);
+  if (!info) return notFound();
+  const means = await globalMeans();
+  const top = await landingTopRated('p.parish=$1 AND p.city=$2 AND p.state=$3', [parish, city, state], means);
+  const priests = (await pool.query(
+    `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3
+     GROUP BY p.id ORDER BY p.name`, [parish, city, state])).rows;
+  // Verified current assignments first, then the most reviewed, then
+  // by name: the page leads with who is there now, and labels everyone
+  // else as the 2017 listing they are.
+  priests.sort((a, b) => (isVerifiedCurrent(b) ? 1 : 0) - (isVerifiedCurrent(a) ? 1 : 0) || b.n - a.n || String(a.name).localeCompare(String(b.name)));
+  const rowsHtml = priests.map((q) => {
+    const avg = overallAvg(q);
+    const tag = isVerifiedCurrent(q)
+      ? '<span class="badge badge-verified">Verified current assignment</span>'
+      : '<span class="badge badge-historical">2017 directory listing</span>';
+    return `<li class="parish-priest"><a href="/priest/${q.id}">${esc(q.name)}</a> ${tag} ${avg != null ? `<span class="scores">Overall ${avg.toFixed(1)} of 5 &middot; ${q.n} review${q.n === 1 ? '' : 's'}</span>` : '<span class="unrated">Not rated yet</span>'} <a class="btn btn--ghost btn--sm" href="/priest/${q.id}/review">Rate him</a></li>`;
+  }).join('');
+  const stateCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n;
+  const parishCrumbs = [
+    { label: 'Home', href: '/' },
+    { label: 'Browse', href: '/browse' },
+    { label: stateName(state), href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` },
+    { label: `${city}, ${state}`, href: cityMatch.n >= CITY_PAGE_MIN ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
+    { label: parish },
+  ];
+  const parishLd = [
+    breadcrumbLd(parishCrumbs, parishLandingPath(state, city, parish)),
+    {
+      '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests at ${parish}, ${city}, ${state}`,
+      itemListElement: priests.map((q, i) => ({ '@type': 'ListItem', position: i + 1, name: q.name, url: `${SITE_URL}/priest/${q.id}` })),
+    },
+  ];
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(parish)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  res.send(page(`${parish}, ${city}, ${state}`, `
+    ${breadcrumbsHtml(parishCrumbs)}
+    <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
+    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.</p>
+    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parish} in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `${parish}, ${city}, ${state}` })}</p></div>
+    ${topHtml}
+    <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml}</ul></section>
+    ${massTimesHtml({ parish, city, state })}
+  `, '', {
+    canonical: parishLandingPath(state, city, parish),
+    jsonLd: parishLd,
+    noindex: info.indexable ? undefined : true,
+    description: `${info.n} Catholic priests listed at ${parish} in ${city}, ${state} on RateMyFather, with ratings and reviews from the pews where they exist. ${info.rated} rated, ${info.vc} with a verified current assignment.`,
+  }));
+});
 
 // ---------- sitemap + robots (audit item 4) ----------
 // The sitemap lists every indexable page: the main routes, the three
@@ -3478,6 +3718,8 @@ async function buildSitemap() {
     const landing = await landingPaths();
     for (const c of landing.cities) lines.push(`  <url><loc>${SITE_URL}${cityLandingPath(c.state, c.city)}</loc></url>`);
     for (const d of landing.dioceses) lines.push(`  <url><loc>${SITE_URL}${dioceseLandingPath(d.diocese_code)}</loc></url>`);
+    for (const s of landing.states) lines.push(`  <url><loc>${SITE_URL}${stateLandingPath(s.state)}</loc></url>`);
+    for (const g of landing.parishes) lines.push(`  <url><loc>${SITE_URL}${parishLandingPath(g.state, g.city, g.parish)}</loc></url>`);
   } catch (e) { console.error('sitemap landing paths failed', e.message); }
   for (const r of rows) lines.push(`  <url><loc>${SITE_URL}/priest/${r.id}</loc></url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;

@@ -27,3 +27,7 @@
 .pew-share{margin:24px 0;padding:6px 20px 14px}
 .pew-share h2{margin-top:14px}
 .share-note{color:var(--dim)}
+.parish-priests{list-style:none;padding:0;margin:6px 0 18px}
+.parish-priest{margin:0 0 12px}
+.parish-priest .btn{margin-left:8px}
+.directory-links{margin-top:4px}
