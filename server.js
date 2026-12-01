@@ -1964,13 +1964,13 @@ app.get('/games', async (req, res) => {
   <div class="section-head">
   <p class="eyebrow">Play</p>
   <h1>Games</h1>
-  <p class="lede">Ten short, reverent games for the pews, plus the arcade's own trivia game.</p>
+  <p class="lede">Ten short, reverent games for the pews.</p>
   </div>
   <section class="home-section">
   <div class="section-head">
   <p class="eyebrow">The arcade</p>
-  <h2>Eleven little games</h2>
-  <p class="lede">The arcade shelf, with a leaderboard for every game. Its trivia game is a separate practice pool; the scored daily round lives on the home page.</p>
+  <h2>Ten little games</h2>
+  <p class="lede">The arcade shelf, with a leaderboard for every game. The scored daily round lives on the home page.</p>
   </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
