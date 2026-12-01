@@ -20,6 +20,15 @@
     try { localStorage.setItem(KEY, JSON.stringify(ids.slice(0, MAX))); } catch (e) {}
   }
   function isSaved(id) { return load().indexOf(id) !== -1; }
+  // "New reviews" marker (audit item 10): the review count seen at the
+  // last /saved render is kept per priest; when the current count is
+  // higher, the card says so. The baseline updates on every render, so
+  // the marker shows once per batch of new reviews, not forever.
+  var SEEN_KEY = 'rmf_saved_seen';
+  function loadSeen() {
+    try { var v = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
+  }
+  function storeSeen(map) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)); } catch (e) {} }
   function fmt(v) { return v == null ? null : (Math.round(Number(v) * 10) / 10).toFixed(1); }
 
   function refreshButtons() {
@@ -47,10 +56,17 @@
       for (var i = 1; i <= 5; i++) stars += i <= filled ? '★' : '<span class="empty">★</span>';
       stars = '<span class="stars" aria-label="' + avg.toFixed(1) + ' out of 5">' + stars + '</span>';
     }
-    var assign = [];
-    if (p.parish) assign.push('Listed at ' + esc(p.parish));
-    var loc = [p.city, p.state].filter(Boolean).join(', ');
-    if (loc) assign.push(esc(loc));
+    // Assignment text comes from the server (the batch API computes it
+    // with the same rules as every other surface); the local fallback
+    // only covers older cached responses.
+    var assignText = p.assignment || '';
+    if (!assignText) {
+      var assign = [];
+      if (p.parish) assign.push('Listed at ' + esc(p.parish));
+      var loc = [p.city, p.state].filter(Boolean).join(', ');
+      if (loc) assign.push(esc(loc));
+      assignText = assign.join(' &middot; ');
+    }
     var scores = avg == null ? '' :
       '<span class="scores">Pace ' + fmt(p.pace) + ' &middot; Homily ' + fmt(p.homily) + ' &middot; Likability ' + fmt(p.likability) +
       ' <span class="count">(' + n + ' review' + (n === 1 ? '' : 's') + ')</span></span>' +
@@ -58,8 +74,10 @@
     return '<div class="card card--ruled card-lift priest-card">' +
       '<a class="priest-link" href="/priest/' + p.id + '">' + scoreBox +
       '<span class="priest-main"><span class="priest-name">' + esc(p.name) + '</span>' +
-      '<span class="assign">' + (assign.join(' &middot; ') || 'Listing details not available') + '</span>' +
-      stars + (p.user_added ? '<span class="badge">User-added profile</span>' : '') + scores +
+      '<span class="assign">' + (assignText || 'Listing details not available') + '</span>' +
+      stars + (p.user_added ? '<span class="badge">User-added profile</span>' : '') +
+      (!p.user_added && p.verified ? '<span class="badge badge-verified">Assignment verified</span>' : '') +
+      (p.hasNewReviews ? '<span class="badge">New review' + (p.newReviewCount === 1 ? '' : 's') + ' since you last looked</span>' : '') + scores +
       '</span><span class="chevron" aria-hidden="true">&rsaquo;</span></a>' +
       '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Save ' + esc(p.name) + '">★ Saved</button>' +
       '</div>';
@@ -109,6 +127,14 @@
           root.innerHTML = '<p>Your saved priests are no longer listed. <a href="/browse">Search &amp; browse priests</a> to save new ones.</p>';
           return;
         }
+        var seen = loadSeen();
+        rows.forEach(function (r) {
+          var prev = seen[r.id];
+          r.hasNewReviews = typeof prev === 'number' && (r.n || 0) > prev;
+          r.newReviewCount = r.hasNewReviews ? (r.n || 0) - prev : 0;
+          seen[r.id] = r.n || 0;
+        });
+        storeSeen(seen);
         root.innerHTML = compareHtml(rows) +
           '<section class="home-section"><div class="section-head"><p class="eyebrow">Your list</p><h2>Saved priests</h2></div>' +
           '<div class="cards">' + rows.map(cardHtml).join('') + '</div>' +

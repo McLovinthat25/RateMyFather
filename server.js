@@ -1972,13 +1972,16 @@ app.get('/api/priests/batch', async (req, res) => {
   if (!unique.length) return res.json([]);
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added,
+      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status,
               COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND p.id = ANY($1) GROUP BY p.id ORDER BY array_position($1, p.id)`, [unique]);
-    res.json(rows.map((r) => ({ ...r, diocese_name: r.diocese_code ? dioceseName(r.diocese_code) : null })));
+    // assignment + verified are computed server-side so the saved page
+    // renders exactly what the rest of the site renders (it used to
+    // hardcode "Listed at" for every priest).
+    res.json(rows.map((r) => ({ ...r, diocese_name: r.diocese_code ? dioceseName(r.diocese_code) : null, assignment: assignmentText(r), verified: !r.user_added && isVerifiedCurrent(r) })));
   } catch (e) { console.error('batch priests failed', e.message); res.status(500).json([]); }
 });
 
@@ -2706,6 +2709,55 @@ app.get('/priest/:id', async (req, res) => {
       <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
     </form>
   </section>`;
+  // Breadcrumbs, related priests, and published responses (audit items
+  // 10 and 14). The city breadcrumb links to the city's landing page
+  // when the city qualifies for one, otherwise to the browse view.
+  let cityCrumbHref = null;
+  if (p.city && p.state) {
+    const cn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2`, [p.state, p.city])).rows[0].n;
+    cityCrumbHref = cn >= CITY_PAGE_MIN ? cityLandingPath(p.state, p.city) : `/browse?state=${encodeURIComponent(p.state)}&city=${encodeURIComponent(p.city)}`;
+  }
+  const crumbs = [{ label: 'Home', href: '/' }];
+  if (p.state) crumbs.push({ label: p.state, href: `/browse?state=${encodeURIComponent(p.state)}` });
+  if (p.city && p.state) crumbs.push({ label: `${p.city}, ${p.state}`, href: cityCrumbHref });
+  crumbs.push({ label: p.name });
+  const breadcrumbs = breadcrumbsHtml(crumbs);
+  let relatedHtml = '';
+  try {
+    const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
+    const rel = (await pool.query(
+      `SELECT p2.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
+              CASE WHEN $2 <> '' AND p2.parish = $2 THEN 0 WHEN p2.city = $3 AND p2.state = $4 THEN 1 ELSE 2 END AS tier
+       FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved'
+       WHERE p2.status='approved' AND (COALESCE(p2.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p2.parish IS DISTINCT FROM 'Retired' AND p2.parish IS DISTINCT FROM 'Laicized' AND p2.parish IS DISTINCT FROM 'Suspended' AND p2.parish IS DISTINCT FROM 'Leave of Absence') OR p2.life_status = 'active'))
+         AND p2.id <> $1
+         AND (($2 <> '' AND p2.parish = $2) OR (p2.city = $3 AND p2.state = $4 AND $3 <> '') OR (p2.diocese_code = $5 AND $5 <> ''))
+       GROUP BY p2.id ORDER BY tier, (COUNT(r.id) > 0) DESC, p2.name LIMIT 6`,
+      [p.id, parishKey, p.city || '', p.state || '', p.diocese_code || ''])).rows;
+    if (rel.length) {
+      relatedHtml = `<section class="related-block" id="related">
+    <div class="section-head">
+      <p class="eyebrow">Nearby and related</p>
+      <h2>Other priests at this parish and nearby</h2>
+    </div>
+    <div class="cards">${rel.map((q) => priestCard(q, q)).join('')}</div>
+  </section>`;
+    }
+  } catch (e) { console.error('related priests failed', e.message); }
+  let responsesHtml = '';
+  try {
+    const responses = (await pool.query(`SELECT body, created_at FROM priest_responses WHERE priest_id=$1 ORDER BY created_at`, [p.id])).rows;
+    if (responses.length) {
+      responsesHtml = `<section class="response-block">
+    <div class="section-head">
+      <p class="eyebrow">Right of reply</p>
+      <h2>Response from the priest or parish</h2>
+      <p class="lede">Published by the site owner after review. A response is the priest's or parish's own words; it does not change any rating.</p>
+    </div>
+    ${responses.map((r) => `<blockquote class="priest-response">${esc(r.body)}</blockquote><p class="small">Published ${new Date(r.created_at).toISOString().slice(0, 10)}</p>`).join('')}
+  </section>`;
+    }
+  } catch (e) { console.error('priest responses failed', e.message); }
   // Per-profile SEO (audit item 5): the title carries the parish and
   // place context, the description reflects whether the priest is rated,
   // and rated profiles carry Person + aggregateRating structured data
@@ -2723,6 +2775,7 @@ app.get('/priest/:id', async (req, res) => {
     aggregateRating: { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 },
   } : null;
   res.send(page(profileTitle, `<article class="profile-card">
+    ${breadcrumbs}
     <div class="profile-banner" aria-hidden="true"></div>
     <div class="profile-body">
       <header class="profile-head">
@@ -2733,6 +2786,8 @@ app.get('/priest/:id', async (req, res) => {
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         <p>${saveBtn(p, 'Save this priest')}</p>
+        <p class="small"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
+        <p><button type="button" class="btn btn--ghost btn--sm" id="share-priest-btn">Share this profile</button> <span class="small" id="share-priest-note" aria-live="polite"></span></p>
       </header>
       <dl class="profile-facts">${factRows.join('')}</dl>
       <div class="rule" aria-hidden="true"><span></span></div>
@@ -2757,7 +2812,9 @@ app.get('/priest/:id', async (req, res) => {
     </div>
     ${reviewHtml}
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
-  </section>`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
+  </section>
+  ${responsesHtml}
+  ${relatedHtml}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script><script' + cspNonceAttr() + '>(function(){var b=document.getElementById("share-priest-btn");if(!b)return;b.addEventListener("click",function(){var url=location.href;var note=document.getElementById("share-priest-note");if(navigator.share){navigator.share({title:document.title,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(url).then(function(){if(note)note.textContent="Link copied.";},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd }));
 });
 
 app.post('/priest/:id/review', async (req, res) => {
@@ -2819,10 +2876,21 @@ app.post('/priest/:id/review', async (req, res) => {
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
     [pid, pace, homily, likability, churchBeauty, massContext || null, attendance || null, body || null, status, token, abuseFlag, flagReason, bHash]);
   await audit(status === 'approved' ? 'review_auto_approved' : 'review_held', 'review', ins.rows[0].id, flagReason);
+  // Post-review next steps (audit item 12): the confirmation page is a
+  // working page, not a dead end — view the profile, rate another priest
+  // at the same parish (the profile's related block), save the priest,
+  // or keep browsing.
+  const prow = (await pool.query(`SELECT name, parish FROM priests WHERE id=$1`, [pid])).rows[0] || {};
+  const nextSteps = `<h2>What next?</h2><ul class="next-steps">
+    <li><a href="/priest/${pid}">View the profile</a></li>
+    <li><a href="/priest/${pid}#related">Rate another priest${prow.parish && assignmentKind(prow) === 'parish' ? ` at ${esc(prow.parish)}` : ' nearby'}</a></li>
+    <li>${saveBtn({ id: pid, name: prow.name || '' }, 'Save this priest')}</li>
+    <li><a href="/browse">Browse more priests</a></li>
+  </ul>`;
   if (status === 'approved') {
-    res.send(page('Review published', `<h1>Thank you</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p><a href="/priest/${pid}">Back to profile</a></p>`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
+    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p><a href="/priest/${pid}">Back to profile</a></p>`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -2909,6 +2977,130 @@ app.post('/legal', submitLimiter, async (req, res) => {
 
 // ---------- informational pages ----------
 function infoPage(title, inner, opts = {}) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${inner}</div>`, '', opts); }
+// ---------- place & diocese landing pages (audit items 10, 11) ----------
+// Path-based landing pages exist only where the directory has real
+// content: a city page needs at least CITY_PAGE_MIN listed priests
+// (99 cities qualify) and a diocese or jurisdiction page needs at
+// least DIOCESE_PAGE_MIN (89 qualify; the four directory-section codes
+// are excluded — they are not places or jurisdictions). Below the
+// threshold the route 404s and the place is reached through browse
+// instead. Every figure on a landing page is computed live.
+const CITY_PAGE_MIN = 30;
+const DIOCESE_PAGE_MIN = 100;
+function slugifyPlace(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+function cityLandingPath(state, city) { return `/place/${String(state || '').toLowerCase()}/${slugifyPlace(city)}`; }
+function dioceseLandingPath(code) { return `/diocese/${String(code || '').toLowerCase()}`; }
+async function landingPaths() {
+  const cities = (await pool.query(
+    `SELECT state, city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY state, city`)).rows;
+  const dioceses = (await pool.query(
+    `SELECT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY diocese_code`)).rows
+    .filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
+  return { cities, dioceses };
+}
+function breadcrumbsHtml(items) {
+  const parts = items.map((it, i) => {
+    const last = i === items.length - 1;
+    if (last || !it.href) return `<span aria-current="page">${esc(it.label)}</span>`;
+    return `<a href="${it.href}">${esc(it.label)}</a>`;
+  });
+  return `<nav class="breadcrumbs" aria-label="Breadcrumb">${parts.join(' <span aria-hidden="true">&rsaquo;</span> ')}</nav>`;
+}
+async function landingTopRated(extraWhere, params, means) {
+  return (await pool.query(
+    `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
+     FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}
+     GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC LIMIT 6`, params)).rows;
+}
+app.get('/place/:state/:city', async (req, res) => {
+  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
+  const slug = slugifyPlace(req.params.city);
+  const cityRows = (await pool.query(
+    `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
+  const match = cityRows.filter((r) => slugifyPlace(r.city) === slug).sort((a, b) => b.n - a.n)[0];
+  if (!match || match.n < CITY_PAGE_MIN) {
+    return res.status(404).send(page('Not found', '<h1>Place not found</h1><p>We do not have a landing page for that place. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
+  const city = match.city;
+  const means = await globalMeans();
+  const stats = (await pool.query(
+    `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
+            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS verified_current,
+            COUNT(DISTINCT p.parish)::int AS parishes
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city])).rows[0];
+  const top = await landingTopRated('p.state=$1 AND p.city=$2', [state, city], means);
+  const list = (await pool.query(
+    `SELECT id, name, parish FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY parish NULLS LAST, name LIMIT 400`, [state, city])).rows;
+  const byParish = new Map();
+  for (const r of list) { const k = r.parish || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
+  const listHtml = [...byParish.entries()].map(([parish, rs]) =>
+    `<h3>${esc(parish)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a></li>`).join('')}</ul>`).join('');
+  const dioRows = (await pool.query(
+    `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 3`, [state, city])).rows;
+  const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
+    ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
+    : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  res.send(page(`Priests in ${city}, ${state}`, `
+    ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: `/browse?state=${state}` }, { label: `${city}, ${state}` }])}
+    <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
+    <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated} have approved reviews, and ${stats.verified_current} have a verified current assignment.</p>
+    ${dioLinks ? `<p class="small">Directory: ${dioLinks}</p>` : ''}
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p></div>
+    ${topHtml}
+    <section class="home-section"><div class="section-head"><h2>All listed priests in ${esc(city)}</h2></div>${listHtml}</section>
+  `, '', {
+    canonical: cityLandingPath(state, city),
+    description: `${match.n} Catholic priests listed in ${city}, ${state} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
+  }));
+});
+app.get('/diocese/:code', async (req, res) => {
+  const code = String(req.params.code || '').toUpperCase();
+  if (!code || SECTION_CODE_LABELS[code]) {
+    return res.status(404).send(page('Not found', '<h1>Not found</h1><p>That code is a directory section, not a diocese. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
+  const count = (await pool.query(
+    `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1`, [code])).rows[0].n;
+  if (count < DIOCESE_PAGE_MIN) {
+    return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have a landing page for that diocese. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
+  const name = dioceseName(code);
+  const kindLabel = DIOCESE_NAMES[code] ? `Diocese of ${name}` : name;
+  const means = await globalMeans();
+  const stats = (await pool.query(
+    `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
+            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS verified_current
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
+  const top = await landingTopRated('p.diocese_code=$1', [code], means);
+  const cityRows = (await pool.query(
+    `SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city ORDER BY n DESC LIMIT 24`, [code])).rows;
+  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN
+    ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
+    : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
+  const list = (await pool.query(
+    `SELECT id, name, parish, city, state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY city NULLS LAST, name LIMIT 400`, [code])).rows;
+  const byCity = new Map();
+  for (const r of list) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
+  const listHtml = [...byCity.entries()].map(([place, rs]) =>
+    `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''}</li>`).join('')}</ul>`).join('');
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  res.send(page(`${kindLabel} priests`, `
+    ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }])}
+    <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
+    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated} have approved reviews, and ${stats.verified_current} have a verified current assignment.</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p></div>
+    ${topHtml}
+    <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Listed priests</h2></div>${listHtml}</section>
+  `, '', {
+    canonical: dioceseLandingPath(code),
+    description: `${count} Catholic priests listed under the ${kindLabel} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`,
+  }));
+});
+
 // ---------- sitemap + robots (audit item 4) ----------
 // The sitemap lists every indexable page: the main routes, the three
 // category lists, and one URL per approved, non-deceased priest profile
@@ -2922,6 +3114,11 @@ async function buildSitemap() {
     '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/add-priest'];
   const { rows } = await pool.query(`SELECT id FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' ORDER BY id`);
   const lines = paths.map((u) => `  <url><loc>${SITE_URL}${u}</loc></url>`);
+  try {
+    const landing = await landingPaths();
+    for (const c of landing.cities) lines.push(`  <url><loc>${SITE_URL}${cityLandingPath(c.state, c.city)}</loc></url>`);
+    for (const d of landing.dioceses) lines.push(`  <url><loc>${SITE_URL}${dioceseLandingPath(d.diocese_code)}</loc></url>`);
+  } catch (e) { console.error('sitemap landing paths failed', e.message); }
   for (const r of rows) lines.push(`  <url><loc>${SITE_URL}/priest/${r.id}</loc></url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
 }
@@ -3068,10 +3265,35 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4, run in cookieless mode. It sets no cookies, collects no name, email, or IP address, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the anonymous review token, analytics consent, and how to request removal.' })));
-app.get('/moderation', (req, res) => res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
+app.get('/moderation', async (req, res) => {
+  // Public transparency counts (audit item 14): moderation work only —
+  // reviews and requests — never directory size. Computed live so they
+  // cannot drift; on failure the page renders without them.
+  let countsHtml = '';
+  try {
+    const r = (await pool.query(`SELECT
+      (SELECT COUNT(*) FROM reviews WHERE status='approved')::int AS published,
+      (SELECT COUNT(*) FROM reviews WHERE status='pending')::int AS held,
+      (SELECT COUNT(*) FROM reviews WHERE status='rejected')::int AS rejected,
+      (SELECT COUNT(*) FROM corrections)::int AS corr_received,
+      (SELECT COUNT(*) FROM corrections WHERE status='resolved')::int AS corr_resolved,
+      (SELECT COUNT(*) FROM priest_responses)::int AS responses`)).rows[0];
+    countsHtml = `<h2>Moderation counts</h2>
+  <p>Computed from the moderation records each time this page loads (today: ${new Date().toISOString().slice(0, 10)}):</p>
+  <ul>
+    <li>Reviews published: ${r.published}</li>
+    <li>Reviews currently held for moderation: ${r.held}</li>
+    <li>Reviews rejected: ${r.rejected}</li>
+    <li>Correction, reply, and removal requests received: ${r.corr_received}</li>
+    <li>Requests resolved: ${r.corr_resolved}</li>
+    <li>Priest or parish responses published: ${r.responses}</li>
+  </ul>`;
+  } catch (e) { console.error('moderation counts failed', e.message); }
+  res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
   <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations are force-held with an abuse flag and never auto-approved. Reviews with private contact details are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted.</p>
-  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>`, { canonical: '/moderation', description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' })));
+  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>${countsHtml}`, { canonical: '/moderation', description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
+});
 
 // ---------- chatbot: site data only, aggregated approved scores with counts ----------
 // Chat place handling: the demo chatbot answered geographic questions
@@ -3433,7 +3655,10 @@ app.get('/owner', requireOwner, async (req, res) => {
   const priestRows = pendingPriests.map((p) => `<li>${esc(p.name)} (${assignment(p)})
     ${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></li>`).join('') || '<li>None</li>';
   const reportRows = pendingReports.map((r) => `<li>Review ${r.review_id || 'n/a'}: ${esc(r.reason)}${r.details ? `: ${esc(r.details)}` : ''} ${act('report-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
-  const corrRows = pendingCorrections.map((r) => `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${act('correction-resolve', r.id)}Resolve</button></form> ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`).join('') || '<li>None</li>';
+  const corrRows = pendingCorrections.map((r) => {
+    const ageDays = Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000));
+    return `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} <span class="small">(submitted ${new Date(r.created_at).toISOString().slice(0, 10)}, waiting ${ageDays} day${ageDays === 1 ? '' : 's'})</span> ${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`;
+  }).join('') || '<li>None</li>';
   const legalRows = pendingLegal.map((r) => `<li>${esc(r.details.slice(0, 200))} ${act('legal-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
     <p><a href="/owner/audit">View auto-approved audit list</a></p>
@@ -3508,6 +3733,19 @@ app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) 
 app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
   await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [req.params.id]);
   await audit('correction_resolved', 'correction', Number(req.params.id), 'owner');
+  res.redirect('/owner');
+});
+// Publish a right-of-reply as a priest response (audit item 14): the
+// ONLY path into priest_responses. Copies the reply text onto the
+// profile in the labelled response block and resolves the correction.
+// Nothing is ever auto-published.
+app.post('/owner/correction-publish-response/:id', ownerCsrf, requireOwner, async (req, res) => {
+  const c = (await pool.query(`SELECT * FROM corrections WHERE id=$1`, [req.params.id])).rows[0];
+  if (c && c.type === 'reply' && c.status !== 'resolved') {
+    await pool.query(`INSERT INTO priest_responses (priest_id, body, correction_id) VALUES ($1,$2,$3)`, [c.priest_id, c.details, c.id]);
+    await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [c.id]);
+    await audit('correction_response_published', 'correction', c.id, 'owner');
+  }
   res.redirect('/owner');
 });
 app.post('/owner/legal-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
