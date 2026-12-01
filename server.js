@@ -2475,8 +2475,8 @@ app.get('/browse', async (req, res) => {
     canonical: browseCanonical || undefined,
     description: filter
       ? `${heading} on RateMyFather: priests ranked by ${FILTERS[filter] === 'pace' ? 'pace of Mass' : FILTERS[filter]} from approved parishioner reviews, with review counts always shown.`
-      : (placeLabel && placeLabel !== 'your area'
-        ? `Priests listed in ${placeLabel} on RateMyFather, with ratings and reviews from the pews where they exist.`
+      : (state || city || diocese
+        ? `Priests listed ${diocese ? `under ${dioceseName(diocese.toUpperCase())}` : `in ${[city, state ? state.toUpperCase() : ''].filter(Boolean).join(', ')}`} on RateMyFather, with ratings and reviews from the pews where they exist.`
         : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.'),
   };
   res.send(page(heading, `<div class="section-head">
