@@ -639,7 +639,7 @@
   var BOWL_BLOCK_SECONDS = 1.6; // how long a tied-up defender stays out of the play
   var BOWL_BLOCKER_SPEED = 150; // blockers run ahead at a steady clip, slower than Father
   var BOWL_PLAY_MAX_SECONDS = 9; // whistle: no play runs forever, no stall at 0:00
-  var BOWL_SNAP_PAUSE = 0.45; // The beat after the snap before the defence
+  var BOWL_SNAP_PAUSE = 0.65; // The beat after the snap before the defence
   // attacks (Dec 2026, Mikey: a bit more pause before the defence attacks
   // you): every defender holds his set position for this long while the
   // runner, the ball and the clock run on as usual, then the defence moves
