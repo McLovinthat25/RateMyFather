@@ -112,6 +112,22 @@
     };
   }
 
+  // ---- bring the play area into view ----
+  // A started game should be playable with no scrolling at all: the
+  // stage is scrolled so its top sits right under the sticky site nav,
+  // which leaves the canvas and its touch controls inside the phone's
+  // viewport. Called when a game opens, and again every time a start
+  // or pause overlay closes and play begins, because the grown overlay
+  // (see fitOverlay) shrinks back when it closes and would otherwise
+  // leave the canvas wherever the menu happened to end.
+  function focusPlayArea(elm) {
+    if (!elm || !elm.getBoundingClientRect) return;
+    var nav = document.querySelector('.topnav');
+    var off = (nav ? nav.offsetHeight : 0) + 6;
+    var y = elm.getBoundingClientRect().top + window.pageYOffset - off;
+    window.scrollTo(0, Math.max(0, y));
+  }
+
   // ---- shared stage ----
   function createStage(parent, opts) {
     var stage = el('div', 'game-stage');
@@ -142,7 +158,11 @@
       var natural = canvas.clientHeight; // wrap height with no growth
       wrap.style.minHeight = '';
       var need = overlay.scrollHeight;
-      if (need > natural) wrap.style.minHeight = Math.min(need, window.innerHeight) + 'px';
+      // Cap the growth short of the full viewport: the sticky nav and
+      // the stage head sit above the wrap, so a wrap a full viewport
+      // tall would push the card's lower half (and its Start button)
+      // below the fold. Anything taller scrolls inside the overlay.
+      if (need > natural) wrap.style.minHeight = Math.min(need, Math.max(natural, window.innerHeight - 150)) + 'px';
     }
     function onResize() {
       if (!document.contains(stage)) { window.removeEventListener('resize', onResize); return; }
@@ -153,7 +173,7 @@
       stage: stage, canvas: canvas, ctx: canvas.getContext('2d'), overlay: overlay,
       hud: hud, banner: banner, actions: actions, pauseBtn: pauseBtn, _bannerT: null,
       showOverlay: function (html) { overlay.innerHTML = html; overlay.style.display = 'flex'; fitOverlay(); },
-      hideOverlay: function () { overlay.style.display = 'none'; overlay.innerHTML = ''; wrap.style.minHeight = ''; },
+      hideOverlay: function () { overlay.style.display = 'none'; overlay.innerHTML = ''; wrap.style.minHeight = ''; focusPlayArea(stage); },
       setHud: function (html) { if (html !== api._lastHud) { api._lastHud = html; hud.innerHTML = html; } },
       showBanner: function (text, ms) {
         banner.textContent = text; banner.style.display = 'block';
@@ -563,11 +583,14 @@
     root.innerHTML = '';
     currentCleanup = def.mount(root, function () { renderShelf(); }) || null;
     setChatVisible(false);
-    // The shelf is long; swapping it for the stage keeps the old scroll
-    // offset, which left the arcade intro clipped under the sticky header
-    // (only "in your browser." visible). Start at the top so every line
-    // of text is visible when the game loads.
-    window.scrollTo(0, 0);
+    // Bring the game itself into view, not the top of the page: the
+    // site header and the Games headings sit above the arcade root, so
+    // scrolling to 0 left the stage hundreds of pixels down the page
+    // and the player had to scroll to reach it. The stage top goes
+    // right under the sticky nav, so the whole game is on screen from
+    // the moment it opens. (Card games mount a wrap instead of a
+    // stage; the first child of the root is the play area either way.)
+    focusPlayArea(root.firstElementChild);
   }
 
   // ================= The Parish Bowl =================
@@ -865,6 +888,15 @@
     function toGoLabel() { return seriesStart <= 10 ? 'GOAL' : String(10 - seriesGain); }
     function downLabel() { return downWord() + ' & ' + toGoLabel(); }
     function defenderCount() { return defBase + quarter; } // opening line: four in Q1 on Medium, one more each quarter
+    // One roll for how many men a wave brings: 2 to 4, weighted by
+    // difficulty so Easy stays friendlier. The levels that set up at
+    // the snap (see startPlay) draw the same roll, so the defence a
+    // play fields is the tuned defence — it is simply on the field
+    // from the start instead of arriving in front of the carrier.
+    function waveSize() {
+      var wr = Math.random();
+      return diff === 'easy' ? (wr < 0.6 ? 2 : wr < 0.85 ? 3 : 4) : diff === 'hard' ? (wr < 0.4 ? 2 : wr < 0.75 ? 3 : 4) : (wr < 0.55 ? 2 : wr < 0.85 ? 3 : 4);
+    }
     // The defence lines up ahead of the runner in the scrolling world, so
     // the play is about reading the field as it scrolls and cutting past
     // defenders in sequence — not about one wall across a squeezed field.
@@ -907,6 +939,15 @@
         wavePattern = wavePatterns[Math.floor(Math.random() * wavePatterns.length)];
         waveDepthLo = rand(90, 135);
         waveDepthHi = waveDepthLo + rand(70, 150);
+        // No pop-in (Dec 2, Mikey): a wave man may never appear inside
+        // the camera's view. The camera shows (py - camY) pixels
+        // upfield of the runner, so the whole depth band is floored
+        // beyond that plus a margin, and the fair-spawn checks below
+        // refuse any candidate the goal-line clamp would still leave
+        // on screen — near the goal the wave simply does not come,
+        // and the levels set at the snap are the last line.
+        var waveFloor = (py - camY) + 40;
+        if (waveDepthLo < waveFloor) { waveDepthHi += waveFloor - waveDepthLo; waveDepthLo = waveFloor; }
       }
       for (var i = 0; i < n; i++) {
         var d = null;
@@ -929,7 +970,28 @@
             // the rolled pattern, so the line still reads differently
             // every time instead of the same pair at the same spot.
             var plugSide = Math.random() < 0.5 ? -1 : 1;
-            if (wavePattern === 'bracket') {
+            if (bracket === 'level2' || bracket === 'level3') {
+              // The levels at the snap (Dec 2, Mikey): the second and
+              // third levels are on the field in position from the
+              // start of the play, at sensible depths for their level,
+              // instead of arriving as a mid-play wave right in front
+              // of the ball carrier. Linebackers set up in a band
+              // behind the line, the secondary deeper still, the first
+              // man plugging the runner's lane and the rest spread
+              // across the field. On a pass both levels anchor beyond
+              // the catch spot, like the line, so the contest at the X
+              // is exactly as tuned and the levels are what the
+              // carrier meets after the catch.
+              var lvlLo, lvlHi;
+              if (playKind === 'pass' && passTarget) {
+                var beyond = py - passTarget.y; // how deep the X sits
+                if (bracket === 'level2') { lvlLo = beyond + 110; lvlHi = beyond + 200; }
+                else { lvlLo = beyond + 260; lvlHi = beyond + 400; }
+              } else if (bracket === 'level2') { lvlLo = 190; lvlHi = 280; }
+              else { lvlLo = 350; lvlHi = 520; }
+              wx = i === 0 ? px + plugSide * rand(50, 95) : px + rand(-190, 190);
+              wy = py - rand(lvlLo, lvlHi);
+            } else if (wavePattern === 'bracket') {
               wx = px + (i === 0 ? -waveGap : waveGap) + rand(-20, 20);
               wy = py - rand(waveDepthLo, waveDepthHi);
             } else if (wavePattern === 'stagger') {
@@ -971,6 +1033,10 @@
           // the front and pick a gap.
           var minSpawn = (line && playKind === 'run') ? 60 : 100;
           if (Math.hypot(cand.x - px, cand.y - py) < minSpawn) continue;
+          // A wave man the goal-line clamp left inside the camera's
+          // view is refused: reinforcements enter from beyond the top
+          // of the screen or not at all, never in plain sight.
+          if (bracket === 'wave' && cand.y > camY - 24) continue;
           if (passTarget && Math.hypot(cand.x - passTarget.x, cand.y - passTarget.y) < 70) continue;
           // Random spawn: keep the line from stacking two men on one spot,
           // so the randomised positions still read as a spread-out defence.
@@ -1204,6 +1270,23 @@
         passTarget = null; passRoute = null; ballFlight = null;
         hasBall = true;
         state = 'run';
+      }
+      // The full defence is on the field from the snap (Dec 2, Mikey):
+      // behind the line, the second level (linebackers) and the third
+      // level (the secondary) set up in position at their depths, in
+      // the numbers a first wave would have brought and inside the
+      // same defender cap, on every difficulty. They hold their lanes
+      // and gaps under the same movement rules as the line, and the
+      // snap pause covers them too: the whole defence is set, and
+      // visible as the field scrolls, before anyone attacks. Later
+      // waves still come on a long play, but they now enter beyond
+      // the camera's view instead of popping in front of the carrier.
+      var lvlRoom = BOWL_DEFENDER_CAP - defenders.length;
+      if (lvlRoom >= 2) {
+        var lvlN = Math.min(waveSize(), lvlRoom);
+        var lvl2 = Math.ceil(lvlN / 2);
+        spawnDefenders(lvl2, true, false, null, 'level2');
+        if (lvlN - lvl2 > 0) spawnDefenders(lvlN - lvl2, true, false, null, 'level3');
       }
       api.hideOverlay();
       updateHud();
@@ -1714,9 +1797,7 @@
           // wave inside spawnDefenders. The cap still bounds the field.
           var waveRoom = BOWL_DEFENDER_CAP - defenders.length;
           if (waveRoom >= 2) {
-            var wr = Math.random();
-            var waveWant = diff === 'easy' ? (wr < 0.6 ? 2 : wr < 0.85 ? 3 : 4) : diff === 'hard' ? (wr < 0.4 ? 2 : wr < 0.75 ? 3 : 4) : (wr < 0.55 ? 2 : wr < 0.85 ? 3 : 4);
-            spawnDefenders(Math.min(waveWant, waveRoom), true, false, null, 'wave');
+            spawnDefenders(Math.min(waveSize(), waveRoom), true, false, null, 'wave');
           }
         }
         if (state === 'pass' && passTarget && !caught) {
