@@ -639,6 +639,12 @@
   var BOWL_BLOCK_SECONDS = 1.6; // how long a tied-up defender stays out of the play
   var BOWL_BLOCKER_SPEED = 150; // blockers run ahead at a steady clip, slower than Father
   var BOWL_PLAY_MAX_SECONDS = 9; // whistle: no play runs forever, no stall at 0:00
+  var BOWL_SNAP_PAUSE = 0.45; // The beat after the snap before the defence
+  // attacks (Dec 2026, Mikey: a bit more pause before the defence attacks
+  // you): every defender holds his set position for this long while the
+  // runner, the ball and the clock run on as usual, then the defence moves
+  // exactly as before. The same pause on every difficulty, so the balance
+  // between the difficulties is unchanged.
   // Pass-defence convergence (Nov 9, third pass): Mikey played the live
   // Bowl again and the defence was still nowhere near the receiver on a
   // pass. Measured on the previous build, the nearest man was 61-74px
@@ -830,7 +836,7 @@
     var defenders = [];
     var blockers = []; // teammates who run ahead and tie up a defender each
     var waveT = 0, yardsAtWave = 80, playStartYards = 80, playStartPy = RUNGUN_START_Y, playT = 0;
-    var passTarget = null, caught = false, hasBall = false, freezeT = 0;
+    var passTarget = null, caught = false, hasBall = false, freezeT = 0, snapPauseT = 0;
   var ballFlight = null; // the throw in the air: launch spot, target, flight time, arrived
   var passTimeLeft = 0, passTimeMax = 0, impeded = false, reachedX = false, reachedXT = 0, graceT = 0; // countdown to the catch spot and its full length; held-up flag; reached the X; time since reaching it (coverage breaks then); time left in the grace window after the ball lands
   var passRoute = null; // what kind of throw this is (depth + direction), for the HUD
@@ -1105,6 +1111,7 @@
       playStartPy = py;
       playT = 0;
       caught = false; graceT = 0; reachedXT = 0; freezeT = 0; coverBurstT = 0;
+      snapPauseT = BOWL_SNAP_PAUSE; // the defence holds its set for a beat after the snap
       defenders = [];
       // On a pass the deep line drops beyond the catch spot, and two men
       // cover the receiver, so reaching the gold X is a fight through
@@ -1360,7 +1367,7 @@
       px = GAME_W / 2; py = RUNGUN_START_Y; timeGoneShown = false;
       down = 1; seriesStart = 80; seriesGain = 0;
       coachLine = 'Run it or pass it, ' + priestName + '. Your call.';
-      defenders = []; blockers = []; passTarget = null; caught = false; hasBall = false; freezeT = 0; playT = 0; ballFlight = null; coverBurstT = 0;
+      defenders = []; blockers = []; passTarget = null; caught = false; hasBall = false; freezeT = 0; playT = 0; ballFlight = null; coverBurstT = 0; snapPauseT = 0;
       state = 'choose'; showChoose();
     }
     // ---- designed overlay card: parchment panel, burgundy frame, gold rule ----
@@ -1511,6 +1518,7 @@
     }
     function moveDefenders(dt) {
       if (freezeT > 0) return;
+      if (snapPauseT > 0) return; // the snap pause: the defence is still set, nobody has attacked yet
       // Before the catch the men on the receiver hold their ground near
       // the route and the spot, and the deep line closes at three-fifths
       // pace, so the defence is set around the ball while the clock runs
@@ -1668,6 +1676,7 @@
       hudT -= dt;
       if ((state === 'run' || state === 'pass') && hudT <= 0) { hudT = 0.25; updateHud(); }
       if (freezeT > 0) freezeT -= dt;
+      if (snapPauseT > 0) snapPauseT -= dt;
       if (coverBurstT > 0) coverBurstT -= dt;
       if (state === 'run' || state === 'pass') {
         playT += dt;
