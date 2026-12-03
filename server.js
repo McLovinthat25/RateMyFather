@@ -2045,6 +2045,11 @@ app.get('/games', async (req, res) => {
   // it sat in the way of the arcade here. The arcade's own trivia game
   // is a separate practice pool (RMF_TRIVIA_ARCADE) and is not the
   // daily round.
+  // The closing section is the games-to-directory cross link (growth
+  // pass B, Dec 2, 2026): this page previously gave a games visitor
+  // no path into the directory beyond the nav, even though games
+  // traffic is a researched acquisition channel. It is server
+  // rendered, so crawlers see the links too.
   res.send(page('Games', `
   <div class="section-head">
   <p class="eyebrow">Play</p>
@@ -2072,6 +2077,14 @@ app.get('/games', async (req, res) => {
       if (rb) rb.addEventListener('click', function () { location.reload(); });
     }, 6000);
   })();</script>
+  </section>
+  <section class="home-section">
+  <div class="section-head">
+  <p class="eyebrow">The directory</p>
+  <h2>Find your own priest</h2>
+  <p class="lede">The games are the warm-up act; the directory is the point. Every priest in it can be rated by the people in his pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
+  <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a href="/how">How ratings work</a></p>
+  </div>
   </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, with a leaderboard for every game.' }));
 });
 
@@ -3628,8 +3641,15 @@ app.get('/place/:state/:city', async (req, res) => {
       if (assignmentKind(g) === 'parish' && g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1)) parishInfos.set(g.parish, g);
     }
   } catch (e) { console.error('city parish links failed', e.message); }
+  // Every row also carries a direct Rate link (growth pass B,
+  // Dec 2, 2026): parish pages have had a per-priest rate path since
+  // Dec 1, but the city and diocese lists were name-only walls, so a
+  // parishioner who found their priest here still had to detour
+  // through the profile to rate him. Safe unconditionally: the list
+  // query filters on ACTIVE_WHERE, which already excludes every
+  // INACTIVE_LIFE_SET status the review form refuses.
   const listHtml = [...byParish.entries()].map(([parish, rs]) =>
-    `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a></li>`).join('')}</ul>`).join('');
+    `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a> &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
   const dioRows = (await pool.query(
     `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 3`, [state, city])).rows;
   const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
@@ -3693,7 +3713,7 @@ app.get('/diocese/:code', async (req, res) => {
   const byCity = new Map();
   for (const r of list) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
   const listHtml = [...byCity.entries()].map(([place, rs]) =>
-    `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''}</li>`).join('')}</ul>`).join('');
+    `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''} &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   const dioceseCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }];
   // Same structured-data pair as the city pages (Part 1 batch,
