@@ -397,6 +397,14 @@ function listingKindSql(col) {
 function isVerifiedCurrent(p) {
   return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p));
 }
+// Some directory parish values already end with their city
+// ("Holy Family Parish, Pawtucket"). Composing the city again after
+// such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
+// composers below drop the repeated city and keep the state.
+function parishEndsWithCity(parish, city) {
+  return !!parish && !!city &&
+    String(parish).trim().toLowerCase().endsWith(', ' + String(city).trim().toLowerCase());
+}
 function assignment(p) {
   const parts = [];
   if (p.parish) {
@@ -420,6 +428,12 @@ function assignment(p) {
       parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + esc(p.parish) + suffix);
     }
   }
+  // The parish already carries the city: append only the state to
+  // the parish part instead of a second "city, state" tail.
+  if (parishEndsWithCity(p.parish, p.city) && parts.length) {
+    if (p.state) parts[parts.length - 1] += `, ${esc(p.state)}`;
+    return parts.join(' &middot; ') || 'Listing details not available';
+  }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(esc(loc));
   return parts.join(' &middot; ') || 'Listing details not available';
@@ -442,9 +456,22 @@ function assignmentText(p) {
       parts.push((moved ? 'Last listed 2017 at ' : verifiedCurrent ? 'Currently at ' : 'Listed at ') + p.parish + suffix);
     }
   }
+  // The parish already carries the city: append only the state to
+  // the parish part instead of a second "city, state" tail.
+  if (parishEndsWithCity(p.parish, p.city) && parts.length) {
+    if (p.state) parts[parts.length - 1] += `, ${p.state}`;
+    return parts.join(' - ') || 'Listing details not available';
+  }
   const loc = [p.city, p.state].filter(Boolean).join(', ');
   if (loc) parts.push(loc);
   return parts.join(' - ') || 'Listing details not available';
+}
+// "at {parish} in {city}, {state}" for chatbot answers, without
+// repeating the city when the parish already ends with it.
+function atParishPlace(p) {
+  if (!p.parish) return p.city ? `in ${p.city}, ${p.state}` : '';
+  if (parishEndsWithCity(p.parish, p.city)) return `at ${p.parish}${p.state ? `, ${p.state}` : ''}`;
+  return `at ${p.parish}${p.city ? ` in ${p.city}, ${p.state}` : ''}`;
 }
 // Status notice from the Nov 8, 2026 verification sweep. Shown on a profile
 // (reachable by direct link) when the priest is not currently serving at
@@ -4253,9 +4280,9 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           if (rows.length === 1) {
             const verifiedCurrent = isVerifiedCurrent(first);
             const historical = first.life_status && first.life_status !== 'active';
-            if (verifiedCurrent) text = `${first.name} currently serves at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
-            else if (historical) text = `${first.name} was listed at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
-            else text = `${first.name} is listed at ${first.parish}${first.city ? ` in ${first.city}, ${first.state}` : ''} in the 2017 directory listing; it has not been independently verified as current.`;
+            if (verifiedCurrent) text = `${first.name} currently serves ${atParishPlace(first)}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
+            else if (historical) text = `${first.name} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
+            else text = `${first.name} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
           } else {
             text = `${rows.length} priests are listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
           }
