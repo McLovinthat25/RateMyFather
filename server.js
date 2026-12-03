@@ -1673,7 +1673,7 @@ function massTimesUrl(p) {
   if (!term) return 'https://masstimes.org/';
   return 'https://masstimes.org/map?SearchQueryTerm=' + encodeURIComponent(term);
 }
-function massTimesHtml(p) {
+function massTimesHtml(p, opts) {
   // No Mass-times box when the stored "parish" is not a parish at all
   // (a directory section, an order's province, a diocesan office): a
   // "Find Mass times at United States Province" link is nonsense.
@@ -1686,11 +1686,19 @@ function massTimesHtml(p) {
   const where = parish && parishEndsWithCity(parish, city)
     ? [parish, state].filter(Boolean).join(', ')
     : ([parish, place].filter(Boolean).join(', ') || 'your area');
+  // Phase 0 (Mass schedules proposal): where the parish's own page on
+  // its diocese's official finder is known, offer it alongside the
+  // MassTimes link as a second schedule route. Still a link-out: no
+  // times are copied or stored, and the MassTimes route is unchanged.
+  const finder = opts && opts.finderUrl
+    ? `<p class="small">The diocese also lists this parish, with its Mass times, on its own site:</p>
+    <p><a class="btn btn--ghost" href="${esc(opts.finderUrl)}" target="_blank" rel="noopener">Mass times on the ${esc(opts.finderLabel || 'diocesan')} parish page <span aria-hidden="true">&#8599;</span></a></p>`
+    : '';
   return `<section class="mass-times-box card--ruled" aria-label="Mass times">
     <p class="eyebrow">Going to Mass</p>
     <h3>${esc(heading)}</h3>
     <p class="small">Mass times are listed on MassTimes.org, a separate site. This link takes you there for ${esc(where)}. RateMyFather does not copy or store their times.</p>
-    <p><a class="btn btn--gold" href="${massTimesUrl(p)}" target="_blank" rel="noopener">Find Mass times on MassTimes.org <span aria-hidden="true">&#8599;</span></a></p>
+    <p><a class="btn btn--gold" href="${massTimesUrl(p)}" target="_blank" rel="noopener">Find Mass times on MassTimes.org <span aria-hidden="true">&#8599;</span></a></p>${finder}
     <p class="small">Prefer an app? <a href="https://play.google.com/store/apps/details?id=com.itsharedservices.hdsmyc.app&amp;hl=en" target="_blank" rel="noopener">Catholic Mass Times on Google Play</a> &middot; <a href="https://apps.apple.com/us/app/catholic-mass-times/id789923520" target="_blank" rel="noopener">Catholic Mass Times on the App Store</a> (both leave this site).</p>
   </section>`;
 }
@@ -3666,6 +3674,43 @@ async function parishPageInfo(parish, city, state) {
   if (!r || r.n < PARISH_PAGE_MIN || (r.vc < 1 && r.rated < 1)) return null;
   return { n: r.n, vc: r.vc, rated: r.rated, indexable: r.n >= PARISH_INDEX_MIN || r.rated >= 1 };
 }
+// The parish entity (migration 015, Mass schedules proposal Phase 0):
+// identity data for a parish — address, website, phone, and its page
+// on the diocese's official finder — keyed by the same normalized
+// (parish|city|state) composite the derivation groups priest rows
+// on. Returns null when no entity covers the group (non-parish
+// listings have none) or when the table is not there yet, so every
+// surface degrades to exactly its pre-entity rendering.
+function parishMatchKey(parish, city, state) {
+  const part = (s) => String(s || '').trim().toLowerCase();
+  return part(parish) + '|' + part(city) + '|' + String(state || '').trim().toUpperCase();
+}
+async function parishEntity(parish, city, state) {
+  try {
+    const r = (await pool.query(
+      `SELECT name, address_line, city, state, zip, website_url, phone, diocese_code, diocese_finder_url
+       FROM parishes WHERE match_key = $1 AND status = 'active'`,
+      [parishMatchKey(parish, city, state)])).rows[0];
+    return r || null;
+  } catch (e) { console.error('parish entity lookup failed', e.message); return null; }
+}
+// The identity line on a parish page: the parish's street address and
+// its own website, where an official source supplied them. Renders
+// nothing when the entity carries neither, so an identity-only parish
+// page looks exactly as it did before Phase 0.
+function parishIdentityHtml(ent) {
+  if (!ent) return '';
+  const parts = [];
+  if (ent.address_line) {
+    const addr = [ent.address_line, ent.city, ent.state].filter(Boolean).join(', ') + (ent.zip ? ' ' + ent.zip : '');
+    parts.push(esc(addr));
+  }
+  if (ent.website_url) {
+    parts.push(`<a href="${esc(ent.website_url)}" target="_blank" rel="noopener">Parish website <span aria-hidden="true">&#8599;</span></a>`);
+  }
+  if (!parts.length) return '';
+  return `<p class="small parish-identity">${parts.join(' &middot; ')}</p>`;
+}
 async function landingPaths() {
   const cities = (await pool.query(
     `SELECT state, city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY state, city`)).rows;
@@ -3944,6 +3989,10 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
   const parish = gMatch.parish;
   const info = await parishPageInfo(parish, city, state);
   if (!info) return notFound();
+  const ent = await parishEntity(parish, city, state);
+  const finderOpts = ent && ent.diocese_finder_url
+    ? { finderUrl: ent.diocese_finder_url, finderLabel: ent.diocese_code && DIOCESE_NAMES[ent.diocese_code] ? `Diocese of ${DIOCESE_NAMES[ent.diocese_code]}` : 'diocesan' }
+    : undefined;
   const means = await globalMeans();
   const top = await landingTopRated('p.parish=$1 AND p.city=$2 AND p.state=$3', [parish, city, state], means);
   const priests = (await pool.query(
@@ -3984,10 +4033,11 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     ${breadcrumbsHtml(parishCrumbs)}
     <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
     <p class="lede">${esc(city)}, ${esc(state)}. ${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.</p>
-    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p></div>
+    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p>
+    ${parishIdentityHtml(ent)}</div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml}</ul></section>
-    ${massTimesHtml({ parish, city, state })}
+    ${massTimesHtml({ parish, city, state }, finderOpts)}
   `, '', {
     canonical: parishLandingPath(state, city, parish),
     jsonLd: parishLd,
