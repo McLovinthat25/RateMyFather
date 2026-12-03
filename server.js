@@ -528,28 +528,35 @@ function parishInPlaceLabel(parish, city, state) {
 // the listed parish, or has moved. Search and browse never list these
 // priests; the notice is for the historical record only.
 function lifeStatusHtml(p) {
-  const note = p.status_note ? ` ${esc(p.status_note)}` : '';
+  // The notice states the status only. The directory review's finding
+  // note (status_note) is internal research prose — it names sources,
+  // flags, and the review's own working remarks — so it is NOT pasted
+  // into this public notice. It appears, labelled as review findings,
+  // inside the expandable Verification details block (verificationHtml),
+  // the same place active priests' notes already live. (Live audit,
+  // Dec 3, 2026: notes rendered here read as the page's own narrative
+  // and could contradict the headline; e.g. priest 428.)
   switch (p.life_status) {
     case 'deceased': {
       const d = p.death_date ? ` Died ${esc(p.death_date)}.` : '';
-      return `<p class="notice"><strong>Deceased.</strong>${d} This is a historical record; this priest no longer serves a parish.${note}</p>`;
+      return `<p class="notice"><strong>Deceased.</strong>${d} This is a historical record; this priest no longer serves a parish.</p>`;
     }
     case 'retired':
-      return `<p class="notice"><strong>Retired.</strong> This priest no longer serves a parish.${note}</p>`;
+      return `<p class="notice"><strong>Retired.</strong> This priest no longer serves a parish.</p>`;
     case 'laicized':
-      return `<p class="notice"><strong>Laicized.</strong> This priest has been dismissed from the clerical state.${note}</p>`;
+      return `<p class="notice"><strong>Laicized.</strong> This priest has been dismissed from the clerical state.</p>`;
     case 'removed':
-      return `<p class="notice"><strong>Removed from public ministry.</strong>${note}</p>`;
+      return `<p class="notice"><strong>Removed from public ministry.</strong></p>`;
     case 'suspended':
-      return `<p class="notice"><strong>Suspended from ministry.</strong>${note}</p>`;
+      return `<p class="notice"><strong>Suspended from ministry.</strong></p>`;
     case 'on_leave':
-      return `<p class="notice"><strong>On leave.</strong>${note}</p>`;
+      return `<p class="notice"><strong>On leave.</strong></p>`;
     case 'moved':
-      return `<p class="notice"><strong>Moved.</strong> This priest has moved from the parish listed below; the current assignment is not confirmed.${note}</p>`;
+      return `<p class="notice"><strong>Moved.</strong> This priest has moved from the parish listed below; the current assignment is not confirmed.</p>`;
     case 'moved_out':
-      return `<p class="notice"><strong>Moved out of the diocese.</strong>${note}</p>`;
+      return `<p class="notice"><strong>Moved out of the diocese.</strong></p>`;
     case 'bishop':
-      return `<p class="notice"><strong>Bishop.</strong>${note}</p>`;
+      return `<p class="notice"><strong>Bishop.</strong></p>`;
     default:
       return '';
   }
@@ -603,7 +610,7 @@ function verificationHtml(p) {
   const dateRow = vdate ? `<div><dt>Verified on</dt><dd>${esc(vdate)}</dd></div>` : '';
   const detailParts = [];
   if (p.verification_source) detailParts.push(`<p><strong>Source:</strong> ${esc(p.verification_source)}</p>`);
-  if (p.life_status === 'active' && p.status_note) detailParts.push(`<p><strong>What the directory review found:</strong> ${esc(p.status_note)}</p>`);
+  if (p.status_note) detailParts.push(`<p><strong>What the directory review found:</strong> ${esc(p.status_note)}</p>`);
   const details = detailParts.length
     ? `<details class="verif-details"><summary>Verification details</summary>${detailParts.join('')}</details>`
     : '';
@@ -624,7 +631,7 @@ function verificationHtml(p) {
     return { badge: '', fact: statusRow('Status verified in the site&rsquo;s directory review') };
   }
   if (vs === 'verified_2017_only') {
-    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: '<div><dt>Listing status</dt><dd>Retired per the 2017 directory only; not independently confirmed</dd></div>' };
+    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: `<div><dt>Listing status</dt><dd>Retired per the 2017 directory only; not independently confirmed${details}</dd></div>${attrRow}` };
   }
   if (vs === 'unknown') {
     return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: statusRow('Checked in the site&rsquo;s directory review; the current assignment could not be confirmed, so the assignment shown is the 2017 listing') };
@@ -4304,17 +4311,21 @@ app.get('/about', async (req, res) => {
   // hardcoded "27,220 priests" went stale the day six duplicate
   // profiles were merged). If the query fails, the paragraph falls back
   // to the same wording without numbers rather than printing wrong ones.
-  let statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The browse directory lists the listings that, as far as we know, are still serving. Profiles the directory review confirmed in their current assignment are marked verified; profiles it resolved the other way (the priest had retired, moved, or otherwise left the listed assignment) were updated to say so. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
+  let statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The browse directory lists the records the directory review has not found to have retired, moved away, left ministry, or died; a listing is not proof that a priest still serves where it says, only that nothing yet shows otherwise. Profiles the directory review confirmed in their current assignment are marked verified; profiles it resolved the other way (the priest had retired, moved, or otherwise left the listed assignment) were updated to say so. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
   try {
     const r = (await pool.query(`SELECT
+      COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
       COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND verification_status <> '')::int AS checked,
-      COUNT(*) FILTER (WHERE vf_assignment_current AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+      COUNT(*) FILTER (WHERE vf_assignment_current)::int AS verified_current,
       COUNT(*) FILTER (WHERE (verification_status IS NOT NULL AND verification_status <> '') AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
-      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND (verification_status IS NULL OR verification_status = ''))::int AS unchecked
+      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND (verification_status IS NULL OR verification_status = ''))::int AS unchecked,
+      (SELECT COUNT(*)::int FROM parishes) AS parish_count,
+      (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count
       FROM priests WHERE status='approved'`)).rows[0];
-    const approx = (n) => 'about ' + (Math.round(n / 100) * 100).toLocaleString();
-    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The browse directory currently lists ${r.browse.toLocaleString()} priests: the listings that, as far as we know, are still serving. ${approx(r.checked).replace(/^a/, 'A')} profiles have been checked in the directory review so far. ${approx(r.verified_current).replace(/^a/, 'A')} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${approx(r.resolved).replace(/^a/, 'A')} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The rest of the listed priests, ${approx(r.unchecked)}, have not been checked yet. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
+    const neither = r.checked - r.verified_current - r.resolved;
+    const fmt = (n) => n.toLocaleString();
+    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(r.checked)} profiles have been checked in the directory review so far. ${fmt(r.verified_current)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(r.resolved)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(neither)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(r.unchecked)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
   } catch (e) { console.error('about stats failed', e.message); }
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
