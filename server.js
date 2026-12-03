@@ -3647,6 +3647,38 @@ app.post('/correction', submitLimiter, async (req, res) => {
   res.send(page('Request received', '<h1>Request received</h1><p>Thank you. Your request has been flagged for the moderation queue.</p>'));
 });
 
+// Wrong-time reports for parish Mass schedules (migration 017): the
+// corrections queue with a parish target instead of a priest. Same
+// moderation posture as everything else on the site: a report alone
+// changes nothing; the owner re-checks against the parish or diocese
+// and supersedes the stored schedule version if it is wrong.
+app.get('/schedule-report/:parishId', async (req, res) => {
+  const parishId = numOrNull(req.params.parishId);
+  const ent = parishId ? (await pool.query(`SELECT id, name, city, state FROM parishes WHERE id=$1 AND status='active'`, [parishId])).rows[0] : null;
+  if (!ent) return res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a listing for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
+  res.send(page('Report a wrong Mass time', `<h1>Report a wrong Mass time</h1>
+  <p>The Mass schedule shown for <strong>${esc(ent.name)}</strong> (${esc(ent.city)}, ${esc(ent.state)}) is copied from the parish's or diocese's own published schedule, with the source and the date it was checked shown under the times. If a time has changed, tell us here. Reports go to the moderation queue; a confirmed error gets the schedule corrected or hidden. Any contact details you provide are never published.</p>
+  <form action="/schedule-report" method="post">
+    <input type="hidden" name="parish_id" value="${ent.id}">
+    <p><label>What is wrong, and what should it be? (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
+    <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
+    <button type="submit">Submit report</button></form>`, '', { noindex: true }));
+});
+app.post('/schedule-report', submitLimiter, async (req, res) => {
+  const parishId = numOrNull(req.body.parish_id);
+  const details = (req.body.details || '').trim();
+  if (!details || !parishId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a parish are required.</p>'));
+  if (details.length > 3000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details must be 3000 characters or fewer.</p>'));
+  const ent = (await pool.query(`SELECT id FROM parishes WHERE id=$1 AND status='active'`, [parishId])).rows[0];
+  if (!ent) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>That parish is not in the directory.</p>'));
+  const sched = await parishSchedule(parishId);
+  const contact = (req.body.contact || '').trim().slice(0, 200) || null;
+  await pool.query(`INSERT INTO corrections (priest_id, parish_id, schedule_version_id, type, details, contact) VALUES (NULL,$1,$2,'schedule',$3,$4)`,
+    [parishId, sched ? sched.version.id : null, details, contact]);
+  await audit('schedule_report_submitted', 'correction', null, 'schedule');
+  res.send(page('Report received', '<h1>Report received</h1><p>Thank you. Your report has been flagged for the moderation queue. The schedule stays as published until it is re-checked against the parish or diocese.</p>'));
+});
+
 app.get('/legal', (req, res) => res.send(page('Legal notices', `<h1>Legal notices</h1>
   <p>Use this form to submit a legal notice. Notices go to the moderation queue. No personal email is published on this site.</p>
   <form action="/legal" method="post">
@@ -3732,7 +3764,7 @@ function parishMatchKey(parish, city, state) {
 async function parishEntity(parish, city, state) {
   try {
     const r = (await pool.query(
-      `SELECT name, address_line, city, state, zip, website_url, phone, diocese_code, diocese_finder_url
+      `SELECT id, name, address_line, city, state, zip, website_url, phone, diocese_code, diocese_finder_url
        FROM parishes WHERE match_key = $1 AND status = 'active'`,
       [parishMatchKey(parish, city, state)])).rows[0];
     return r || null;
@@ -3754,6 +3786,126 @@ function parishIdentityHtml(ent) {
   }
   if (!parts.length) return '';
   return `<p class="small parish-identity">${parts.join(' &middot; ')}</p>`;
+}
+// ---------- Mass schedules (migration 017, proposal Phase 1: Erie pilot) ----------
+// A parish's current stored schedule, read through its primary
+// worship site. Returns null when the parish has no current version
+// with rules, so the page renders exactly its pre-pilot form (the
+// link-out box only). Every failure degrades silently to null, the
+// same discipline as parishEntity.
+async function parishSchedule(parishId) {
+  try {
+    const site = (await pool.query(
+      `SELECT id, name FROM worship_sites WHERE parish_id=$1 ORDER BY is_primary DESC, id LIMIT 1`, [parishId])).rows[0];
+    if (!site) return null;
+    const version = (await pool.query(
+      `SELECT * FROM schedule_versions WHERE worship_site_id=$1 AND status='current' ORDER BY id DESC LIMIT 1`, [site.id])).rows[0];
+    if (!version) return null;
+    const rules = (await pool.query(
+      `SELECT * FROM schedule_rules WHERE schedule_version_id=$1 ORDER BY day_of_week NULLS LAST, start_time`, [version.id])).rows;
+    if (!rules.length) return null;
+    return { site, version, rules };
+  } catch (e) { console.error('parish schedule lookup failed', e.message); return null; }
+}
+// Staleness bands (proposal section 5.2): a schedule is only as good
+// as its last check. Fresh up to 90 days, Aging to 180, Stale to 365;
+// past that it is Expired and the block hides entirely, falling back
+// to the link-out behavior the site has always had.
+function scheduleAgeDays(checkedAt) {
+  if (!checkedAt) return Infinity;
+  const d = checkedAt instanceof Date ? checkedAt : new Date(String(checkedAt).slice(0, 10) + 'T00:00:00');
+  if (isNaN(d.getTime())) return Infinity;
+  const ymd = (x) => Date.UTC(x.getFullYear(), x.getMonth(), x.getDate());
+  return Math.floor((ymd(new Date()) - ymd(d)) / 86400000);
+}
+function scheduleFreshness(checkedAt) {
+  const days = scheduleAgeDays(checkedAt);
+  if (days <= 90) return 'fresh';
+  if (days <= 180) return 'aging';
+  if (days <= 365) return 'stale';
+  return 'expired';
+}
+function fmtTimeVal(t) {
+  if (!t) return '';
+  const m = String(t).match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return String(t);
+  let h = Number(m[1]);
+  const suffix = h >= 12 ? 'p.m.' : 'a.m.';
+  h = h % 12; if (h === 0) h = 12;
+  return `${h}:${m[2]} ${suffix}`;
+}
+function fmtCheckedDate(d) {
+  if (!d) return '';
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  if (d instanceof Date) return `${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`;
+  const m = String(d).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return String(d);
+  return `${months[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
+}
+const SCHED_DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const SCHED_LANG_LABELS = { es: 'Spanish', la: 'Latin', pl: 'Polish', vi: 'Vietnamese', tl: 'Tagalog', fr: 'French', it: 'Italian', pt: 'Portuguese', de: 'German', ko: 'Korean' };
+// The schedule block on a parish page: weekly Mass times grouped
+// Sunday first (the Saturday vigil labelled as the vigil it is),
+// then weekdays, then the holy-day pattern exactly as published.
+// The provenance badge uses the site's verification language and
+// names the source; Aging and Stale schedules carry a visible
+// may-be-out-of-date note; Expired renders nothing at all.
+function scheduleBlockHtml(sched, ent) {
+  if (!sched || !ent) return '';
+  const { version, rules } = sched;
+  const fresh = scheduleFreshness(version.checked_at);
+  if (fresh === 'expired') return '';
+  const mass = rules.filter((r) => r.service_type === 'mass');
+  if (!mass.length) return '';
+  const timesList = (rs) => rs.slice().sort((a, b) => String(a.start_time).localeCompare(String(b.start_time)))
+    .map((r) => {
+      const extra = [];
+      if (r.language && SCHED_LANG_LABELS[r.language]) extra.push(SCHED_LANG_LABELS[r.language]);
+      if (r.note) extra.push(r.note);
+      return fmtTimeVal(r.start_time) + (extra.length ? ` (${esc(extra.join('; '))})` : '');
+    }).join('; ');
+  const byDay = (d) => mass.filter((r) => r.day_of_week === d && !r.is_vigil);
+  const rows = [];
+  const sun = byDay(0);
+  if (sun.length) rows.push(['Sunday', sun]);
+  const vigil = mass.filter((r) => r.is_vigil);
+  if (vigil.length) rows.push(['Saturday vigil', vigil]);
+  const wd = [1, 2, 3, 4, 5].map((d) => byDay(d));
+  if (wd.some((rs) => rs.length)) {
+    const sig = wd.map((rs) => rs.map((r) => String(r.start_time)).join(','));
+    if (wd[0].length && sig.every((s) => s === sig[0])) rows.push(['Monday to Friday', wd[0]]);
+    else [1, 2, 3, 4, 5].forEach((d, i) => { if (wd[i].length) rows.push([SCHED_DAY_NAMES[d], wd[i]]); });
+  }
+  const sat = byDay(6);
+  if (sat.length) rows.push(['Saturday', sat]);
+  const hdv = mass.filter((r) => r.occasion === 'holy_day_vigil');
+  if (hdv.length) rows.push(['Vigil of holy day', hdv]);
+  const hd = mass.filter((r) => r.occasion === 'holy_day');
+  if (hd.length) rows.push(['Holy day', hd]);
+  if (!rows.length) return '';
+  const checked = fmtCheckedDate(version.checked_at);
+  let badge;
+  if (version.source_type === 'diocese_site') {
+    const dio = ent.diocese_code && DIOCESE_NAMES[ent.diocese_code] ? DIOCESE_NAMES[ent.diocese_code] : '';
+    badge = `Schedule from the ${dio ? `Diocese of ${esc(dio)}` : 'diocesan'} parish page &middot; Checked ${esc(checked)}`;
+  } else if (version.source_type === 'official_site') {
+    badge = `Schedule from the parish website &middot; Checked ${esc(checked)}`;
+  } else if (version.source_type === 'parish_submitted') {
+    badge = `Schedule provided by the parish &middot; Updated ${esc(checked)}`;
+  } else {
+    badge = `Schedule checked ${esc(checked)}`;
+  }
+  const staleNote = fresh === 'fresh' ? ''
+    : `<p class="small"><strong>May be out of date:</strong> this schedule was last checked on ${esc(checked)}. Schedules change, so please confirm with the parish before you go.</p>`;
+  return `<section class="mass-schedule-box card--ruled" aria-label="Mass schedule">
+    <p class="eyebrow">Mass schedule</p>
+    <h3>Mass times at ${esc(ent.name)}</h3>
+    <dl class="sched-list">${rows.map(([label, rs]) => `<div class="sched-row"><dt>${esc(label)}</dt><dd>${timesList(rs)}</dd></div>`).join('')}</dl>
+    ${version.notes ? `<p class="small">${esc(version.notes)}</p>` : ''}
+    <p class="small">${badge} &middot; <a href="${esc(version.source_url)}" target="_blank" rel="noopener">Source <span aria-hidden="true">&#8599;</span></a></p>
+    ${staleNote}
+    <p class="small">Wrong time? <a href="/schedule-report/${ent.id}">Report a wrong time</a> and it will be re-checked against the parish.</p>
+  </section>`;
 }
 async function landingPaths() {
   const cities = (await pool.query(
@@ -4034,6 +4186,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
   const info = await parishPageInfo(parish, city, state);
   if (!info) return notFound();
   const ent = await parishEntity(parish, city, state);
+  const sched = ent ? await parishSchedule(ent.id) : null;
   const finderOpts = ent && ent.diocese_finder_url
     ? { finderUrl: ent.diocese_finder_url, finderLabel: ent.diocese_code && DIOCESE_NAMES[ent.diocese_code] ? `Diocese of ${DIOCESE_NAMES[ent.diocese_code]}` : 'diocesan' }
     : undefined;
@@ -4079,6 +4232,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     <p class="lede">${esc(city)}, ${esc(state)}. ${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.</p>
     <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
+    ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml}</ul></section>
     ${massTimesHtml({ parish, city, state }, finderOpts)}
@@ -4756,7 +4910,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const pendingReviews = (await pool.query(`SELECT r.*, p.name AS priest_name FROM reviews r JOIN priests p ON p.id=r.priest_id WHERE r.status='pending' ORDER BY r.created_at DESC LIMIT 100`)).rows;
   const pendingPriests = (await pool.query(`SELECT * FROM priests WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const pendingReports = (await pool.query(`SELECT * FROM reports WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
-  const pendingCorrections = (await pool.query(`SELECT * FROM corrections WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
+  const pendingCorrections = (await pool.query(`SELECT c.*, pa.name AS parish_name, pa.city AS parish_city, pa.state AS parish_state FROM corrections c LEFT JOIN parishes pa ON pa.id = c.parish_id WHERE c.status='pending' ORDER BY c.created_at DESC LIMIT 100`)).rows;
   const pendingLegal = (await pool.query(`SELECT * FROM legal_notices WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const act = (action, id) => `<form action="/owner/${action}/${id}" method="post" style="display:inline"><button type="submit">`;
   const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag);
@@ -4770,7 +4924,14 @@ app.get('/owner', requireOwner, async (req, res) => {
   const reportRows = pendingReports.map((r) => `<li>Review ${r.review_id || 'n/a'}: ${esc(r.reason)}${r.details ? `: ${esc(r.details)}` : ''} ${act('report-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   const corrRows = pendingCorrections.map((r) => {
     const ageDays = Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000));
-    return `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} <span class="small">(submitted ${new Date(r.created_at).toISOString().slice(0, 10)}, waiting ${ageDays} day${ageDays === 1 ? '' : 's'})</span> ${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`;
+    const when = `<span class="small">(submitted ${new Date(r.created_at).toISOString().slice(0, 10)}, waiting ${ageDays} day${ageDays === 1 ? '' : 's'})</span>`;
+    // Parish-targeted rows (wrong-time reports, migration 017): no
+    // priest actions apply; resolving is the only queue action, and
+    // any schedule fix itself happens by superseding the version.
+    if (r.parish_id) {
+      return `<li>Parish ${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}: wrong-time report${r.schedule_version_id ? ` on schedule version ${r.schedule_version_id}` : ''}: ${esc(r.details)} ${when} ${act('correction-resolve', r.id)}Resolve</button></form></li>`;
+    }
+    return `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${when} ${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`;
   }).join('') || '<li>None</li>';
   const legalRows = pendingLegal.map((r) => `<li>${esc(r.details.slice(0, 200))} ${act('legal-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
