@@ -245,10 +245,21 @@ async function statsFor(ids) {
   for (const r of rows) out[r.priest_id] = r;
   return out;
 }
+// Review-volume labels (owner-specified, Dec 3, 2026): the confidence
+// vocabulary shown wherever a rating appears, always next to the true
+// review count. One helper so cards, profiles, and lists can never
+// drift into different wordings for the same count.
+function reviewVolumeLabel(n) {
+  if (!n) return 'Not yet rated';
+  if (n === 1) return 'Preliminary';
+  if (n <= 4) return 'Limited feedback';
+  if (n <= 9) return 'Developing feedback';
+  if (n <= 24) return 'Established feedback';
+  return 'Substantial feedback';
+}
 function avgLine(st) {
   if (!st || !st.n) return `<span class="unrated">Not rated yet</span>`;
-  const caveat = st.n === 1 ? `<span class="caveat">Based on a single review.</span>` : '';
-  return `<span class="scores">Pace of Mass ${fmtAvg(st.pace)} &middot; Homily ${fmtAvg(st.homily)} &middot; Likability ${fmtAvg(st.likability)} <span class="count">(${st.n} review${st.n === 1 ? '' : 's'})</span></span>${caveat}`;
+  return `<span class="scores">Pace of Mass ${fmtAvg(st.pace)} &middot; Homily ${fmtAvg(st.homily)} &middot; Likability ${fmtAvg(st.likability)} <span class="count">(${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)})</span></span>`;
 }
 // ---------- ranking methodology (audit items 2 and 3, Nov 30, 2026) ----------
 // HEADLINE COMPOSITE: the "overall" score is the average of homily and
@@ -3335,6 +3346,13 @@ app.get('/priest/:id', async (req, res) => {
   if ((st && st.n) || !profileNoindex) profileLdParts.push(personLd);
   profileLdParts.push(breadcrumbLd(crumbs, `/priest/${p.id}`));
   const profileLd = profileLdParts;
+  // Church beauty box (owner hierarchy, Dec 3, 2026): the building's
+  // rating renders AFTER the published reviews, in its own box, so it
+  // can never be mistaken for part of the priest's score. The wording
+  // no longer says "above" because the box moved.
+  const churchHtml = church && church.n
+    ? `<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score.</p></div>`
+    : '<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p>No church beauty ratings yet. When you review, you can rate how beautiful the building is. That rating is about the church, not the priest, and it never affects the priest\'s score.</p></div>';
   res.send(page(profileTitle, `<article class="profile-card">
     ${breadcrumbs}
     <div class="profile-banner" aria-hidden="true"></div>
@@ -3346,6 +3364,7 @@ app.get('/priest/:id', async (req, res) => {
         ${lifeStatusHtml(p)}
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
+        ${INACTIVE_LIFE_SET.has(p.life_status) ? '' : `<p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>`}
         <p>${saveBtn(p, 'Save this priest')}</p>
         <p class="small"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
         <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${p.name} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
@@ -3355,12 +3374,10 @@ app.get('/priest/:id', async (req, res) => {
       <section class="rating-summary band" aria-label="Rating summary">
         <p class="eyebrow">Ratings</p>
         <div class="score-row">${scoreBoxLg}${barsHtml ? `<div class="bars">${barsHtml}</div>` : ''}</div>
-        ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'}${st.n === 1 ? ' &mdash; a first impression, not a consensus' : st.n < 5 ? ' &mdash; still a small sample, so treat the averages as early impressions' : ''}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
+        ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
         ${distHtml}
-        ${st && st.n ? '<p class="small">The overall score is the average of homily and likability. Pace of Mass measures speed only, not quality, and is not part of the overall score.</p>' : ''}
+        ${st && st.n ? '<p class="small">The overall score is the average of homily and likability. Pace of Mass measures speed only, not quality, and is not part of the overall score. <a href="/how">How ratings and rankings work</a></p>' : ''}
       </section>
-      ${church && church.n ? `<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score above.</p></div>` : '<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p>No church beauty ratings yet. When you review, you can rate how beautiful the building is. That rating is about the church, not the priest, and it never affects the priest\'s score.</p></div>'}
-      ${massTimesHtml(p)}
       <p class="profile-note">${DISCLAIMER}</p>
     </div>
   </article>
@@ -3373,6 +3390,8 @@ app.get('/priest/:id', async (req, res) => {
     ${reviewHtml}
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
   </section>
+  ${churchHtml}
+  ${massTimesHtml(p)}
   ${rateSection}
   ${responsesHtml}
   ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined }));
@@ -4031,7 +4050,7 @@ app.get('/about', async (req, res) => {
     const r = (await pool.query(`SELECT
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
       COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND verification_status <> '')::int AS checked,
-      COUNT(*) FILTER (WHERE verification_status='verified' AND life_status='active')::int AS verified_current,
+      COUNT(*) FILTER (WHERE verification_status='verified' AND life_status='active' AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
       COUNT(*) FILTER (WHERE (verification_status IS NOT NULL AND verification_status <> '') AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND (verification_status IS NULL OR verification_status = ''))::int AS unchecked
       FROM priests WHERE status='approved'`)).rows[0];
