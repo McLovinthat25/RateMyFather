@@ -399,15 +399,22 @@ function listingKindSql(col) {
   const labels = [...SECTION_PARISH_LABELS].map((s) => `'${s.replace(/'/g, "''")}'`).join(', ');
   return `(CASE WHEN ${col} IS NULL OR ${col} = '' THEN 'none' WHEN ${col} IN (${labels}) THEN 'section' WHEN ${col} ~* '${pat('healthcare')}' THEN 'healthcare' WHEN ${col} ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN ${col} ~* '${pat('office')}' THEN 'office' WHEN ${col} ~* '${pat('parishMarker')}' THEN 'parish' WHEN ${col} ~* '${pat('education')}' THEN 'education' WHEN ${col} ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
 }
-// True only when the row supports the site's strongest claim: a
-// sweep-verified record, an active life status, and a listing that
-// names a workplace (a parish, a chaplaincy, a school or university,
-// a hospital). A section heading, a diocesan role, or an order's
-// province is not a workplace, so it can never carry the claim.
+// True only when the row supports the site's strongest claim.
+// Since migration 016 (Part III.1, Dec 3, 2026) the authoritative
+// test is the verification-facts model: priests.vf_assignment_current
+// is the derived cache, TRUE only where a current assignment_current
+// fact exists in verification_facts -- which the backfill grants only
+// where the evidence class is assignment-capable (a birthday list, a
+// prayer calendar, an obituary, or a bare jubilarian listing proves
+// life, never an assignment), the life status is active, and the
+// listing names a workplace. The legacy conditions are kept as a
+// second gate so a row can never claim more than either model
+// supports. When a query did not select the vf column (undefined),
+// the legacy test alone decides, exactly as before migration 016.
 // Every surface that says "currently" or "verified current
 // assignment" must go through this.
 function isVerifiedCurrent(p) {
-  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p));
+  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p)) && p.vf_assignment_current !== false;
 }
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
@@ -592,6 +599,12 @@ function verificationHtml(p) {
     };
   }
   if (vs === 'verified') {
+    // Migration 016: where the facts model confirms life but not the
+    // assignment (life-only evidence, or a non-workplace listing),
+    // say exactly that instead of the vaguer legacy wording.
+    if (p.vf_life_verified && !p.vf_assignment_current) {
+      return { badge: '', fact: statusRow('Life status verified in the site&rsquo;s directory review; the assignment shown is the 2017 listing') };
+    }
     return { badge: '', fact: statusRow('Status verified in the site&rsquo;s directory review') };
   }
   if (vs === 'verified_2017_only') {
@@ -1828,7 +1841,7 @@ app.get('/api/search/suggest', async (req, res) => {
       }
     }
     const priestRows = (await pool.query(
-      `SELECT id, name, parish, city, state, life_status, verification_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_life_verified FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
     const cityRows = await cityPromise;
     const payload = {
@@ -2192,7 +2205,7 @@ app.get('/api/priests/batch', async (req, res) => {
   if (!unique.length) return res.json([]);
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status,
+      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_life_verified,
               COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
@@ -2593,7 +2606,7 @@ app.get('/browse', async (req, res) => {
   const minrev = Number.isFinite(minrevRaw) && minrevRaw >= 1 && minrevRaw <= 50 ? minrevRaw : 0;
   const assignParam = ['current', 'listing'].includes(String(req.query.assign || '')) ? String(req.query.assign) : '';
   const kindParam = LISTING_KINDS.includes(String(req.query.kind || '')) ? String(req.query.kind) : '';
-  const dirCondsFor = (idRef, colRef, lifeRef, verifRef) => {
+  const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef) => {
     const conds = [];
     const existsRv = `EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
     const countRv = `(SELECT COUNT(*) FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
@@ -2601,13 +2614,17 @@ app.get('/browse', async (req, res) => {
     if (ratedParam === 'unrated') conds.push(`NOT ${existsRv}`);
     if (minrev) conds.push(`${countRv} >= ${minrev}`);
     const kindExpr = listingKindSql(colRef);
-    if (assignParam === 'current') conds.push(`${lifeRef} = 'active' AND ${verifRef} = 'verified' AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
-    if (assignParam === 'listing') conds.push(`(${kindExpr} NOT IN ('parish','chaplaincy','education','healthcare') OR COALESCE(${lifeRef},'') <> 'active' OR COALESCE(${verifRef},'') <> 'verified')`);
+    // Assignment currency reads the migration-016 facts cache
+    // (vf_assignment_current): the legacy life/verification test is
+    // retained inside the vf derivation, and the kind test stays as
+    // the SQL mirror of the card label.
+    if (assignParam === 'current') conds.push(`${vfRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
+    if (assignParam === 'listing') conds.push(`NOT (${vfRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
     return conds;
   };
-  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status');
-  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status');
+  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current');
+  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current');
   const whereAll = [...where, ...dirConds];
   let cards = [];
   let totalCount = 0;
@@ -3673,7 +3690,7 @@ async function parishPageInfo(parish, city, state) {
   if (!parish || !city || !state || assignmentKind({ parish }) !== 'parish') return null;
   const r = (await pool.query(
     `SELECT COUNT(DISTINCT p.id)::int AS n,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
@@ -3736,7 +3753,7 @@ async function landingPaths() {
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
      GROUP BY p.parish, p.city, p.state
-     HAVING COUNT(DISTINCT p.id) >= ${PARISH_PAGE_MIN} AND (COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`)).rows;
+     HAVING COUNT(DISTINCT p.id) >= ${PARISH_PAGE_MIN} AND (COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`)).rows;
   const parishes = parishGroups.filter((g) => assignmentKind(g) === 'parish' && (g.n >= PARISH_INDEX_MIN || g.rated >= 1));
   return { cities, dioceses, states, parishes };
 }
@@ -3796,7 +3813,7 @@ app.get('/place/:state/:city', async (req, res) => {
   const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
@@ -3807,7 +3824,7 @@ app.get('/place/:state/:city', async (req, res) => {
       try {
         return (await pool.query(
           `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
-              COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS vc,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 AND p.parish IS NOT NULL AND p.parish <> ''
@@ -3883,7 +3900,7 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
+            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
@@ -3936,7 +3953,7 @@ app.get('/state/:state', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -4115,7 +4132,7 @@ app.get('/about', async (req, res) => {
     const r = (await pool.query(`SELECT
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
       COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND verification_status <> '')::int AS checked,
-      COUNT(*) FILTER (WHERE verification_status='verified' AND life_status='active' AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+      COUNT(*) FILTER (WHERE vf_assignment_current AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
       COUNT(*) FILTER (WHERE (verification_status IS NOT NULL AND verification_status <> '') AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND (verification_status IS NULL OR verification_status = ''))::int AS unchecked
       FROM priests WHERE status='approved'`)).rows[0];
@@ -4463,7 +4480,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           let where = `p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND ${conds.join(' AND ')}`;
           if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $${params.length - 1} AND p.state = $${params.length}`; }
           return (await pool.query(
-            `SELECT p.* FROM priests p WHERE ${where} ORDER BY (p.life_status = 'active' AND p.verification_status = 'verified') DESC, p.name LIMIT 25`, params)).rows;
+            `SELECT p.* FROM priests p WHERE ${where} ORDER BY (p.vf_assignment_current) DESC, p.name LIMIT 25`, params)).rows;
         }
         let rows = await parishQuery(pPhrase, scope);
         if (!rows.length && !scope) {

@@ -272,6 +272,48 @@ async function dbChecks(baseline) {
   if (longParish.length) add('db-name-damage', 'medium', `${longParish.length} parish value(s) over 200 characters (run-on import shape)`, longParish.map((r) => r.id));
   if (!frag.length && !longParish.length) pass('db-name-damage', 'no name fragments or run-on parish values');
 
+  // Verification facts (migration 016, Part III.1/III.5): the facts
+  // table is authoritative; the priests.vf_* columns are its derived
+  // cache. Any drift between them, any assignment_current fact on
+  // life-only evidence, or any checked priest with no fact is a
+  // critical false-claim risk.
+  const factTotal = await q(`SELECT COUNT(*)::int AS n FROM verification_facts`);
+  const uncheckedFacts = await q(`SELECT p.id FROM priests p WHERE p.verification_status IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type <> 'assignment_historical') LIMIT 20`);
+  if (uncheckedFacts.length) add('db-verification-facts', 'critical', `${uncheckedFacts.length} checked priest(s) have no sweep-derived verification fact`, uncheckedFacts.map((r) => r.id));
+  const lifeOnlyAssign = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='assignment_current' AND status='current' AND evidence_class IN ('birthday_list','prayer_calendar','obituary','directory_2017','legacy_unspecified') LIMIT 20`);
+  if (lifeOnlyAssign.length) add('db-verification-facts', 'critical', `${lifeOnlyAssign.length} assignment_current fact(s) rest on life-only or unspecified evidence — the Aakula pattern inside the facts model`, lifeOnlyAssign.map((r) => r.priest_id));
+  const badAssign = await q(`SELECT f.priest_id FROM verification_facts f JOIN priests p ON p.id = f.priest_id WHERE f.fact_type='assignment_current' AND f.status='current' AND (p.verification_status <> 'verified' OR p.life_status <> 'active') LIMIT 20`);
+  if (badAssign.length) add('db-verification-facts', 'critical', `${badAssign.length} assignment_current fact(s) on priests who are not verified+active`, badAssign.map((r) => r.priest_id));
+  const cacheDrift = await q(`SELECT id FROM priests p WHERE p.vf_assignment_current <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current') OR p.vf_life_verified <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='life_status' AND f.status='current' AND f.evidence_class <> 'directory_2017') LIMIT 20`);
+  if (cacheDrift.length) add('db-verification-facts', 'critical', `${cacheDrift.length} priest(s) whose vf_* cache disagrees with verification_facts`, cacheDrift.map((r) => r.id));
+  if (!uncheckedFacts.length && !lifeOnlyAssign.length && !badAssign.length && !cacheDrift.length) pass('db-verification-facts', `${factTotal[0].n} verification facts; every checked priest has sweep facts; no assignment_current fact on life-only evidence; vf_* cache matches the facts exactly`);
+
+  // About statistics (Part III.5): every printed figure has ONE
+  // definition, recorded here; the live check below compares the
+  // printed page against these populations.
+  //   browse           = approved priests under ACTIVE_WHERE
+  //   checked          = approved, verification_status NOT NULL
+  //   verified_current = approved, vf_assignment_current AND the
+  //                      listing kind is a workplace kind (the
+  //                      assignment_current-fact population)
+  //   resolved         = checked AND life_status NOT NULL AND <> 'active'
+  //   unchecked        = browse population with verification_status NULL
+  //   neither          = checked - verified_current - resolved
+  //                      (order/office/section listings, unknown
+  //                      life-only checks, and active priests whose
+  //                      evidence does not support an assignment fact)
+  const about = await q(`SELECT
+    COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL)::int AS checked,
+    COUNT(*) FILTER (WHERE vf_assignment_current AND ${caseSql} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
+    COUNT(*) FILTER (WHERE (${ACTIVE_WHERE}) AND verification_status IS NULL)::int AS unchecked,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND NOT vf_assignment_current AND NOT (life_status IS NOT NULL AND life_status <> 'active'))::int AS neither
+    FROM priests WHERE status='approved'`);
+  const a = about[0];
+  if (a.checked !== a.verified_current + a.resolved + a.neither) add('db-about-stats', 'critical', `About populations do not reconcile: checked ${a.checked} != confirmed ${a.verified_current} + resolved ${a.resolved} + neither ${a.neither}`);
+  else pass('db-about-stats', `About definitions reconcile: browse ${a.browse}; checked ${a.checked} = confirmed-current ${a.verified_current} + resolved ${a.resolved} + neither ${a.neither}; unchecked-in-browse ${a.unchecked}`);
+
   return { kindOf };
 }
 
@@ -328,9 +370,34 @@ async function liveChecks(kindOf) {
   const dios = await q(`SELECT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= 100`);
   const dioCount = dios.filter((r) => !sectionCodes[r.diocese_code]).length;
   const states = await q(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= 1000) t`);
-  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT r.priest_id)::int AS rated FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state HAVING COUNT(DISTINCT p.id) >= 2 AND (COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`);
+  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT r.priest_id)::int AS rated FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state HAVING COUNT(DISTINCT p.id) >= 2 AND (COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`);
   const parishCount = parishGroups.filter((g) => kindOf(g.parish) === 'parish' && (g.n >= 3 || g.rated >= 1)).length;
   const expected = 12 + profiles[0].n + cities[0].n + dioCount + states[0].n + parishCount;
+  // About page: the printed figures must match the Part III.5
+  // definitions recomputed from the database (the page rounds with
+  // approx() to the nearest 100 for checked/confirmed/resolved/
+  // unchecked and prints browse exactly).
+  const aboutRows = await q(`SELECT
+    COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL)::int AS checked,
+    COUNT(*) FILTER (WHERE vf_assignment_current)::int AS verified_current,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
+    COUNT(*) FILTER (WHERE (${ACTIVE_WHERE}) AND verification_status IS NULL)::int AS unchecked
+    FROM priests WHERE status='approved'`);
+  const ab = aboutRows[0];
+  const approx = (n) => 'about ' + (Math.round(n / 100) * 100).toLocaleString('en-US');
+  const { text: aboutHtml } = await fetchText(`${BASE_URL}/about`);
+  const aboutExpect = [
+    [`currently lists ${ab.browse.toLocaleString('en-US')} priests`, 'browse'],
+    [`${approx(ab.checked).replace(/^a/, 'A')} profiles have been checked`, 'checked'],
+    [`${approx(ab.verified_current).replace(/^a/, 'A')} of those checks confirmed`, 'verified_current'],
+    [`${approx(ab.resolved).replace(/^a/, 'A')} checks resolved`, 'resolved'],
+    [`${approx(ab.unchecked)}, have not been checked yet`, 'unchecked'],
+  ];
+  const aboutMiss = aboutExpect.filter(([frag]) => !aboutHtml.includes(frag)).map(([, k]) => k);
+  if (aboutMiss.length) add('live-about-stats', 'critical', `About page does not print the defined figures for: ${aboutMiss.join(', ')} (db: browse ${ab.browse}, checked ${ab.checked}, confirmed ${ab.verified_current}, resolved ${ab.resolved}, unchecked ${ab.unchecked})`);
+  else pass('live-about-stats', `About page prints the defined populations (browse ${ab.browse}, checked ${ab.checked}, confirmed ${ab.verified_current}, resolved ${ab.resolved}, unchecked ${ab.unchecked})`);
+
   if (liveCount !== expected) add('live-sitemap', 'high', `sitemap carries ${liveCount} URLs; the database rules recompute ${expected} (12 static + ${profiles[0].n} profiles + ${cities[0].n} cities + ${dioCount} dioceses + ${states[0].n} states + ${parishCount} parishes)`);
   else pass('live-sitemap', `sitemap count ${liveCount} matches the recomputed composition exactly`);
 }
