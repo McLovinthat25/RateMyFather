@@ -78,3 +78,45 @@
 .suggest-sub{display:block;font-size:13px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .suggest-item:hover,.suggest-item.active{background:var(--surface-alt)}
 .suggest-all{font-weight:600;color:var(--accent)}
+
+/* Liturgical season accent (Dec 3, 2026). The server sets a
+   season-<key> class on <body> from lib/liturgical.js. The seasonal
+   color replaces the amber/gold ONLY in accent roles: primary action
+   buttons, star ratings, accent ticks/underlines, the glass strip's
+   amber panes, and the verse of the day accents. Burgundy headings,
+   body text, and the games are untouched. Gold values are the
+   pre-existing amber, so white seasons look as the site always has. */
+:root{--season-accent:#b28a2e;--season-accent-bright:#c9a44a;--season-on-accent:#2e2205}
+body.season-violet{--season-accent:#5b2a86;--season-accent-bright:#7440ab;--season-on-accent:#fff}
+body.season-rose{--season-accent:#a03d58;--season-accent-bright:#bc5a76;--season-on-accent:#fff}
+body.season-gold{--season-accent:#b28a2e;--season-accent-bright:#c9a44a;--season-on-accent:#2e2205}
+body.season-green{--season-accent:#1f6b3a;--season-accent-bright:#2c8a4c;--season-on-accent:#fff}
+body.season-red{--season-accent:#9e1b30;--season-accent-bright:#b92c42;--season-on-accent:#fff}
+@media (prefers-color-scheme:dark){
+:root{--season-accent:#d4af5e;--season-accent-bright:#c9a44a;--season-on-accent:#2e2205}
+body.season-violet{--season-accent:#a678e8;--season-accent-bright:#bd97f2;--season-on-accent:#1d1030}
+body.season-rose{--season-accent:#e08aa5;--season-accent-bright:#ebaabd;--season-on-accent:#33101d}
+body.season-gold{--season-accent:#d4af5e;--season-accent-bright:#c9a44a;--season-on-accent:#2e2205}
+body.season-green{--season-accent:#5cb87a;--season-accent-bright:#7cc793;--season-on-accent:#0e2415}
+body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-on-accent:#2b0d12}
+}
+.btn--gold{background:linear-gradient(180deg,var(--season-accent-bright),var(--season-accent));color:var(--season-on-accent)}
+.stars{color:var(--season-accent)}
+.dist-star{color:var(--season-accent)}
+.star-opt.filled .star-glyph{color:var(--season-accent)}
+.star-opt input:checked~.star-glyph{color:var(--season-accent)}
+.glass-strip span:nth-child(2n){background:var(--season-accent)}
+.verse-of-day .verse-ref{color:var(--season-accent)}
+.rule span{background:var(--season-accent)}
+.home-section h2::before,.place-section h2::before{background:var(--season-accent)}
+.season-line{display:flex;align-items:center}
+.season-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--season-accent);margin-right:8px}
+
+/* Mobile polish (Dec 3, 2026): on the review form the submit row is
+   sticky at the bottom of a phone screen, and the fixed chat pill
+   (z-index 50) floated directly over the right end of the full-width
+   submit button (the row is z-index 5). Lift the chat widget clear
+   of the sticky row on narrow screens wherever that row exists (it
+   exists only on the review form). Desktop and other pages are
+   unchanged: the row is only sticky under this media query. */
+@media (max-width:639px){body:has(.submit-row) #chat-widget{bottom:calc(88px + env(safe-area-inset-bottom,0px))}}

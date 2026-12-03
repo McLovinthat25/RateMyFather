@@ -17,6 +17,7 @@ const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
 const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions } = require('./lib/trivia');
+const { currentSeason } = require('./lib/liturgical');
 // Arcade trivia game pools: 30 questions per difficulty (Easy, Medium,
 // Hard). Embedded on the games page as window.RMF_TRIVIA_ARCADE, the
 // same pattern as the homepage daily trivia.
@@ -473,6 +474,21 @@ function atParishPlace(p) {
   if (parishEndsWithCity(p.parish, p.city)) return `at ${p.parish}${p.state ? `, ${p.state}` : ''}`;
   return `at ${p.parish}${p.city ? ` in ${p.city}, ${p.state}` : ''}`;
 }
+// "{parish}, {city}, {state}" for page titles, share text, and meta
+// descriptions, with the city dropped when the parish already ends
+// with it (the same duplication the assignment composers guard
+// against, on the surfaces that build the string from raw fields:
+// the parish landing page and the profile title/description).
+function parishPlaceLabel(parish, city, state) {
+  if (parishEndsWithCity(parish, city)) return state ? `${parish}, ${state}` : `${parish}`;
+  return [parish, city, state].filter(Boolean).join(', ');
+}
+// "{parish} in {city}, {state}" phrasing for descriptions and share
+// text; collapses to the label form when the parish ends with the city.
+function parishInPlaceLabel(parish, city, state) {
+  if (parishEndsWithCity(parish, city)) return parishPlaceLabel(parish, city, state);
+  return `${parish} in ${[city, state].filter(Boolean).join(', ')}`;
+}
 // Status notice from the Nov 8, 2026 verification sweep. Shown on a profile
 // (reachable by direct link) when the priest is not currently serving at
 // the listed parish, or has moved. Search and browse never list these
@@ -832,6 +848,10 @@ function layout(title, body, extraHead = '', opts = {}) {
   const nonce = (cspStore.getStore() || {}).nonce || '';
   const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
   const jsonLd = opts.jsonLd ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c')}</script>` : '';
+  // Liturgical season accent (Dec 3, 2026): the body class selects the
+  // seasonal value of --season-accent in style.css; the footer names
+  // the season so visitors can see why the accent is what it is.
+  const season = currentSeason();
   return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="${esc(description)}">
@@ -853,7 +873,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <link rel="stylesheet" href="/style.css">${extraHead}
   <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});</script>
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY"></script>
-  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
+  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
@@ -866,7 +886,8 @@ function layout(title, body, extraHead = '', opts = {}) {
   <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/owner/login">Owner moderation</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
-  <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p></footer>
+  <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
+  <p class="season-line"><span class="season-dot" aria-hidden="true"></span>Liturgical season: ${esc(season.label)}</p></footer>
   <div id="chat-widget"><button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">Ask <span class="chat-toggle-long">about a priest</span></button>
   <div id="chat-panel" hidden role="region" aria-label="Chat about a priest"><div id="chat-log"></div>
   <form id="chat-form"><input id="chat-input" name="message" placeholder="e.g. Who is rated for a quick Mass?" required>
@@ -1412,6 +1433,12 @@ app.get('/', async (req, res) => {
   // shrinkage ranking, same wording as before the redesign; the
   // section is omitted entirely when nobody is rated yet.
   let ratingsHtml = '';
+  // The top-rated query and the trivia-board query below are
+  // independent; run them concurrently instead of one after the other
+  // (performance pass, Dec 3, 2026). Each keeps its own try/catch and
+  // failure mode (section omitted / empty board), and both are
+  // awaited before anything reads their results.
+  const ratingsPromise = (async () => {
   try {
     const means = await globalMeans();
     const { rows } = await pool.query(
@@ -1430,6 +1457,7 @@ app.get('/', async (req, res) => {
     </section>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
+  })();
   // Daily trivia (the scored round) lives here (moved back Dec 1, 2026
   // at the owner's direction: it was in the way of the games on /games).
   // The full presentation — display name, speed-decayed points, the
@@ -1439,10 +1467,13 @@ app.get('/', async (req, res) => {
   // still reads hero, verse, ratings, then the round.
   const triviaRound = dailyTriviaQuestions();
   let triviaTop = [];
+  const triviaPromise = (async () => {
   try {
     const { rows: tt } = await pool.query(`SELECT name, points, correct, ms FROM trivia_daily_scores WHERE day=$1 ORDER BY points DESC, ms ASC LIMIT 5`, [triviaRound.date]);
     triviaTop = tt;
   } catch (e) { console.error('trivia board query failed', e.message); }
+  })();
+  await Promise.all([ratingsPromise, triviaPromise]);
   const triviaBest = triviaTop[0] || null;
   const triviaBestLine = triviaBest
     ? `Today's best: ${triviaBest.name} — ${triviaBest.points.toLocaleString()} points (${triviaBest.correct} of 3 right, ${Math.round(triviaBest.ms / 1000)} seconds).`
@@ -1624,7 +1655,10 @@ function massTimesUrl(p) {
   const parish = massTimesParish(p);
   const city = String(p.city || '').trim();
   const state = stateName(String(p.state || '').trim());
-  const term = [parish, city, state].filter(Boolean).join(', ');
+  // A parish value that already ends with the city ("Holy Family
+  // Parish, Pawtucket") would put the city in the term twice; the
+  // geocoder needs it once.
+  const term = [parish, parishEndsWithCity(parish, city) ? '' : city, state].filter(Boolean).join(', ');
   if (!term) return 'https://masstimes.org/';
   return 'https://masstimes.org/map?SearchQueryTerm=' + encodeURIComponent(term);
 }
@@ -1638,7 +1672,9 @@ function massTimesHtml(p) {
   const state = stateName(String(p.state || '').trim());
   const place = city && state ? `${city}, ${state}` : (state || city || '');
   const heading = parish ? `Find Mass times at ${parish}` : `Find Mass times near ${place || 'your area'}`;
-  const where = [parish, place].filter(Boolean).join(', ') || 'your area';
+  const where = parish && parishEndsWithCity(parish, city)
+    ? [parish, state].filter(Boolean).join(', ')
+    : ([parish, place].filter(Boolean).join(', ') || 'your area');
   return `<section class="mass-times-box card--ruled" aria-label="Mass times">
     <p class="eyebrow">Going to Mass</p>
     <h3>${esc(heading)}</h3>
@@ -2567,10 +2603,15 @@ app.get('/browse', async (req, res) => {
     const relP = relevance ? qualifyPriestFragment(relevance) : null;
     const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     try {
-      const frows = (await pool.query(fsql, params)).rows;
-      cards = frows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
+      // The page rows and the total count are independent queries;
+      // run them together (performance pass, Dec 3, 2026).
       const csql = `SELECT COUNT(*)::int AS n FROM (${fsql.replace(/ ORDER BY.*$/, '')}) t`;
-      totalCount = (await pool.query(csql, params)).rows[0].n;
+      const [frows, fcount] = await Promise.all([
+        pool.query(fsql, params).then((r) => r.rows),
+        pool.query(csql, params).then((r) => r.rows[0].n),
+      ]);
+      cards = frows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
+      totalCount = fcount;
     } catch (e) { console.error(e.message); }
   } else if (sort === 'top' || sort === 'most' || sort === 'recent') {
     // Rated-first orderings: a LEFT JOIN of per-priest approved-review
@@ -2584,9 +2625,14 @@ app.get('/browse', async (req, res) => {
         : '(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.latest DESC NULLS LAST, priests.name, priests.id';
     const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, MAX(created_at) AS latest, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${whereAll.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
+    // The total count does not depend on the page rows; start it now
+    // and collect it after (performance pass, Dec 3, 2026).
+    const countPromise = pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
+      .then((r) => { totalCount = r.rows[0].n; })
+      .catch((e) => { console.error(e.message); });
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
-    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
+    await countPromise;
   } else {
     let sql = sort === 'name'
       ? `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
@@ -2594,10 +2640,15 @@ app.get('/browse', async (req, res) => {
         ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY relevance DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
         : `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
+    // The total count does not depend on the page rows or their stats;
+    // start it now and collect it after (performance pass, Dec 3, 2026).
+    const countPromise = pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
+      .then((r) => { totalCount = r.rows[0].n; })
+      .catch((e) => { console.error(e.message); });
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
     cards = rows.map((p) => ({ p, st: stats[p.id] }));
-    try { totalCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)).rows[0].n; } catch (e) { console.error(e.message); }
+    await countPromise;
   }
   // A search that matches nobody is a dead end unless it offers the
   // closest real names. Candidates come from the longest search word's
@@ -3073,12 +3124,64 @@ app.get('/priest/:id', async (req, res) => {
   // in the database for the record; only the page stops being served.
   // Retired priests are unaffected: their profiles still load.
   if (p.life_status === 'deceased') return sendErrorPage(res, 404, notFoundPage());
-  const stats = await statsFor([p.id]);
+  // Everything after the priest row itself is independent of the
+  // other pieces — the review stats, the review list, the church
+  // average, the breadcrumb city count, the related priests, the
+  // parish-page check, and any published responses all key off the
+  // priest row alone — so they run concurrently instead of as a chain
+  // of sequential round trips (performance pass, Dec 3, 2026; this
+  // route previously made up to nine awaits in a row). The pieces
+  // that had their own try/catch keep it, with the same failure mode
+  // (that block is simply not rendered); the pieces that had none
+  // still fail the request exactly as before.
+  const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
+  const [stats, revs, church, cityCount, rel, parishInfo, responses] = await Promise.all([
+    statsFor([p.id]),
+    pool.query(`SELECT id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows),
+    // Church beauty is a separate average over the BUILDING only. It
+    // never enters the priest's score, and it has its own review count.
+    pool.query(`SELECT COUNT(*)::int AS n, AVG(church_beauty) AS avg FROM reviews WHERE priest_id=$1 AND status='approved' AND church_beauty IS NOT NULL`, [p.id]).then((r) => r.rows[0]),
+    (p.city && p.state)
+      ? pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2`, [p.state, p.city]).then((r) => r.rows[0].n)
+      : Promise.resolve(null),
+    // Related priests (Workstream 1.1 fix): every tier is gated on the
+    // priest's own state, so a same-name parish in another state can
+    // never appear. Tier 0 is genuine parish identity — parish string
+    // AND city AND state, the same key the parish landing pages use.
+    // Tier 1 is the same city + state. Tier 2 is the same diocese code
+    // within the same state (several diocese_code values are religious-
+    // order or section codes spanning many states, so the code alone
+    // is not geography). The old tier 0 matched the parish-name string
+    // alone, which put same-name parishes from other states ahead of
+    // genuinely nearby priests on about half of all profiles. When no
+    // tier yields anyone, the block does not render at all — an empty
+    // section is correct, filler from another state is not.
+    (async () => {
+      try {
+        return (await pool.query(
+          `SELECT p2.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
+              CASE WHEN $2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4 THEN 0
+                   WHEN $3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4 THEN 1
+                   ELSE 2 END AS tier
+       FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved'
+       WHERE p2.status='approved' AND (COALESCE(p2.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p2.parish IS DISTINCT FROM 'Retired' AND p2.parish IS DISTINCT FROM 'Laicized' AND p2.parish IS DISTINCT FROM 'Suspended' AND p2.parish IS DISTINCT FROM 'Leave of Absence') OR p2.life_status = 'active'))
+         AND p2.id <> $1
+         AND (($2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4)
+              OR ($3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4)
+              OR ($5 <> '' AND $4 <> '' AND p2.diocese_code = $5 AND p2.state = $4))
+       GROUP BY p2.id ORDER BY tier, (COUNT(r.id) > 0) DESC, p2.name LIMIT 6`,
+          [p.id, parishKey, p.city || '', p.state || '', p.diocese_code || ''])).rows;
+      } catch (e) { console.error('related priests failed', e.message); return null; }
+    })(),
+    (parishKey && p.city && p.state)
+      ? (async () => { try { return await parishPageInfo(parishKey, p.city, p.state); } catch (e) { console.error('profile parish link failed', e.message); return null; } })()
+      : Promise.resolve(null),
+    (async () => {
+      try { return (await pool.query(`SELECT body, created_at FROM priest_responses WHERE priest_id=$1 ORDER BY created_at`, [p.id])).rows; }
+      catch (e) { console.error('priest responses failed', e.message); return null; }
+    })(),
+  ]);
   const st = stats[p.id];
-  const revs = (await pool.query(`SELECT id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' ORDER BY created_at DESC LIMIT 50`, [p.id])).rows;
-  // Church beauty is a separate average over the BUILDING only. It never
-  // enters the priest's score, and it has its own review count.
-  const church = (await pool.query(`SELECT COUNT(*)::int AS n, AVG(church_beauty) AS avg FROM reviews WHERE priest_id=$1 AND status='approved' AND church_beauty IS NOT NULL`, [p.id])).rows[0];
   const reviewHtml = revs.length ? revs.map((r) => {
     const ravg = (Number(r.homily) + Number(r.likability)) / 2;
     const date = r.created_at ? new Date(r.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
@@ -3150,8 +3253,7 @@ app.get('/priest/:id', async (req, res) => {
   // when the city qualifies for one, otherwise to the browse view.
   let cityCrumbHref = null;
   if (p.city && p.state) {
-    const cn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2`, [p.state, p.city])).rows[0].n;
-    cityCrumbHref = cn >= CITY_PAGE_MIN ? cityLandingPath(p.state, p.city) : `/browse?state=${encodeURIComponent(p.state)}&city=${encodeURIComponent(p.city)}`;
+    cityCrumbHref = cityCount >= CITY_PAGE_MIN ? cityLandingPath(p.state, p.city) : `/browse?state=${encodeURIComponent(p.state)}&city=${encodeURIComponent(p.city)}`;
   }
   const crumbs = [{ label: 'Home', href: '/' }];
   if (p.state) crumbs.push({ label: p.state, href: `/browse?state=${encodeURIComponent(p.state)}` });
@@ -3159,40 +3261,9 @@ app.get('/priest/:id', async (req, res) => {
   crumbs.push({ label: p.name });
   const breadcrumbs = breadcrumbsHtml(crumbs);
   let relatedHtml = '';
-  try {
-    const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
-    // Related priests (Workstream 1.1 fix): every tier is gated on the
-    // priest's own state, so a same-name parish in another state can
-    // never appear. Tier 0 is genuine parish identity — parish string
-    // AND city AND state, the same key the parish landing pages use.
-    // Tier 1 is the same city + state. Tier 2 is the same diocese code
-    // within the same state (several diocese_code values are religious-
-    // order or section codes spanning many states, so the code alone is
-    // not geography). The old tier 0 matched the parish-name string
-    // alone, which put same-name parishes from other states ahead of
-    // genuinely nearby priests on about half of all profiles. When no
-    // tier yields anyone, the block does not render at all — an empty
-    // section is correct, filler from another state is not.
-    const rel = (await pool.query(
-      `SELECT p2.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
-              CASE WHEN $2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4 THEN 0
-                   WHEN $3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4 THEN 1
-                   ELSE 2 END AS tier
-       FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved'
-       WHERE p2.status='approved' AND (COALESCE(p2.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p2.parish IS DISTINCT FROM 'Retired' AND p2.parish IS DISTINCT FROM 'Laicized' AND p2.parish IS DISTINCT FROM 'Suspended' AND p2.parish IS DISTINCT FROM 'Leave of Absence') OR p2.life_status = 'active'))
-         AND p2.id <> $1
-         AND (($2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4)
-              OR ($3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4)
-              OR ($5 <> '' AND $4 <> '' AND p2.diocese_code = $5 AND p2.state = $4))
-       GROUP BY p2.id ORDER BY tier, (COUNT(r.id) > 0) DESC, p2.name LIMIT 6`,
-      [p.id, parishKey, p.city || '', p.state || '', p.diocese_code || ''])).rows;
+  if (rel) {
     let parishLinkHtml = '';
-    if (parishKey && p.city && p.state) {
-      try {
-        const info = await parishPageInfo(parishKey, p.city, p.state);
-        if (info) parishLinkHtml = `<p class="small"><a href="${parishLandingPath(p.state, p.city, parishKey)}">See every priest listed at ${esc(parishKey)}</a> &middot; ${info.n} listed, ${info.rated} rated.</p>`;
-      } catch (e) { console.error('profile parish link failed', e.message); }
-    }
+    if (parishInfo) parishLinkHtml = `<p class="small"><a href="${parishLandingPath(p.state, p.city, parishKey)}">See every priest listed at ${esc(parishKey)}</a> &middot; ${parishInfo.n} listed, ${parishInfo.rated} rated.</p>`;
     if (rel.length) {
       // The heading may claim "at this parish" only when the parish
       // tier actually contributed someone; a block of city or diocese
@@ -3207,12 +3278,10 @@ app.get('/priest/:id', async (req, res) => {
     <div class="cards">${rel.map((q) => priestCard(q, q)).join('')}</div>
   </section>`;
     }
-  } catch (e) { console.error('related priests failed', e.message); }
+  }
   let responsesHtml = '';
-  try {
-    const responses = (await pool.query(`SELECT body, created_at FROM priest_responses WHERE priest_id=$1 ORDER BY created_at`, [p.id])).rows;
-    if (responses.length) {
-      responsesHtml = `<section class="response-block">
+  if (responses && responses.length) {
+    responsesHtml = `<section class="response-block">
     <div class="section-head">
       <p class="eyebrow">Right of reply</p>
       <h2>Response from the priest or parish</h2>
@@ -3220,19 +3289,18 @@ app.get('/priest/:id', async (req, res) => {
     </div>
     ${responses.map((r) => `<blockquote class="priest-response">${esc(r.body)}</blockquote><p class="small">Published ${new Date(r.created_at).toISOString().slice(0, 10)}</p>`).join('')}
   </section>`;
-    }
-  } catch (e) { console.error('priest responses failed', e.message); }
+  }
   // Per-profile SEO (audit item 5): the title carries the parish and
   // place context, the description reflects whether the priest is rated,
   // and rated profiles carry Person + aggregateRating structured data
   // (never for unrated profiles, and church beauty never appears in it).
   const profilePlace = [p.city, p.state].filter(Boolean).join(', ');
   const profileTitle = !p.user_added && assignmentKind(p) === 'parish' && p.parish
-    ? `${p.name} — ${p.parish}${profilePlace ? `, ${profilePlace}` : ''}`
+    ? `${p.name} — ${parishPlaceLabel(p.parish, p.city, p.state)}`
     : (profilePlace ? `${p.name} — ${profilePlace}` : p.name);
   const profileDesc = st && st.n
     ? `${p.name} is rated ${overallAvg(st).toFixed(1)} out of 5 from ${st.n} approved review${st.n === 1 ? '' : 's'} on RateMyFather (homily ${Number(st.homily).toFixed(1)}, likability ${Number(st.likability).toFixed(1)}, pace of Mass ${Number(st.pace).toFixed(1)}). Read the reviews or add your own.`
-    : `Ratings and reviews for ${p.name}${p.parish && assignmentKind(p) === 'parish' ? ` of ${p.parish}` : ''}${profilePlace ? ` in ${profilePlace}` : ''} on RateMyFather. No reviews yet — be the first to rate him from the pews.`;
+    : `Ratings and reviews for ${p.name}${p.parish && assignmentKind(p) === 'parish' ? ` of ${parishInPlaceLabel(p.parish, p.city, p.state)}` : (profilePlace ? ` in ${profilePlace}` : '')} on RateMyFather. No reviews yet — be the first to rate him from the pews.`;
   // Thin-profile indexation rule (canonical-integrity pass): a profile
   // with no approved reviews, no sweep verification, and no city on
   // record carries nothing a searcher can act on, so it is kept out of
@@ -3642,32 +3710,45 @@ app.get('/place/:state/:city', async (req, res) => {
   }
   const city = match.city;
   const means = await globalMeans();
-  const stats = (await pool.query(
-    `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
+  // Once the city is known, the page's six queries are independent of
+  // each other; run them concurrently instead of in sequence
+  // (performance pass, Dec 3, 2026). The parish-groups query keeps its
+  // own try/catch and failure mode (headings simply go unlinked).
+  const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
+    pool.query(
+      `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
             COUNT(*) FILTER (WHERE p.verification_status='verified' AND p.life_status='active' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city])).rows[0];
-  const top = await landingTopRated('p.state=$1 AND p.city=$2', [state, city], means);
-  const list = (await pool.query(
-    `SELECT id, name, parish FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY parish NULLS LAST, name LIMIT 5000`, [state, city])).rows;
-  const byParish = new Map();
-  for (const r of list) { const k = r.parish || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
-  // Parish headings link to the parish page where the parish clears
-  // the parish gate (the same rule the route and sitemap use).
-  const parishInfos = new Map();
-  try {
-    const groups = (await pool.query(
-      `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
+    landingTopRated('p.state=$1 AND p.city=$2', [state, city], means),
+    pool.query(
+      `SELECT id, name, parish FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
+    (async () => {
+      try {
+        return (await pool.query(
+          `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
               COUNT(DISTINCT p.id) FILTER (WHERE p.verification_status='verified' AND p.life_status='active')::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 AND p.parish IS NOT NULL AND p.parish <> ''
        GROUP BY p.parish`, [state, city])).rows;
-    for (const g of groups) {
+      } catch (e) { console.error('city parish links failed', e.message); return null; }
+    })(),
+    pool.query(
+      `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 3`, [state, city]).then((r) => r.rows),
+    pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state]).then((r) => r.rows[0].n),
+  ]);
+  const byParish = new Map();
+  for (const r of list) { const k = r.parish || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
+  // Parish headings link to the parish page where the parish clears
+  // the parish gate (the same rule the route and sitemap use).
+  const parishInfos = new Map();
+  if (parishGroups) {
+    for (const g of parishGroups) {
       if (assignmentKind(g) === 'parish' && g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1)) parishInfos.set(g.parish, g);
     }
-  } catch (e) { console.error('city parish links failed', e.message); }
+  }
   // Every row also carries a direct Rate link (growth pass B,
   // Dec 2, 2026): parish pages have had a per-priest rate path since
   // Dec 1, but the city and diocese lists were name-only walls, so a
@@ -3677,13 +3758,10 @@ app.get('/place/:state/:city', async (req, res) => {
   // INACTIVE_LIFE_SET status the review form refuses.
   const listHtml = [...byParish.entries()].map(([parish, rs]) =>
     `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a> &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
-  const dioRows = (await pool.query(
-    `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 3`, [state, city])).rows;
   const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
-  const stateCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n;
   const cityCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` }, { label: `${city}, ${state}` }];
   // Landing-page structured data (Part 1 batch, Dec 1, 2026): a
   // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
@@ -3865,19 +3943,21 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     { label: `${city}, ${state}`, href: cityMatch.n >= CITY_PAGE_MIN ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
     { label: parish },
   ];
+  const parishLabel = parishPlaceLabel(parish, city, state);
+  const parishInLabel = parishInPlaceLabel(parish, city, state);
   const parishLd = [
     breadcrumbLd(parishCrumbs, parishLandingPath(state, city, parish)),
     {
-      '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests at ${parish}, ${city}, ${state}`,
+      '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests at ${parishLabel}`,
       itemListElement: priests.map((q, i) => ({ '@type': 'ListItem', position: i + 1, name: q.name, url: `${SITE_URL}/priest/${q.id}` })),
     },
   ];
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(parish)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
-  res.send(page(`${parish}, ${city}, ${state}`, `
+  res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
     <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
     <p class="lede">${esc(city)}, ${esc(state)}. ${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.</p>
-    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parish} in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `${parish}, ${city}, ${state}` })}</p></div>
+    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p></div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml}</ul></section>
     ${massTimesHtml({ parish, city, state })}
@@ -3885,7 +3965,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     canonical: parishLandingPath(state, city, parish),
     jsonLd: parishLd,
     noindex: info.indexable ? undefined : true,
-    description: `${info.n} Catholic priests listed at ${parish} in ${city}, ${state} on RateMyFather, with ratings and reviews from the pews where they exist. ${info.rated} rated, ${info.vc} with a verified current assignment.`,
+    description: `${info.n} Catholic priests listed at ${parishInLabel} on RateMyFather, with ratings and reviews from the pews where they exist. ${info.rated} rated, ${info.vc} with a verified current assignment.`,
   }));
 });
 
@@ -4251,9 +4331,23 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       pPhrase = pPhrase.split(' ').filter((w) => !CHAT_SCAFFOLD.has(w) && !['parish', 'church', 'mission', 'cathedral', 'basilica', 'shrine', 'chapel'].includes(w)).map(searchNormWord).join(' ').trim();
       if (pPhrase.length >= 4) {
         async function parishQuery(phrase, sc) {
-          const params = [`%${searchLikeEscape(phrase)}%`];
-          let where = `p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND ${searchNormField('p.parish')} ILIKE $1`;
-          if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $2 AND p.state = $3`; }
+          // Word-wise AND matching, not one contiguous substring: the
+          // phrase has already had question-scaffold words stripped
+          // ("the" among them), so "Christ the King" arrives here as
+          // "christ king", and a single ILIKE '%christ king%' can
+          // never match the stored "Christ the King Parish, Daphne" —
+          // the Daphne failure. Requiring every remaining word to
+          // appear somewhere in the parish name matches both shapes;
+          // it is stricter than an OR (every word must be present),
+          // and for a one-word phrase it is exactly the old query.
+          const words = phrase.split(' ').filter(Boolean);
+          const params = [];
+          const conds = words.map((w) => {
+            params.push(`%${searchLikeEscape(w)}%`);
+            return `${searchNormField('p.parish')} ILIKE $${params.length}`;
+          });
+          let where = `p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND ${conds.join(' AND ')}`;
+          if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $${params.length - 1} AND p.state = $${params.length}`; }
           return (await pool.query(
             `SELECT p.* FROM priests p WHERE ${where} ORDER BY (p.life_status = 'active' AND p.verification_status = 'verified') DESC, p.name LIMIT 25`, params)).rows;
         }
