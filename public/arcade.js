@@ -2915,36 +2915,6 @@
     };
   }
 
-  // ================= Flee the Sins =================
-  // Seven sins chase you. Halos are +25, worth 5 more after every bell.
-  // Grace-dash on Space. The confession bell rings every 60 seconds and
-  // drives the sins back.
-  // The demo gives the seven sins distinct hunts rather than one shared
-  // beeline: Wrath and Lust chase directly, Pride cuts ahead of where you
-  // are going, Envy flanks to your side, Sloth plods straight at you.
-  // Greed and Gluttony do not hunt at all: they drift slowly around the
-  // edge of the sanctuary on patrol, dangerous only if you blunder into
-  // them. That leaves five real hunters instead of seven converging at
-  // once, and they are all well slower than you (you move at 200, the
-  // fastest sin at 52), so a player who keeps moving and reads the field
-  // can stay ahead of the pack. The sins also start slow: a short warmup
-  // (6 seconds on Medium) at a third of their speed, so a player who needs
-  // a beat to read the field is not dead before they have moved.
-  // Patrollers walk this loop around the sanctuary edge: four waypoints
-  // near the corners, in order, so two patrollers on different offsets
-  // never stack on each other.
-  var FLEE_FEATURE_SHIELD = true; // Feature (flagged): halos earn a
-  // guardian halo that turns one catch aside, so daring halo runs
-  // build their own safety net instead of only adding points. Each
-  // new shield costs more halos than the last (5, then 10, then 15),
-  // so the safety net stays earned late in a run instead of permanent.
-  var FLEE_PATROL = [[40, 40], [440, 40], [440, 280], [40, 280]];
-  var FLEE_SINS = [
-    { name: 'Pride', speed: 44, color: '#5b2a4a', hunt: 'lead' }, { name: 'Greed', speed: 52, color: '#b28a2e', hunt: 'patrol' },
-    { name: 'Lust', speed: 44, color: '#b8452a', hunt: 'chase' }, { name: 'Envy', speed: 44, color: '#2e5e4e', hunt: 'flank' },
-    { name: 'Gluttony', speed: 44, color: '#8a6d3b', hunt: 'patrol' }, { name: 'Wrath', speed: 48, color: '#6e1a26', hunt: 'chase' },
-    { name: 'Sloth', speed: 32, color: '#6f6259', hunt: 'chase' },
-  ];
   function mountCross(parent, onBack) {
     var api = createStage(parent, { title: 'Father\u2019s Crossing', onBack: onBack });
     var LANE_Y = [258, 226, 194, 162, 130];
