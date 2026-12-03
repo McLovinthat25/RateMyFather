@@ -390,6 +390,22 @@ function assignmentKind(p) {
   if (KIND_RES.order.test(raw)) return 'order';
   return 'parish';
 }
+// Retired-section listings (owner decision, Dec 3, 2026): a verified
+// profile still marked active whose stored listing is the 2017
+// directory's "Retired" section heading, with no city or state on
+// record, carries no locatable assignment a searcher can act on. It
+// joins the thin-profile indexation rule (profile route + buildSitemap
+// both apply this): noindex and out of the sitemap, even though it is
+// verified. The profile itself stays live, reachable, and honestly
+// labelled ("2017 directory section: Retired"). This is the population
+// the integrity battery tracks as the guarded Retired class (38 rows
+// when decided). buildSitemap carries the SQL mirror of this test.
+function isRetiredSectionListing(p) {
+  return !!p && p.life_status === 'active'
+    && String(p.parish || '').trim() === 'Retired'
+    && !(p.city && String(p.city).trim())
+    && !(p.state && String(p.state).trim());
+}
 // SQL mirror of assignmentKind() over a parish column expression,
 // used by the browse listing-type and assignment filters. Postgres
 // ARE spells a word boundary \y where JS uses \b, and apostrophes
@@ -3351,7 +3367,11 @@ app.get('/priest/:id', async (req, res) => {
   // the index and out of the sitemap (buildSitemap applies the same
   // rule). Every other profile — rated, verified, or located — stays
   // indexable. The page itself still works normally for direct visits.
-  const profileNoindex = !(st && st.n > 0) && p.verification_status !== 'verified' && !p.city;
+  // Owner extension, Dec 3, 2026: a verified Retired-section listing
+  // with no city or state (isRetiredSectionListing) is thin for the
+  // same reason and joins the rule despite being verified.
+  const profileNoindex = !(st && st.n > 0) && !p.city
+    && (p.verification_status !== 'verified' || isRetiredSectionListing(p));
   // Structured data (audit item 5; Part 1 batch, Dec 1, 2026): every
   // profile carries the Person entity built only from stored facts
   // (name, city/state, and the parish as affiliation when the listing
@@ -4083,8 +4103,11 @@ async function buildSitemap() {
     '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/add-priest'];
   // Same thin-profile rule as the profile pages: profiles with no
   // approved reviews, no sweep verification, and no city are noindex
-  // and stay out of the sitemap.
-  const { rows } = await pool.query(`SELECT p.id FROM priests p WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND NOT (p.verification_status IS DISTINCT FROM 'verified' AND (p.city IS NULL OR btrim(p.city) = '') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved')) ORDER BY p.id`);
+  // and stay out of the sitemap. The second OR branch is the SQL
+  // mirror of isRetiredSectionListing (owner decision, Dec 3, 2026):
+  // verified, still-active "Retired"-section listings with no city
+  // or state are thin as well.
+  const { rows } = await pool.query(`SELECT p.id FROM priests p WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND NOT ((p.city IS NULL OR btrim(p.city) = '') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AND (p.verification_status IS DISTINCT FROM 'verified' OR (p.life_status = 'active' AND btrim(COALESCE(p.parish, '')) = 'Retired' AND (p.state IS NULL OR btrim(p.state) = '')))) ORDER BY p.id`);
   const lines = paths.map((u) => `  <url><loc>${SITE_URL}${u}</loc></url>`);
   try {
     const landing = await landingPaths();
