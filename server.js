@@ -2920,6 +2920,14 @@ app.get('/browse', async (req, res) => {
     else if (region && (REGIONS[region] || region === 'Other listings')) browseCanonical = `/browse?region=${encodeURIComponent(region)}`;
     else if (!zip) browseCanonical = '/browse';
   }
+  // Zero-result searches (Phase 9, Dec 3, 2026): store the term alone
+  // (no source token, nothing that identifies the searcher) so missing
+  // listings are visible server-side, not only in GA4. Fire-and-forget:
+  // a logging failure must never break the search page.
+  if (q && totalCount === 0) {
+    pool.query(`INSERT INTO search_misses (term) VALUES ($1)`, [q.slice(0, 200)])
+      .catch((e) => console.error('search miss log failed', e.message));
+  }
   const browseMeta = {
     gaEvent: q ? 'search' : undefined,
     gaCount: q ? totalCount : undefined,
@@ -4155,6 +4163,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
+  <li><strong>Search misses:</strong> when a directory search returns no results, the search text is stored on its own, with no source token and nothing that identifies the searcher, so the owner can see which priests, parishes, or places people looked for and did not find.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
