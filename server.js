@@ -1844,7 +1844,7 @@ app.get('/api/search/suggest', async (req, res) => {
 // is collected or stored: the parish name, city, state and the score are
 // all that is kept. A player who never sets a home parish plays exactly
 // as before, and scores are never submitted.
-const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'flee', 'cross', 'pastor', 'defence', 'pilgrim', 'trivia'];
+const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'flee', 'cross', 'pastor', 'defence', 'pilgrim', 'procession', 'rose', 'trivia'];
 function parishKey(parish, city, state) {
   return [parish, city, state].map((s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()).join('|');
 }
@@ -2128,13 +2128,13 @@ app.get('/games', async (req, res) => {
   <div class="section-head">
   <p class="eyebrow">Play</p>
   <h1>Games</h1>
-  <p class="lede">Ten short, reverent games for the pews.</p>
+  <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
   <section class="home-section">
   <div class="section-head">
   <p class="eyebrow">The arcade</p>
-  <h2>Ten little games</h2>
-  <p class="lede">The arcade shelf, with a leaderboard for every game. The scored daily round lives on the home page.</p>
+  <h2>Twelve games for the Twelve Apostles</h2>
+  <p class="lede">Twelve games on the shelf, one for each of the Twelve, with a leaderboard for every game. No apostles were consulted on the scoring. The scored daily round lives on the home page.</p>
   </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
@@ -2159,7 +2159,7 @@ app.get('/games', async (req, res) => {
   <p class="lede">The games are the warm-up act; the directory is the point. Every priest in it can be rated by the people in his pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
   <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a href="/how">How ratings work</a></p>
   </div>
-  </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: short, reverent games for the pews, with a leaderboard for every game.' }));
+  </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: twelve games for the Twelve Apostles, with a leaderboard for every game.' }));
 });
 
 // Saved priests: the list lives in the visitor's own browser (localStorage),

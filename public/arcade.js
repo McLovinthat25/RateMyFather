@@ -1,4 +1,4 @@
-// RateMyFather Arcade: ten games, vanilla canvas JS. Best scores live only in
+// RateMyFather Arcade: twelve games, vanilla canvas JS. Best scores live only in
 // the visitor's browser (localStorage). Games never auto-play: every game starts
 // on a start overlay and waits for a tap or click.
 (function () {
@@ -367,7 +367,9 @@
     { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
     { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
     { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
-    { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'One stick figure, one calling. Pray, study, serve and work, and rise from seminarian to bishop, one day at a time.', verdict: 'Best for dreamers.', how: 'Press 1 to 4 to choose a place each day, or click one: chapel, library, parish hall or town. Space or Enter rests and ends the day. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides.', howTouch: 'Tap a place each day: chapel, library, parish hall or town. Tap Rest to end the day. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides.', mount: mountPilgrim },
+    { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'Walk the long road to the shrine before the feast day. Mind his food, his strength and his purse, and answer the road\u2019s choices as they come.', verdict: 'Best for a long walk.', how: 'Press 1 to 3 to choose each day\u2019s work, or click: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Space camps for the night. The road remembers what he did early, and the mountain pass is where it settles its accounts.', howTouch: 'Tap each day\u2019s work: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Camp or take an inn at night. The road remembers what he did early.', mount: mountPilgrim },
+    { id: 'procession', title: 'The Long Procession', blurb: 'Lead the candle-bearer through the dark nave and gather the candles. Every one lit adds a follower to the line, and the line itself is the danger.', verdict: 'Best for route planners.', how: 'Arrows or WASD to steer, or swipe the field. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows. Never cross your own line.', howTouch: 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. Never cross your own line.', mount: mountProcession },
+    { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
   ];
 
   // ---- arcade shelf ----
@@ -456,7 +458,7 @@
   // Top parishes across the country, per game. The player's home parish
   // row is marked when it is on the board.
   var currentBoardGame = 'rungun';
-  var BOARD_GAME_LABELS = { rungun: 'Parish Bowl', stack: 'Blocks', maze: 'Candle Maze', steeple: 'Steeple Stack', dash: 'Sanctuary Dash', flee: 'Flee the Sins', cross: 'Crossing', pastor: 'Parish Pastor', defence: 'Defence', pilgrim: 'Pilgrim', trivia: 'Trivia' };
+  var BOARD_GAME_LABELS = { rungun: 'Parish Bowl', stack: 'Blocks', maze: 'Candle Maze', steeple: 'Steeple Stack', dash: 'Sanctuary Dash', flee: 'Flee the Sins', cross: 'Crossing', pastor: 'Parish Pastor', defence: 'Defence', pilgrim: 'Pilgrim', procession: 'Procession', rose: 'Rose Window', trivia: 'Trivia' };
   function leaderboardPanel() {
     var panel = el('div', 'game-card');
     panel.style.marginTop = '14px';
@@ -530,7 +532,7 @@
     var head = el('div', 'arcade-head');
     head.appendChild(el('h2', '', 'The Arcade'));
     var countWords = { 10: 'Ten', 11: 'Eleven', 12: 'Twelve' };
-    head.appendChild(el('p', 'small', (countWords[ARCADE_GAMES.length] || ARCADE_GAMES.length) + ' little games. Best scores live only in your browser.'));
+    head.appendChild(el('p', 'small', (countWords[ARCADE_GAMES.length] || ARCADE_GAMES.length) + ' games, for the Twelve Apostles. Best scores live only in your browser.'));
     var tools = el('div', 'arcade-tools');
     var surprise = el('button', 'press', 'Surprise me'); surprise.type = 'button';
     surprise.addEventListener('click', function () {
@@ -6455,61 +6457,101 @@
   }
 
   // ================= The Pilgrim Path =================
-  // A stick-figure life in the Church, one day at a time. Each day the
-  // pilgrim spends his energy at four places — the chapel, the library,
-  // the parish hall and the town — and the stats he gathers there carry
-  // him up the ranks: Seminarian, Deacon, Parish Priest, Pastor,
-  // Monsignor, Bishop. No single stat is enough on its own: every rank
-  // asks for a mix, every stat unlocks its own perk, and the actions
-  // themselves grow up as he does (Pray becomes a Day of Retreat, Serve
-  // becomes running the food bank), so grinding one button in one place
-  // cannot carry him to the mitre. Rest ends the day: a little upkeep,
-  // a fresh morning, and now and then the world knocks first — a
-  // visitor, a request, a gift — remembering what he has been doing.
-  var PILGRIM_RANKS = ['Seminarian', 'Deacon', 'Parish Priest', 'Pastor', 'Monsignor', 'Bishop'];
-  // What each promotion asks for, before the difficulty offset.
-  var PILGRIM_REQS = [
-    null,
-    { faith: 20 },
-    { faith: 35, wisdom: 25 },
-    { faith: 45, charity: 40, wisdom: 35 },
-    { faith: 55, wisdom: 55, charity: 55 },
-    { faith: 70, wisdom: 70, charity: 70, rep: 30 }
-  ];
-  // The parish's gift at each promotion, in coins: rising costs a little.
-  var PILGRIM_FEES = [0, 0, 10, 15, 20, 25];
-  // Crossroads mornings (Dec 2026): from the third day, some mornings
-  // open with a choice that cannot be walked past — two honest options
-  // with real trade-offs, answered before the day can begin. They exist
-  // because the road used to reward the efficient and the random almost
-  // alike: the four places always pay, so only the mornings could make
-  // judgement itself worth points. d holds the deltas; energy and coins
-  // are clamped to what he has.
-  var PILGRIM_CROSSROADS = [
-    { title: 'The stranger at the gate', text: 'A traveller at the gate asks for money for the road — or a bed for the night, if the house can spare one. The purse is not heavy, and the day has not begun.',
+  // The long road to the shrine, one day at a time. The pilgrim walks
+  // five stages of road — village, river, forest, the mountain pass,
+  // and the shrine steps — and must arrive before the feast day, with
+  // a hard stop a few days after it. Every day he spends his energy
+  // walking, praying, working or buying supplies; every night he eats
+  // from his pack and sleeps at an inn or under the sky. Food, energy,
+  // coins, faith and health all pull against each other: walking hungry
+  // costs health, the pass costs more of everything, and coins spent on
+  // bread cannot be given away — but the road remembers. A kindness
+  // done on the village road (a widow helped, a ferryman befriended, a
+  // stranger fed, a dog given supper) walks back to meet him in the
+  // pass, where help is dearest. The ending grades the whole journey:
+  // when he arrived, in what shape, how deep his faith ran, and how
+  // open his hand was on the way.
+  var PILGRIM_STAGES = ['The Village Road', 'The River Crossing', 'The Long Forest', 'The Mountain Pass', 'The Shrine Steps'];
+  // Stage boundaries as fractions of the whole road.
+  var PILGRIM_STAGE_CUTS = [0, 0.18, 0.38, 0.58, 0.82, 1];
+  // Markets (bread, salt meat, and in the later shops a warm cloak)
+  // trade on the village road, in the ferry town, and at the toll
+  // keeper's store below the pass. The forest and the steps have none.
+  var PILGRIM_MARKETS = [true, true, false, true, false];
+  function pilgrimStageOf(leagues, total) {
+    var f = total > 0 ? leagues / total : 0;
+    for (var i = PILGRIM_STAGE_CUTS.length - 2; i >= 0; i--) if (f >= PILGRIM_STAGE_CUTS[i]) return i;
+    return 0;
+  }
+  // Morning events. `when` gates an event by stage and by what the
+  // road remembers; `once` events fire a single time per walk. Options
+  // carry deltas in d (coins, food, energy, faith, health, leagues,
+  // alms) and flags in set; the road reads those flags later — that is
+  // the whole point of them.
+  var PILGRIM_EVENTS = [
+    { id: 'widow', once: true, title: 'The widow\u2019s cart', when: function (s) { return s.stage <= 1; },
+      text: 'An old widow\u2019s cart has shed a wheel in the mud at the roadside, her winter wood loaded high. She is trying to lift it herself, and failing, and not asking anyone for anything.',
       options: [
-        { label: 'Give him coins for the road', result: 'He grips the coins like a rope thrown to him, and blesses the house by name.', d: { coins: -8, charity: 3, rep: 1 } },
-        { label: 'The house is full — send him on', result: 'He nods like he expected it, and walks on into the road. The gate feels colder afterwards, and word travels.', d: { rep: -2 } } ] },
-    { title: 'The bishop\u2019s letter', text: 'The bishop writes: preach at the cathedral this Sunday. The same Sunday, the food bank expects him, as it has every month. Both letters sit on the desk.',
+        { label: 'Stop and mend the wheel with her', result: 'An hour in the mud, shoulder to the wheel beside her. She presses his hands in both of hers and will not let him refuse a blessing.', d: { energy: -2, faith: 1 }, set: { helpedWidow: true } },
+        { label: 'Give her food from your pack', result: 'She eats sitting on the cart shaft, and tells him her son keeps sheep in the high pass. \u201cTell him his mother feeds her friends,\u201d she says.', d: { food: -1, faith: 2, alms: 1 }, set: { helpedWidow: true } },
+        { label: 'The feast will not wait — walk on', result: 'He walks on, and the sound of her straining at the wheel follows him further than sound should.', d: {}, set: { passedWidow: true } } ] },
+    { id: 'ferryman', scripted: 1, title: 'The ferryman', when: function (s) { return s.stage === 1; },
+      text: 'The river is up and brown, and the only crossing is one flat boat and its owner, a ferryman with arms like rope. \u201cFive coins,\u201d he says, \u201cand worth every one of them today.\u201d',
       options: [
-        { label: 'Preach at the cathedral', result: 'The cathedral is full, and his name is spoken kindly in high places. The food bank managed — just.', d: { rep: 4, faith: 1 } },
-        { label: 'Keep your word to the food bank', result: 'Crates lifted, lists kept, nobody turned away. Word of that travels too, in its own way.', d: { charity: 3, rep: 1 } } ] },
-    { title: 'The old book', text: 'A bookseller in the town has a commentary he has wanted for years — one copy, priced like it knows. His purse holds just enough, if nothing else goes wrong.',
+        { label: 'Pay the five coins', result: 'The boat rides low and steady, and the ferryman poles him over without a word wasted. Dry boots on the far bank.', d: { coins: -5 }, needs: function (s) { return s.coins >= 5; }, needsNote: 'Needs 5 coins.' },
+        { label: 'Mend his boat first, and cross as his guest', result: 'A morning of tar and oakum, and the ferryman crosses him for nothing, whistling. \u201cMy cousin keeps the toll in the pass,\u201d he says. \u201cTell him Tomas sent you.\u201d', d: { energy: -3 }, set: { helpedFerryman: true } },
+        { label: 'Ford the river yourself', result: '', ford: true } ] },
+    { id: 'tollkeeper', scripted: 3, title: 'The toll keeper of the pass', when: function (s) { return s.stage === 3; },
+      text: 'The road narrows to a gate between two rocks, and a broad man with a ledger keeps it. \u201cSix coins for the pass,\u201d he says. \u201cKings built this road. Kings charge for it.\u201d',
       options: [
-        { label: 'Buy it, and be careful after', result: 'The book is his. The purse is empty, and the margins are already filling with notes.', d: { coins: -12, wisdom: 4 } },
-        { label: 'Copy what he needs in the shop', result: 'An hour standing at the counter, copying by hand. The bookseller pretends not to mind.', d: { wisdom: 2, energy: -1 } } ] },
-    { title: 'The night bell', text: 'The bell rings at two in the morning: a sick call, an old woman asking for a priest. Tomorrow was set aside for study, and the walk is long in the dark.',
+        { label: 'The ferryman\u2019s cousin sends his regards', result: 'The ledger closes. \u201cTomas\u2019s guest is my guest,\u201d the toll keeper says, and waves him through like family. The mend on that boat was worth more than coins.', d: {}, only: function (s) { return !!s.flags.helpedFerryman; } },
+        { label: 'Pay the six coins', result: 'He counts them twice, writes the pilgrim\u2019s name in the ledger in a fair hand, and lifts the bar.', d: { coins: -6 }, needs: function (s) { return s.coins >= 6; }, needsNote: 'Needs 6 coins.' },
+        { label: 'Work it off in his yard', result: 'A day of splitting stone and stacking it, and the bar lifts at dusk. His hands are blistered and the debt is honestly paid.', d: { energy: -3 } },
+        { label: 'Slip past at dusk', result: '', sneak: true } ] },
+    { id: 'stranger', once: true, title: 'The stranger at the fire', when: function (s) { return s.day >= 3; },
+      text: 'A traveller comes out of the dark and asks, politely, for a place at the fire. His boots are better than his cloak, and his eyes are tired in a way sleep does not fix.',
       options: [
-        { label: 'Go at once', result: 'He goes, and sits with her until the sky lightens. The study day is gone, and it does not matter.', d: { faith: 2, charity: 2, energy: -2 } },
-        { label: 'Send word: at dawn', result: 'She sleeps, and he comes at dawn as promised. Some in the town think the night should have won.', d: { wisdom: 1, rep: -1 } } ] },
-    { title: 'The harvest', text: 'The farmers are short of hands for the harvest, and the weather will not wait. The same day was promised to the chapel, for quiet. Both are calling.',
+        { label: 'Share your supper with him', result: 'He eats like a man remembering food, and talks of roads east of here as if he had built them. In the morning he is gone before the fire is.', d: { food: -1, faith: 1, alms: 1 }, set: { fedStranger: true } },
+        { label: 'Share the fire, keep your food', result: 'They talk until the embers grey. He knows every shrine between here and the sea, and marks two of them on the pilgrim\u2019s map with a burnt stick.', d: { faith: 1 } },
+        { label: 'Send him to walk on', result: 'He bows, unsurprised, and the dark takes him. The fire feels smaller for the rest of the night.', d: {} } ] },
+    { id: 'peddler', once: false, cool: 4, title: 'The peddler of the forest edge', when: function (s) { return s.stage === 2; },
+      text: 'A peddler has spread his cloth where the forest thins: bread, cheese, dried apples, a kettle with a dent like a dimple. His prices are a traveller\u2019s prices, and he knows it, and grins.',
       options: [
-        { label: 'Work the harvest', result: 'A day in the fields, paid fairly and fed well. His hands ache; the barns are full.', d: { coins: 10, charity: 1, energy: -2 } },
-        { label: 'Keep the retreat day', result: 'A whole day of quiet. He comes back with his shoulders down and his mind clear.', d: { faith: 3 } } ] },
-    { title: 'The dispute', text: 'Two parishioners are quarrelling over a fence line, and both have asked him to judge it. Each is certain. Each has brought witnesses.',
+        { label: 'Buy bread from him', result: '', peddler: true },
+        { label: 'Trade stories instead', result: 'He trades a tale of a drowned bell for a tale of the ferryman, and calls it the best bargain of his week. He throws in an apple for the telling.', d: { faith: 1, food: 1 } },
+        { label: 'Walk on', result: 'The cloth is folded away behind him, and the forest closes over the road again.', d: {} } ] },
+    { id: 'lostchild', once: true, title: 'The lost child', when: function (s) { return s.stage === 2; },
+      text: 'A small girl stands at a crossing of forest paths, holding a doll by one arm, doing the bravest not-crying he has ever seen. She was gathering kindling. The paths all look the same to her now.',
       options: [
-        { label: 'Hear them both, at length', result: 'Two hours of listening, and the fence moves half a foot. Both men shake his hand, then — carefully — each other\u2019s.', d: { wisdom: 2, rep: 2, energy: -2 } },
-        { label: 'Pray with them first, then talk', result: 'The prayer is awkward, then less so. The talk after it is shorter than anyone expected.', d: { faith: 2, charity: 1 } } ] }
+        { label: 'Lead her back to the forest edge', result: 'It costs the morning, and it is worth the morning. Her family\u2019s cottage smokes at the tree line, and they load his pack like he is one of their own.', d: { energy: -2, food: 2 }, set: { helpedChild: true } },
+        { label: 'Point her to the loudest path and hurry on', result: 'She nods, very seriously, and takes the path he named. He thinks about her at every crossing for the rest of the day.', d: {} } ] },
+    { id: 'dog', once: true, title: 'The dog', when: function (s) { return s.stage <= 2 && s.day >= 2; },
+      text: 'A lean brown dog has fallen in beside him, matching his pace like they had agreed it somewhere. It looks at his pack the way saints look at heaven: with hope, and no embarrassment at all.',
+      options: [
+        { label: 'Share your supper with the dog', result: 'The dog eats, sighs like an old man, and takes up station at his heel. It seems the road has a second pilgrim now.', d: { food: -1, alms: 1 }, set: { dogFriend: true } },
+        { label: 'Shoo it away', result: 'It goes, eventually, in the manner of a king leaving a room he owns. The road is quieter, and worse.', d: {} } ] },
+    { id: 'storm', once: false, cool: 3, title: 'The storm in the pass', when: function (s) { return s.stage === 3; },
+      text: 'The wind comes down off the high rocks all at once, carrying rain like gravel. The path ahead is a white rush of water, and the sky has gone the colour of a bruise.',
+      options: [
+        { label: 'Shelter under the rocks and wait it out', result: '', stormShelter: true },
+        { label: 'Press on through it', result: '', stormPress: true } ] },
+    { id: 'sandal', once: false, cool: 5, title: 'The broken sandal', when: function (s) { return s.day >= 2; },
+      text: 'The strap of his sandal gives out with a sound like a small sigh, half a day from anywhere. He can feel every stone on the road through the sole now, and the road has opinions.',
+      options: [
+        { label: 'Pay a cobbler at the next village', result: 'Three coins, one hour, and a strap stitched double. The cobbler throws in a story about a bishop\u2019s boots and charges nothing for it.', d: { coins: -3 }, needs: function (s) { return s.coins >= 3; }, needsNote: 'Needs 3 coins.' },
+        { label: 'Mend it yourself with pack cord', result: 'It is not pretty, and it holds, mostly. His hands smell of tar and cord for a day.', d: { energy: -1 } },
+        { label: 'Walk on tender feet', result: 'By evening his feet are a sermon on the subject of consequences.', d: { health: -1 } } ] },
+    { id: 'chapelbell', once: false, cool: 4, title: 'The chapel bell', when: function (s) { return s.stage === 0 || s.stage === 2 || s.stage === 4; },
+      text: 'A bell rings from a chapel he cannot see — down in a fold of the land, or up among the trees — calling somebody, to something, at an hour that is nobody\u2019s hour but its own.',
+      options: [
+        { label: 'Leave the road and go and pray', result: 'The chapel is six chairs and a candle stand, and it is enough. He comes back to the road slower in his breathing and faster in nothing at all, which turns out to be the point.', d: { faith: 3, energy: -1 } },
+        { label: 'Hurry on while the light holds', result: 'The bell fades behind him, league by league, until it is just the road again.', d: { leagues: 1 } } ] },
+    { id: 'beggar', scripted: 4, title: 'The beggar at the shrine steps', when: function (s) { return s.stage === 4; },
+      text: 'On the last rise, where the shrine\u2019s wall first comes into sight, an old man sits with a bowl in his hands and nothing in it. Every pilgrim passes him. He has the patience of a man who has been passed by experts.',
+      options: [
+        { label: 'Put coins in his bowl', result: 'He looks at the coins, then at the pilgrim, and nods once, the way men nod at a debt acknowledged on both sides.', d: { coins: -3, faith: 2, alms: 1 }, needs: function (s) { return s.coins >= 3; }, needsNote: 'Needs 3 coins.' },
+        { label: 'Give him food instead', result: 'He eats slowly, with great attention, like a man at a feast he intends to remember correctly.', d: { food: -1, faith: 1, alms: 1 }, needs: function (s) { return s.food >= 1; }, needsNote: 'Needs food in the pack.' },
+        { label: 'Pass by — the shrine is in sight', result: 'The shrine is in sight. So is the bowl, for longer than the shrine is.', d: {} } ] }
   ];
   function mountPilgrim(parent, onBack) {
     var wrap = el('div', 'pilgrim-wrap');
@@ -6529,103 +6571,85 @@
     wrap.appendChild(ledger);
     parent.appendChild(wrap);
     var diff = readDiff('pilgrim'); // Easy / Medium / Hard; Medium is the tuned default
-    var maxEnergy = 8, dayLimit = 40, upkeep = 3, reqOff = 0, repOff = 0;
+    // Difficulty is the harshness of the road itself, not a points
+    // multiplier: Easy walks a shorter road with more days, fuller
+    // markets and kindlier weather; Hard walks a longer one against a
+    // nearer feast, pays more for bread, and meets a worse pass.
+    var totalLeagues = 32, feastDay = 20, graceDays = 4, maxEnergy = 6;
+    var startCoins = 20, startFood = 4, priceOff = 0, stormHarm = 2, eventChance = 0.45;
     function applyPilgrimDiff() {
-      // Easy: more breath in the day, gentler thresholds, a longer road.
-      // Hard: shorter days, higher thresholds, a shorter road.
-      if (diff === 'easy') { maxEnergy = 10; dayLimit = 50; upkeep = 2; reqOff = -10; repOff = -6; }
-      else if (diff === 'hard') { maxEnergy = 7; dayLimit = 32; upkeep = 5; reqOff = 12; repOff = 6; }
-      else { maxEnergy = 8; dayLimit = 40; upkeep = 3; reqOff = 0; repOff = 0; }
+      if (diff === 'easy') { totalLeagues = 26; feastDay = 24; graceDays = 5; maxEnergy = 7; startCoins = 26; startFood = 5; priceOff = 0; stormHarm = 1; eventChance = 0.35; }
+      else if (diff === 'hard') { totalLeagues = 38; feastDay = 16; graceDays = 3; maxEnergy = 6; startCoins = 14; startFood = 3; priceOff = 1; stormHarm = 3; eventChance = 0.55; }
+      else { totalLeagues = 32; feastDay = 20; graceDays = 4; maxEnergy = 6; startCoins = 20; startFood = 4; priceOff = 0; stormHarm = 2; eventChance = 0.45; }
     }
     applyPilgrimDiff();
     var best = readBest('pilgrim');
-    var day = 1, rank = 0, faith = 5, wisdom = 5, charity = 5, rep = 0, coins = 20, energy = maxEnergy;
-    var over = false, started = false, note = '';
-    var pendingChoice = null, lastCrossroads = -1; // the crossroads morning waiting to be answered
-    function reqFor(target) {
-      var base = PILGRIM_REQS[target];
-      if (!base) return null;
-      var req = {};
-      ['faith', 'wisdom', 'charity'].forEach(function (k) { if (base[k]) req[k] = Math.max(10, base[k] + reqOff); });
-      if (base.rep) req.rep = Math.max(10, base.rep + repOff);
-      return req;
+    // Initialised to the starting values so the page behind the
+    // intro card reads sensibly before the road is begun; startRun
+    // resets every one of them for the walk itself.
+    var day = 1, leagues = 0, energy = maxEnergy, food = startFood, coins = startCoins, faith = 5, health = 10, alms = 0;
+    var flags = {}, firedOnce = {}, lastEventDay = {}, stageSeen = { 0: true };
+    var over = false, started = false, note = '', pendingEvent = null, pendingVisible = [];
+    function stage() { return pilgrimStageOf(leagues, totalLeagues); }
+    function stateView() {
+      return { day: day, stage: stage(), coins: coins, food: food, energy: energy, faith: faith, health: health, flags: flags };
     }
-    function statVal(k) { return k === 'faith' ? faith : k === 'wisdom' ? wisdom : k === 'charity' ? charity : rep; }
-    function meetsReq(target) {
-      var req = reqFor(target);
-      if (!req) return false;
-      var ok = true;
-      ['faith', 'wisdom', 'charity', 'rep'].forEach(function (k) { if (req[k] && statVal(k) < req[k]) ok = false; });
-      return ok;
-    }
-    function reqText(target) {
-      var req = reqFor(target);
-      var parts = [];
-      ['faith', 'wisdom', 'charity', 'rep'].forEach(function (k) {
-        if (req[k]) parts.push((k === 'rep' ? 'Reputation' : k.charAt(0).toUpperCase() + k.slice(1)) + ' ' + req[k] + (statVal(k) >= req[k] ? ' \u2713' : ' (now ' + statVal(k) + ')'));
-      });
-      return parts.join(' \u00b7 ');
-    }
-    // The actions grow up with the stat behind them: at 25 and again at
-    // 55 the same place offers a new scene, a new name and a better yield.
-    function tierOf(v) { return v >= 55 ? 2 : v >= 25 ? 1 : 0; }
-    function actions() {
-      var ft = tierOf(faith), wt = tierOf(wisdom), ct = tierOf(charity);
-      return [
-        { place: 'Chapel', name: ['Pray', 'Morning Prayer', 'Day of Retreat'][ft], cost: ft === 2 ? 3 : 2,
-          gain: 'Faith +' + [3, 4, 6][ft] + (ft >= 1 ? ', a little breath back' : ''),
-          flavor: ['A quiet hour in the chapel. The candles do the talking.', 'Morning Prayer with the psalms, sung slowly and meant.', 'A whole day of retreat. He comes back quieter, and stronger.'][ft] },
-        { place: 'Library', name: ['Study', 'Read', 'Research & Write'][wt], cost: wt === 2 ? 3 : 2,
-          gain: 'Wisdom +' + [3, 4, 6][wt] + (wt === 2 ? ', a few coins for the writing' : ''),
-          flavor: ['Notes in the margins, questions in the margins of the notes.', 'One book leads to three more. That is how it always goes.', 'His article goes out to the diocesan paper. People write back.'][wt] },
-        { place: 'Parish Hall', name: ['Serve', 'Serve Suppers', 'Run the Food Bank'][ct], cost: ct === 2 ? 3 : 2,
-          gain: 'Charity +' + [3, 4, 6][ct] + ', Reputation +' + [2, 3, 4][ct],
-          flavor: ['Dishes washed, tables wiped, nobody turned away.', 'Supper for forty, and he knows most of them by name now.', 'The food bank runs on his lists and his Saturdays. The town notices.'][ct] },
-        { place: 'Town', name: ['Work', 'Odd Jobs', 'Skilled Work'][wt], cost: 3,
-          gain: 'Coins +' + (wt === 0 ? 8 : wt === 1 ? 13 : 18),
-          flavor: ['Honest hours for honest pay. The roof fund grows a little.', 'Word gets round: he can fix things, and he shows up.', 'Skilled work at a skilled wage. Study pays its own way in the end.'][wt] }
-      ];
+    function breadPrice() { return 3 + priceOff; }
+    function meatPrice() { return 6 + priceOff * 2; }
+    function cloakPrice() { return 12 + priceOff * 3; }
+    function walkCost() { return stage() === 3 ? 3 : 2; }
+    function scoreNow() {
+      // The journey so far: ground covered, faith gathered, hands
+      // opened, strength kept, and a little for what is left in the
+      // purse. Arrival and earliness are added at the end (endRun).
+      return Math.max(0, Math.round(leagues * 6 + Math.min(faith, 40) * 2 + alms * 12 + health * 6 + Math.min(coins, 30)));
     }
     function figureSvg() {
-      var s = '<svg viewBox="0 0 120 150" width="120" height="150" role="img" aria-label="Your pilgrim, a ' + PILGRIM_RANKS[rank] + '">';
-      if (rank >= 5) s += '<path d="M97 26 q15 0 15 13 q0 11 -11 11" fill="none" stroke="#b28a2e" stroke-width="3"/><line x1="97" y1="34" x2="97" y2="140" stroke="#b28a2e" stroke-width="3"/>';
-      if (rank >= 2) {
-        // The chasuble: burgundy as a priest, deepening with gold at Monsignor and beyond.
-        s += '<path d="M60 36 L42 94 L78 94 Z" fill="' + (rank >= 4 ? '#571521' : '#6e1a26') + '" stroke="#2e2205" stroke-width="2"/>';
-        if (rank >= 4) s += '<line x1="60" y1="40" x2="60" y2="90" stroke="#b28a2e" stroke-width="3"/>';
-      } else {
-        s += '<line x1="60" y1="37" x2="60" y2="94" stroke="#333" stroke-width="3"/>';
+      // The road itself, drawn as five stations with the shrine at the
+      // end: the pilgrim's marker walks the line as the leagues add up,
+      // so the shape of the whole journey is always on the page.
+      var W = 340, y = 46;
+      var x0 = 26, x1 = W - 34;
+      function xAt(f) { return x0 + (x1 - x0) * f; }
+      var s = '<svg viewBox="0 0 ' + W + ' 96" width="100%" style="max-width:420px;display:block;margin:0 auto;" role="img" aria-label="The road: ' + PILGRIM_STAGES[stage()] + ', ' + leagues + ' of ' + totalLeagues + ' leagues walked">';
+      s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + x1 + '" y2="' + y + '" stroke="#d8cbae" stroke-width="5" stroke-linecap="round"/>';
+      s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + xAt(Math.min(1, leagues / totalLeagues)) + '" y2="' + y + '" stroke="#6e1a26" stroke-width="5" stroke-linecap="round"/>';
+      var labels = ['Village', 'River', 'Forest', 'Pass', 'Shrine'];
+      for (var i = 0; i < 5; i++) {
+        var cx = xAt(PILGRIM_STAGE_CUTS[i] + (PILGRIM_STAGE_CUTS[i + 1] - PILGRIM_STAGE_CUTS[i]) / 2);
+        var done = stage() > i, here = stage() === i;
+        s += '<circle cx="' + cx + '" cy="' + y + '" r="' + (here ? 7 : 5) + '" fill="' + (here ? '#b28a2e' : done ? '#6e1a26' : '#fffdf7') + '" stroke="#33261a" stroke-width="1.6"/>';
+        s += '<text x="' + cx + '" y="' + (y + 24) + '" text-anchor="middle" font-size="9.5" fill="' + (here ? '#6e1a26' : '#6e5d4b') + '" font-weight="' + (here ? '700' : '400') + '">' + labels[i] + '</text>';
       }
-      if (rank === 1) s += '<line x1="50" y1="42" x2="70" y2="80" stroke="#b28a2e" stroke-width="5"/>';
-      if (rank >= 2) { s += '<line x1="53" y1="40" x2="53" y2="76" stroke="#f7ecd4" stroke-width="3"/><line x1="67" y1="40" x2="67" y2="76" stroke="#f7ecd4" stroke-width="3"/>'; }
-      s += '<line x1="60" y1="56" x2="38" y2="72" stroke="#333" stroke-width="3"/><line x1="60" y1="56" x2="82" y2="72" stroke="#333" stroke-width="3"/>';
-      if (rank >= 4) s += '<circle cx="82" cy="72" r="4" fill="none" stroke="#b28a2e" stroke-width="2.5"/>';
-      if (rank >= 3) s += '<line x1="60" y1="58" x2="60" y2="68" stroke="#b28a2e" stroke-width="2.5"/><line x1="56" y1="62" x2="64" y2="62" stroke="#b28a2e" stroke-width="2.5"/>';
-      s += '<line x1="60" y1="94" x2="46" y2="126" stroke="#333" stroke-width="3"/><line x1="60" y1="94" x2="74" y2="126" stroke="#333" stroke-width="3"/>';
-      s += '<circle cx="60" cy="26" r="11" fill="#f7ecd4" stroke="#333" stroke-width="2.5"/>';
-      if (rank >= 5) s += '<path d="M49 22 L71 22 L60 3 Z" fill="#fffdf6" stroke="#b28a2e" stroke-width="2"/><line x1="60" y1="9" x2="60" y2="17" stroke="#6e1a26" stroke-width="2"/><line x1="57" y1="12" x2="63" y2="12" stroke="#6e1a26" stroke-width="2"/>';
+      // The shrine at the road's end: a small chapel with a cross.
+      s += '<g transform="translate(' + (x1 + 8) + ',18)"><rect x="-9" y="12" width="18" height="16" fill="#fffdf7" stroke="#33261a" stroke-width="1.6"/><path d="M-12 12 L0 2 L12 12 Z" fill="#6e1a26" stroke="#33261a" stroke-width="1.4"/><line x1="0" y1="-6" x2="0" y2="2" stroke="#b28a2e" stroke-width="2"/><line x1="-3" y1="-3" x2="3" y2="-3" stroke="#b28a2e" stroke-width="2"/></g>';
+      // The pilgrim: staff, scrip, and the warm cloak if he bought one.
+      var px = xAt(Math.min(1, leagues / totalLeagues));
+      s += '<g transform="translate(' + px + ',' + (y - 26) + ')">' +
+        '<line x1="7" y1="-2" x2="9" y2="24" stroke="#8a6d3b" stroke-width="2"/>' +
+        '<circle cx="0" cy="-6" r="4.4" fill="#f7ecd4" stroke="#333" stroke-width="1.6"/>' +
+        '<path d="M0 -2 L-4 12 L4 12 Z" fill="' + (flags && flags.cloak ? '#2e5e4e' : '#6e1a26') + '" stroke="#2e2205" stroke-width="1.4"/>' +
+        '<line x1="-1" y1="12" x2="-4" y2="24" stroke="#333" stroke-width="1.8"/><line x1="2" y1="12" x2="5" y2="24" stroke="#333" stroke-width="1.8"/>' +
+        '<rect x="-9" y="2" width="5" height="6" rx="1" fill="#b28a2e" stroke="#33261a" stroke-width="1"/>' +
+        '</g>';
       s += '</svg>';
       return s;
     }
-    function scoreNow() {
-      // Virtue past the bishop's measure does not pile up points: each
-      // stat counts to 70, Reputation to 50 and coins to 100, so a long
-      // grind cannot outscore a swift, balanced walk. Days cost 3 each.
-      return Math.max(0, Math.round(Math.min(faith, 70) + Math.min(wisdom, 70) + Math.min(charity, 70) + Math.min(rep, 50) + Math.floor(Math.min(coins, 100) / 5) + rank * 100 - 3 * day));
-    }
     function renderStats() {
-      stats.innerHTML = '<span>Day <b>' + Math.min(day, dayLimit) + '</b> of ' + dayLimit + '</span>' +
-        '<span>Rank: <b>' + PILGRIM_RANKS[rank] + '</b></span>' +
-        '<span>Faith: <b>' + faith + '</b></span>' +
-        '<span>Wisdom: <b>' + wisdom + '</b></span>' +
-        '<span>Charity: <b>' + charity + '</b></span>' +
-        '<span>Reputation: <b>' + rep + '</b></span>' +
-        '<span>Coins: <b>' + coins + '</b></span>' +
+      var feastNote = day <= feastDay ? 'Feast in ' + (feastDay - day + 1) + (feastDay - day + 1 === 1 ? ' day' : ' days') : 'The feast has passed \u00b7 ' + Math.max(0, feastDay + graceDays - day) + ' grace days left';
+      stats.innerHTML = '<span>Day <b>' + day + '</b></span>' +
+        '<span>' + feastNote + '</span>' +
+        '<span>Stage: <b>' + PILGRIM_STAGES[stage()] + '</b></span>' +
+        '<span>Road: <b>' + leagues + '/' + totalLeagues + '</b> leagues</span>' +
         '<span>Energy: <b>' + energy + '/' + maxEnergy + '</b></span>' +
+        '<span>Food: <b>' + food + '</b></span>' +
+        '<span>Coins: <b>' + coins + '</b></span>' +
+        '<span>Faith: <b>' + faith + '</b></span>' +
+        '<span>Health: <b>' + health + '/10</b></span>' +
         '<span>Score: <b>' + scoreNow() + '</b></span>' +
         (diff !== 'medium' ? '<span>Difficulty: ' + DIFF_LABEL[diff] + '</span>' : '') +
         '<span>Best: ' + best + '</span>';
-      figure.innerHTML = figureSvg() + '<p class="pilgrim-rankname">' + PILGRIM_RANKS[rank] + '</p>';
+      figure.innerHTML = figureSvg() + '<p class="pilgrim-rankname">' + PILGRIM_STAGES[stage()] + ' \u00b7 ' + leagues + ' of ' + totalLeagues + ' leagues</p>';
     }
     function ledgerEntry(html) {
       var d = document.createElement('div');
@@ -6634,25 +6658,48 @@
       ledger.appendChild(d);
       ledger.scrollTop = ledger.scrollHeight;
     }
-    function endRun(reason, won) {
+    function applyDelta(d) {
+      if (!d) return;
+      coins = Math.max(0, coins + (d.coins || 0));
+      food = Math.max(0, food + (d.food || 0));
+      energy = clamp(energy + (d.energy || 0), 0, maxEnergy);
+      faith = clamp(faith + (d.faith || 0), 0, 100);
+      health = clamp(health + (d.health || 0), 0, 10);
+      leagues = Math.max(0, leagues + (d.leagues || 0));
+      alms += (d.alms || 0);
+    }
+    function gradeEnding(arrived) {
+      // The journey, judged whole: arrival and its timing first, then
+      // the shape he arrived (or stopped) in, then faith and the open
+      // hand. Every grade names what carried it, so the verdict reads
+      // as a judgement of this walk and not a random title.
+      var lines = [];
+      lines.push('Walked ' + leagues + ' of ' + totalLeagues + ' leagues in ' + day + (day === 1 ? ' day' : ' days') + '.');
+      if (arrived) lines.push(day <= feastDay ? 'Arrived ' + (feastDay - day > 0 ? (feastDay - day) + (feastDay - day === 1 ? ' day' : ' days') + ' before the feast' : 'on the feast day itself') + '.' : 'Arrived after the feast, inside the grace days.');
+      lines.push('Faith ' + faith + ' \u00b7 Health ' + health + '/10 \u00b7 Gave to others ' + alms + (alms === 1 ? ' time' : ' times') + ' \u00b7 ' + coins + ' coins left in the purse.');
+      var title;
+      if (!arrived && health <= 0) title = 'Carried Home';
+      else if (!arrived && leagues >= totalLeagues * 0.75) title = 'So Near the Gates';
+      else if (!arrived && leagues >= totalLeagues * 0.45) title = 'Halfway and Honest';
+      else if (!arrived) title = 'Turned Back Early';
+      else if (day <= feastDay && health >= 6 && faith >= 25 && alms >= 3) title = 'Pilgrim of the First Light';
+      else if (day <= feastDay && health >= 4) title = 'A Faithful Pilgrim';
+      else if (day <= feastDay) title = 'A Pilgrim, Limping In';
+      else title = 'A Weathered Pilgrim \u2014 Late, but Arrived';
+      return { title: title, lines: lines };
+    }
+    function endRun(reason, arrived) {
       over = true;
-      var score = scoreNow();
+      var g = gradeEnding(arrived);
+      var score = scoreNow() + (arrived ? 240 + (day <= feastDay ? (feastDay - day) * 18 : 0) : 0);
       var fb = writeBest('pilgrim', score); best = fb;
       submitParishScore('pilgrim', score);
-      // The kind of churchman he became, named by his strongest stat.
-      var kind;
-      if (faith >= wisdom && faith >= charity) kind = 'a praying ' + (won ? 'bishop, first at the altar' : 'soul, first at the altar');
-      else if (wisdom >= charity) kind = 'a teaching ' + (won ? 'bishop, whose sermons people wrote down' : 'soul, whose words people wrote down');
-      else kind = 'a shepherd ' + (won ? 'bishop, beloved in every parish' : 'soul, beloved in every parish he served');
-      var verdict = won ? 'He became ' + kind + '.' : 'He finished as ' + PILGRIM_RANKS[rank] + ' \u2014 ' + kind + '.';
-      if (rep >= 40) verdict += ' His reputation travelled ahead of him: doors opened before he knocked.';
-      else if (rep >= 25) verdict += ' People spoke well of him in the towns he passed through.';
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
-        '<p>' + esc(verdict) + '<br>' +
-        'Final rank: ' + PILGRIM_RANKS[rank] + ' &middot; Faith ' + faith + ' &middot; Wisdom ' + wisdom + ' &middot; Charity ' + charity + ' &middot; Reputation ' + rep + ' &middot; Coins ' + coins + '<br>' +
+        '<p class="pilgrim-grade" style="font-size:19px;font-weight:700;color:#6e1a26;margin:2px 0 6px;">' + esc(g.title) + '</p>' +
+        '<p>' + g.lines.map(esc).join('<br>') + '<br>' +
         'Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
-        '<button type="button" class="big-btn press" id="pilgrim-again">Walk the path again</button> ' +
-        kbdHint('Keyboard: Space or Enter walks the path again.') +
+        '<button type="button" class="big-btn press" id="pilgrim-again">Walk the road again</button> ' +
+        kbdHint('Keyboard: Space or Enter walks the road again.') +
         '<button type="button" class="linklike" id="pilgrim-back2">Back to arcade</button>';
       var a = document.getElementById('pilgrim-again');
       if (a) a.addEventListener('click', startRun);
@@ -6660,176 +6707,252 @@
       if (b) b.addEventListener('click', function () { onBack(); });
       renderStats();
     }
+    // The day's work, by stage. Walking is always first; the third
+    // action is the stage's own way of filling the pack or the purse,
+    // so where he is decides what a day can earn.
+    function actions() {
+      var st = stage();
+      var third;
+      if (st === 0) third = { name: 'Work in the village', gain: 'Coins +8', cost: 2, kind: 'work', flavor: 'Honest hours — a roof mended, a wall pointed, a cart loaded. The village pays fairly and feeds him at noon besides.' };
+      else if (st === 1) third = { name: 'Work at the ferry dock', gain: flags.helpedFerryman ? 'Coins +11 \u00b7 the ferryman pays a friend well' : 'Coins +8', cost: 2, kind: 'work', flavor: 'Crates, rope and tar at the dock. The river pays those who respect it.' };
+      else if (st === 2) third = { name: 'Forage and gather', gain: 'Food +2', cost: 2, kind: 'forage', flavor: 'Berries, mushrooms, a snare checked at dusk. The forest feeds a man who knows it — and teaches one who does not.' };
+      else if (st === 3) third = { name: 'Haul for the toll keeper', gain: 'Food +2', cost: 2, kind: 'forage', flavor: 'Stone and timber hauled up to the gate, and a full pack by way of wages. The toll keeper feeds his workers better than he feeds his guests.' };
+      else third = { name: 'Sweep the shrine steps', gain: 'Faith +2 \u00b7 Coins +3', cost: 2, kind: 'sweep', flavor: 'He sweeps the steps he came to climb, and the pilgrims arriving behind him press coins on him like he is part of the shrine already.' };
+      return [
+        { name: 'Walk the road', gain: '+2 leagues' + (st === 3 ? ' \u00b7 hard going in the pass' : ''), cost: walkCost(), kind: 'walk', flavor: '' },
+        { name: st === 2 ? 'Pray under the trees' : st === 3 ? 'Pray at the pass cross' : 'Pray at the wayside shrine', gain: 'Faith +' + (st === 0 || st === 1 || st === 4 ? 3 : 2), cost: 1, kind: 'pray', flavor: '' },
+        third
+      ];
+    }
     function showDay() {
-      var acts = actions();
-      var html = '<h3>Day ' + day + ' \u2014 ' + PILGRIM_RANKS[rank] + '</h3>';
+      var st = stage();
+      var html = '<h3>Day ' + day + ' \u2014 ' + PILGRIM_STAGES[st] + '</h3>';
       if (note) html += '<p class="pilgrim-scene">' + esc(note) + '</p>';
-      if (pendingChoice) {
-        // A crossroads morning: the choice is answered before the day
-        // can begin — no actions, no rest, no promotion until he picks.
-        html += '<div class="pilgrim-crossroads"><h4 style="margin:4px 0 6px;">' + esc(pendingChoice.title) + '</h4>' +
-          '<p style="margin:0 0 10px;">' + esc(pendingChoice.text) + '</p><div class="pilgrim-actions">' +
-          pendingChoice.options.map(function (o, i) {
-            return '<button type="button" class="pilgrim-choice-btn pilgrim-action press" data-i="' + i + '"><b>' + esc(o.label) + '</b>' + kbdChip(String(i + 1)) + '</button>';
+      if (pendingEvent) {
+        var ev = pendingEvent;
+        // Options the road has closed off entirely (the toll keeper's
+        // cousin's welcome, with no ferryman befriended) are not shown
+        // at all; options he merely cannot afford show, disabled, with
+        // the price named. Visible options keep their true index, so
+        // the keyboard numbers match the buttons on screen.
+        var visible = [];
+        ev.options.forEach(function (o, i) { if (!o.only || o.only(stateView())) visible.push({ o: o, i: i }); });
+        pendingVisible = visible.map(function (v) { return v.i; });
+        html += '<div class="pilgrim-crossroads"><h4 style="margin:4px 0 6px;">' + esc(ev.title) + '</h4>' +
+          '<p style="margin:0 0 10px;">' + esc(ev.text) + '</p><div class="pilgrim-actions">' +
+          visible.map(function (v, n) {
+            var o = v.o;
+            var dis = o.needs && !o.needs(stateView());
+            return '<button type="button" class="pilgrim-choice-btn pilgrim-action press" data-i="' + v.i + '"' + (dis ? ' disabled' : '') + '><b>' + esc(o.label) + '</b>' + (dis ? '<br><span class="pilgrim-gain">' + esc(o.needsNote || '') + '</span>' : '') + kbdChip(String(n + 1)) + '</button>';
           }).join('') + '</div></div>' +
-          kbdHint('Keyboard: 1 or 2 answers.');
+          kbdHint('Keyboard: 1 to ' + visible.length + ' answers.');
         card.innerHTML = html;
         card.querySelectorAll('.pilgrim-choice-btn').forEach(function (btn) {
-          btn.addEventListener('click', function () { chooseCrossroads(parseInt(btn.getAttribute('data-i'), 10)); });
+          btn.addEventListener('click', function () { chooseEvent(parseInt(btn.getAttribute('data-i'), 10)); });
         });
         renderStats();
         return;
       }
-      if (rank < 5) {
-        html += '<p class="pilgrim-next">Next: <b>' + PILGRIM_RANKS[rank + 1] + '</b> \u2014 needs ' + reqText(rank + 1) +
-          (PILGRIM_FEES[rank + 1] > 0 ? ' \u00b7 and ' + PILGRIM_FEES[rank + 1] + ' coins as the parish\u2019s gift' : '') + '.</p>';
-        if (meetsReq(rank + 1) && coins >= PILGRIM_FEES[rank + 1]) {
-          html += '<p><button type="button" class="pilgrim-promote press">Seek promotion to ' + PILGRIM_RANKS[rank + 1] + (PILGRIM_FEES[rank + 1] > 0 ? ' (' + PILGRIM_FEES[rank + 1] + ' coins)' : '') + '</button></p>';
-        } else if (meetsReq(rank + 1)) {
-          html += '<p class="pilgrim-ready-note">The call has come, but the parish\u2019s gift of ' + PILGRIM_FEES[rank + 1] + ' coins is not yet in hand. Work in the town will see to it.</p>';
-        }
-      }
+      var acts = actions();
       html += '<div class="pilgrim-actions">';
       acts.forEach(function (a, i) {
         html += '<button type="button" class="pilgrim-action press" data-i="' + i + '"' + (energy < a.cost ? ' disabled' : '') + '>' +
-          '<span class="pilgrim-place">' + esc(a.place) + '</span> <b>' + esc(a.name) + '</b><br>' +
+          '<b>' + esc(a.name) + '</b><br>' +
           '<span class="pilgrim-gain">' + esc(a.gain) + ' \u00b7 Energy ' + a.cost + '</span>' + kbdChip(String(i + 1)) + '</button>';
       });
-      html += '</div>' +
-        '<p style="margin:12px 0 0;"><button type="button" class="pilgrim-rest press">Rest \u2014 end the day (upkeep ' + upkeep + ' coins)</button></p>' +
-        kbdHint('Keyboard: 1 to 4 chooses a place \u00b7 Space or Enter rests.');
+      html += '</div>';
+      if (PILGRIM_MARKETS[st]) {
+        html += '<p style="margin:12px 0 0;"><b>The market:</b></p><p style="margin:6px 0 0;">' +
+          '<button type="button" class="chip press" id="buy-bread">Bread \u00b7 ' + breadPrice() + ' coins (Food +1)</button> ' +
+          '<button type="button" class="chip press" id="buy-meat">Salt meat \u00b7 ' + meatPrice() + ' coins (Food +2)</button>' +
+          (!flags.cloak && (st === 1 || st === 3) ? ' <button type="button" class="chip press" id="buy-cloak">Warm cloak \u00b7 ' + cloakPrice() + ' coins (the pass will be cold)</button>' : '') +
+          '</p>';
+      }
+      html += '<p style="margin:14px 0 0;">' +
+        '<button type="button" class="pilgrim-rest press" id="rest-camp">Camp by the road \u00b7 free</button> ' +
+        (PILGRIM_MARKETS[st] ? '<button type="button" class="pilgrim-rest press" id="rest-inn"' + (coins < 4 ? ' disabled' : '') + '>Sleep at an inn \u00b7 4 coins, Health +2</button>' : '') +
+        '</p>' +
+        '<p class="pilgrim-next">At night he eats 1 food from the pack. An empty pack means a hungry night, and hungry nights cost health.</p>' +
+        kbdHint('Keyboard: 1 to 3 chooses the day\u2019s work \u00b7 Space camps for the night.');
       card.innerHTML = html;
       card.querySelectorAll('.pilgrim-action').forEach(function (btn) {
         btn.addEventListener('click', function () { doAction(parseInt(btn.getAttribute('data-i'), 10)); });
       });
-      var promo = card.querySelector('.pilgrim-promote');
-      if (promo) promo.addEventListener('click', promote);
-      var rest = card.querySelector('.pilgrim-rest');
-      if (rest) rest.addEventListener('click', restDay);
+      var bb = document.getElementById('buy-bread'); if (bb) bb.addEventListener('click', function () { buyItem('bread'); });
+      var bm = document.getElementById('buy-meat'); if (bm) bm.addEventListener('click', function () { buyItem('meat'); });
+      var bc = document.getElementById('buy-cloak'); if (bc) bc.addEventListener('click', function () { buyItem('cloak'); });
+      var rc = document.getElementById('rest-camp'); if (rc) rc.addEventListener('click', function () { restDay('camp'); });
+      var ri = document.getElementById('rest-inn'); if (ri) ri.addEventListener('click', function () { restDay('inn'); });
       renderStats();
     }
-    function chooseCrossroads(i) {
-      if (over || !started || !pendingChoice) return;
-      var o = pendingChoice.options[i];
-      if (!o) return;
-      var d = o.d || {};
-      faith = clamp(faith + (d.faith || 0), 0, 100);
-      wisdom = clamp(wisdom + (d.wisdom || 0), 0, 100);
-      charity = clamp(charity + (d.charity || 0), 0, 100);
-      rep = clamp(rep + (d.rep || 0), 0, 100);
-      coins = Math.max(0, coins + (d.coins || 0));
-      energy = clamp(energy + (d.energy || 0), 0, maxEnergy);
-      note = o.result;
-      ledgerEntry('<b>Day ' + day + ' \u2014 ' + esc(pendingChoice.title) + ':</b> ' + esc(o.label) + '. ' + esc(o.result));
-      pendingChoice = null;
+    function buyItem(kind) {
+      if (over || !started || pendingEvent) return;
+      if (kind === 'bread') { if (coins < breadPrice()) return; coins -= breadPrice(); food += 1; note = 'A loaf, still warm, goes into the pack.'; }
+      else if (kind === 'meat') { if (coins < meatPrice()) return; coins -= meatPrice(); food += 2; note = 'Salt meat, hard as a psalm and twice as lasting.'; }
+      else if (kind === 'cloak') { if (flags.cloak || coins < cloakPrice()) return; coins -= cloakPrice(); flags.cloak = true; note = 'A warm cloak, thick and plain. The pass will still be cold — but not through this.'; }
+      else return;
+      ledgerEntry('<b>Day ' + day + ' \u2014 the market:</b> ' + esc(note));
       showDay();
     }
     function doAction(i) {
-      if (over || !started || pendingChoice) return;
+      if (over || !started || pendingEvent) return;
       var a = actions()[i];
       if (!a || energy < a.cost) return;
       energy -= a.cost;
-      if (i === 0) {
-        var ft = tierOf(faith);
-        faith = clamp(faith + [3, 4, 6][ft], 0, 100);
-        // The Faith perk, earned as the action grows up: from Morning
-        // Prayer on (Faith 25+), prayer gives a little of the day back.
-        // Plain Pray costs the full morning like everything else, so
-        // the first promotion can no longer land before the first rest.
-        if (ft >= 1) energy = Math.min(maxEnergy, energy + 1);
-      } else if (i === 1) {
-        var wt = tierOf(wisdom);
-        wisdom = clamp(wisdom + [3, 4, 6][wt], 0, 100);
-        if (wt === 2) coins += 3;
-      } else if (i === 2) {
-        var ct = tierOf(charity);
-        charity = clamp(charity + [3, 4, 6][ct], 0, 100);
-        rep = clamp(rep + [2, 3, 4][ct], 0, 100);
-        coins += [1, 2, 2][ct];
-      } else {
-        // The Wisdom perk: study turns into better pay in the town.
-        var wt2 = tierOf(wisdom);
-        coins += wt2 === 0 ? 8 : wt2 === 1 ? 13 : 18;
-      }
-      note = a.flavor;
-      ledgerEntry('<b>Day ' + day + ' \u2014 ' + esc(a.place) + ':</b> ' + esc(a.name) + '. ' + esc(a.gain) + '.');
-      showDay();
-    }
-    function promote() {
-      if (over || rank >= 5 || !meetsReq(rank + 1) || coins < PILGRIM_FEES[rank + 1]) return;
-      coins -= PILGRIM_FEES[rank + 1];
-      rank += 1;
-      note = 'The letter came at breakfast. ' + PILGRIM_RANKS[rank] + ' now \u2014 the parish turned out to see the new marks on him.';
-      ledgerEntry('<b>Day ' + day + ':</b> Promoted to <b>' + PILGRIM_RANKS[rank] + '</b>' + (PILGRIM_FEES[rank] > 0 ? ', the parish\u2019s gift of ' + PILGRIM_FEES[rank] + ' coins given' : '') + '.');
-      if (rank >= 5) { endRun('The mitre fits \u2014 he is a bishop.', true); return; }
-      showDay();
-    }
-    function restDay() {
-      if (over || !started || pendingChoice) return;
-      if (day >= dayLimit) { endRun('The road ends here \u2014 for now.', false); return; }
-      day += 1;
-      var paid = Math.min(coins, upkeep);
-      coins -= paid;
-      energy = maxEnergy;
-      // A crossroads morning, about one rest in three from the third
-      // day: a choice waits at the gate, and the day cannot begin until
-      // it is answered. When one comes, it replaces the passive morning
-      // events below (which also run a little less often than they did).
-      if (day >= 3 && Math.random() < 0.38) {
-        var ci = randInt(0, PILGRIM_CROSSROADS.length - 1);
-        if (ci === lastCrossroads) ci = (ci + 1) % PILGRIM_CROSSROADS.length;
-        lastCrossroads = ci;
-        pendingChoice = PILGRIM_CROSSROADS[ci];
-        note = 'At the gate this morning, a choice was waiting.';
-        ledgerEntry('<b>Day ' + day + ':</b> A crossroads morning \u2014 ' + esc(pendingChoice.title) + '. <span class="pilgrim-nums">Upkeep -' + paid + ' coins \u00b7 Energy restored.</span>');
-        showDay();
-        return;
-      }
-      // The world remembers: from the third morning on, some days begin
-      // with the parish answering back. A charitable pilgrim hears from
-      // grateful givers most of all.
-      var morning = 'A new morning. The bell, the breviary, the day\u2019s work waiting.';
-      if (day >= 3) {
-        if (charity >= 30 && Math.random() < 0.22) {
-          var gift = randInt(5, 10);
-          coins += gift;
-          morning = 'A gift at the door before Mass: ' + gift + ' coins from a family he once fed, with a note that just says thank you.';
-        } else if (Math.random() < 0.18) {
-          // Easter egg, far rarer than any ordinary morning: most runs
-          // never see it, and it pays no more than the rosary does.
-          if (Math.random() < 0.04) {
-            faith = clamp(faith + 2, 0, 100);
-            morning = 'At dawn he went down to the lake for water and stopped still: a calm figure was walking on the water, unhurried, as if the lake were a road. He told no one at breakfast. Faith +2.';
-          } else {
-            var ev = randInt(0, 6);
-            if (ev === 0) { coins += 6; morning = 'A visitor passing through left 6 coins for the poor box \u2014 and a kind word for the man who keeps it.'; }
-            else if (ev === 1) { rep = clamp(rep + 2, 0, 100); morning = 'A note of thanks arrived from the next town over. Word of his service is travelling. Reputation +2.'; }
-            else if (ev === 2) { charity = clamp(charity + 2, 0, 100); morning = 'Before breakfast, a neighbour needed help with a flooded kitchen. He went. Charity +2.'; }
-            else if (ev === 3) { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A letter from an old teacher, full of hard questions. He read it twice. Wisdom +1.'; }
-            else if (ev === 4) { faith = clamp(faith + 2, 0, 100); morning = 'A parishioner asked him to sit with her mother and say the rosary. He stayed an hour. Faith +2.'; }
-            else if (ev === 5) { coins += 5; morning = 'The choir\u2019s bake sale did well, and a slice of the takings found its way to his purse. Coins +5.'; }
-            else { wisdom = clamp(wisdom + 1, 0, 100); morning = 'A travelling friar stopped for the night and argued cheerfully about Aquinas until late. Wisdom +1.'; }
-          }
+      var st = stage();
+      if (a.kind === 'walk') {
+        leagues += 2;
+        note = st === 3 ? 'Two hard leagues through the pass, the wind doing its best to argue.' : st === 4 ? 'The shrine grows on the hill with every league. Two more, close enough to hear its bell.' : 'Two leagues of road behind him, and the light still good.';
+        ledgerEntry('<b>Day ' + day + ':</b> Walked the road. <span class="pilgrim-nums">' + leagues + ' of ' + totalLeagues + ' leagues.</span>');
+        if (leagues >= totalLeagues) { endRun('The shrine steps \u2014 he has arrived.', true); return; }
+        var ns = stage();
+        if (ns !== st) {
+          note = 'The road changes: ' + PILGRIM_STAGES[ns] + ' begins.';
+          ledgerEntry('<b>Day ' + day + ':</b> Entered <b>' + PILGRIM_STAGES[ns] + '</b>.');
+          stageSeen[ns] = true;
+          var sev = scriptedFor(ns);
+          if (sev) { pendingEvent = sev; note = 'The road changes: ' + PILGRIM_STAGES[ns] + ' begins \u2014 and something in it is waiting for him.'; }
         }
+      } else if (a.kind === 'pray') {
+        var gain = (st === 0 || st === 1 || st === 4) ? 3 : 2;
+        faith = clamp(faith + gain, 0, 100);
+        note = st === 2 ? 'No shrine in the deep forest, so he prays under the trees, and the trees do not seem to mind being a church.' : st === 3 ? 'A wooden cross where the pass is highest, worn smooth by other hands. He adds his own prayer to the polish.' : 'A wayside shrine, flowers fresh in a jam jar. Somebody tends this place, and it shows.';
+        ledgerEntry('<b>Day ' + day + ':</b> Prayed. <span class="pilgrim-nums">Faith +' + gain + '.</span>');
+      } else if (a.kind === 'work') {
+        var pay = st === 1 && flags.helpedFerryman ? 11 : 8;
+        coins += pay;
+        note = a.flavor;
+        ledgerEntry('<b>Day ' + day + ':</b> ' + esc(a.name) + '. <span class="pilgrim-nums">Coins +' + pay + '.</span>');
+      } else if (a.kind === 'forage') {
+        food += 2;
+        note = a.flavor;
+        ledgerEntry('<b>Day ' + day + ':</b> ' + esc(a.name) + '. <span class="pilgrim-nums">Food +2.</span>');
+      } else if (a.kind === 'sweep') {
+        faith = clamp(faith + 2, 0, 100); coins += 3;
+        note = a.flavor;
+        ledgerEntry('<b>Day ' + day + ':</b> Swept the shrine steps. <span class="pilgrim-nums">Faith +2 \u00b7 Coins +3.</span>');
       }
-      note = morning;
-      ledgerEntry('<b>Day ' + day + ':</b> ' + esc(morning) + ' <span class="pilgrim-nums">Upkeep -' + paid + ' coins \u00b7 Energy restored.</span>');
+      showDay();
+    }
+    function scriptedFor(st) {
+      for (var i = 0; i < PILGRIM_EVENTS.length; i++) {
+        var ev = PILGRIM_EVENTS[i];
+        if (ev.scripted === st && !firedOnce[ev.id]) return ev;
+      }
+      return null;
+    }
+    function chooseEvent(i) {
+      if (over || !started || !pendingEvent) return;
+      var ev = pendingEvent;
+      var o = ev.options[i];
+      if (!o) return;
+      if (o.needs && !o.needs(stateView())) return;
+      if (o.only && !o.only(stateView())) return;
+      var result = o.result;
+      if (o.ford) {
+        // The river decides: an even chance the current takes
+        // something — the pack, or his footing.
+        if (Math.random() < 0.5) { applyDelta({ food: -1 }); result = 'Halfway across the current takes his pack clean off his back and gives back only half of it, downstream and soaked. Food -1, and a lesson learned wet.'; }
+        else { applyDelta({ health: -1 }); result = 'He goes in to the waist on a slick stone and comes up the far bank scraped, chilled, and considerably humbler. Health -1.'; }
+      } else if (o.sneak) {
+        if (Math.random() < 0.45) { if (coins >= 8) { applyDelta({ coins: -8 }); result = 'The toll keeper\u2019s lantern finds him at the second bend. Eight coins, counted out in the dark, and a mark against his name in the ledger besides.'; } else { applyDelta({ health: -1 }); result = 'Caught with an empty purse, he pays the toll keeper\u2019s price the other way: a night of hauling stone by lantern light, and the road the harder for it. Health -1.'; } }
+        else result = 'He goes over the rocks like a rumour and is through the gate before the lantern makes its round. The pass is his, and no ledger knows it.';
+      } else if (o.peddler) {
+        if (flags.fedStranger) { applyDelta({ coins: -2, food: 1 }); result = 'The peddler looks up, and his face changes. \u201cYou fed me at a fire, friend, when I was a stranger on this road. Two coins, and only because I would be ashamed at none.\u201d Bread at a friend\u2019s price.'; }
+        else if (coins >= 4) { applyDelta({ coins: -4, food: 1 }); result = 'Four coins for a loaf that would cost two in a village. He pays it. The forest has one shop, and they both know which one it is.'; }
+        else { result = 'His purse is too light even for a peddler\u2019s mercy. The cloth is folded away, gently, like it is not personal. It is not.'; }
+      } else if (o.stormShelter) {
+        if (flags.dogFriend) { applyDelta({ energy: -1 }); result = 'The dog finds the shelter first — a shepherd\u2019s lean-to, dry and out of the wind — and looks back at him like it is obvious. They wait the storm out together, warm and only a little behind.'; }
+        else { applyDelta({ energy: -2 }); result = 'He waits it out under the rocks, watching the road run white. The storm takes the afternoon and gives back a clean, cold evening.'; }
+      } else if (o.stormPress) {
+        if (flags.helpedWidow) { result = 'Halfway up, soaked and failing, he hears a whistle: the widow\u2019s son, coming down with his sheep, who knows this pass like his own hands. \u201cMy mother feeds her friends,\u201d he says, \u201cand her friends do not drown in my pass.\u201d He walks the pilgrim through the worst of it, dry-shod by the shepherd\u2019s path. +1 league, and no harm taken.'; applyDelta({ leagues: 1 }); }
+        else if (flags.dogFriend) { applyDelta({ leagues: 1 }); result = 'The dog ranges ahead and barks at the ice, at the loose scree, at every bad step before he reaches it. He comes through wet, upright, and unreasonably grateful to a dog. +1 league.'; }
+        else { applyDelta({ leagues: 1, health: -stormHarm }); result = 'He presses on into the teeth of it and wins the league and pays for it: soaked, shaking, and cut by the wind like a man the mountain has billed. Health -' + stormHarm + '.'; }
+      } else {
+        applyDelta(o.d);
+      }
+      if (o.set) for (var k in o.set) flags[k] = o.set[k];
+      if (ev.once || ev.scripted != null) firedOnce[ev.id] = true;
+      lastEventDay[ev.id] = day;
+      note = result;
+      ledgerEntry('<b>Day ' + day + ' \u2014 ' + esc(ev.title) + ':</b> ' + esc(o.label) + '. ' + esc(result));
+      pendingEvent = null;
+      if (health <= 0) { endRun('His strength gives out on the road.', false); return; }
+      if (leagues >= totalLeagues) { endRun('The shrine steps \u2014 he has arrived.', true); return; }
+      showDay();
+    }
+    function morningEvent() {
+      // Scripted stage entries come first (they fire when the stage is
+      // entered, inside doAction); the mornings roll the open pool,
+      // gated by stage, flags, and a per-event cooldown.
+      var st = stage();
+      var pool = [];
+      for (var i = 0; i < PILGRIM_EVENTS.length; i++) {
+        var ev = PILGRIM_EVENTS[i];
+        if (ev.scripted != null) continue;
+        if (ev.once && firedOnce[ev.id]) continue;
+        if (ev.cool && lastEventDay[ev.id] != null && day - lastEventDay[ev.id] < ev.cool) continue;
+        if (ev.when && !ev.when(stateView())) continue;
+        // Options the road has closed off (a cousin's welcome with no
+        // cousin befriended) do not count toward an event being real.
+        pool.push(ev);
+      }
+      if (!pool.length) return null;
+      if (Math.random() >= eventChance) return null;
+      return pool[randInt(0, pool.length - 1)];
+    }
+    function restDay(kind) {
+      if (over || !started || pendingEvent) return;
+      var innNote = '';
+      if (kind === 'inn') {
+        if (coins < 4 || !PILGRIM_MARKETS[stage()]) return;
+        coins -= 4;
+        health = clamp(health + 2, 0, 10);
+        innNote = ' A bed, a door, and soup at the inn.';
+      }
+      // The night: he eats, or he goes hungry.
+      var nightNote;
+      if (food > 0) { food -= 1; nightNote = 'He eats from the pack and sleeps.'; }
+      else { health -= 2; nightNote = 'The pack is empty. He sleeps hungry, and the morning is the worse for it. Health -2.'; }
+      if (kind === 'camp' && stage() === 3 && !flags.cloak) { health = clamp(health - 1, 0, 10); nightNote += ' The pass is cold at night, and the cold takes its toll. Health -1.'; }
+      ledgerEntry('<b>Night ' + day + ':</b> ' + esc(nightNote + innNote));
+      if (health <= 0) { endRun('His strength gives out on the road.', false); return; }
+      day += 1;
+      energy = maxEnergy;
+      if (day > feastDay + graceDays) { endRun('The season turns, and the shrine road closes for the year.', false); return; }
+      var ev = morningEvent();
+      if (ev) {
+        pendingEvent = ev;
+        note = 'In the morning, before the day\u2019s work, the road presents its bill.';
+        ledgerEntry('<b>Day ' + day + ':</b> ' + esc(ev.title) + '.');
+      } else {
+        var mornings = [
+          'A new morning. The road, the pack, the day\u2019s work waiting.',
+          'Mist on the low ground, and the road drying by the hour.',
+          'He wakes before the bell of whatever village this is, and is walking by first light.',
+          'A plain morning, which on this road counts as a kind one.'
+        ];
+        note = mornings[randInt(0, mornings.length - 1)];
+        if (day === feastDay) note = 'The feast day itself. If the shrine is not reached by tonight, only the grace days remain.';
+        else if (day === feastDay - 2) note = 'Two days of road left before the feast, near enough to feel. The shrine keeps its own counsel about the distance.';
+      }
       showDay();
     }
     function startRun() {
       applyPilgrimDiff();
       parishSubmitted['pilgrim'] = false;
-      day = 1; rank = 0; faith = 5; wisdom = 5; charity = 5; rep = 0; coins = 20; energy = maxEnergy;
-      over = false; started = true; pendingChoice = null; lastCrossroads = -1;
-      note = 'First morning in the seminary. Plain room, plain cassock, one long road ahead of him.';
+      day = 1; leagues = 0; energy = maxEnergy; food = startFood; coins = startCoins; faith = 5; health = 10; alms = 0;
+      flags = {}; firedOnce = {}; lastEventDay = {}; stageSeen = { 0: true };
+      over = false; started = true; pendingEvent = null;
+      note = 'First morning on the road. The shrine is ' + totalLeagues + ' leagues off, the feast is in ' + feastDay + ' days, and the pack holds ' + startFood + ' food and ' + startCoins + ' coins.';
       ledger.innerHTML = '';
-      ledgerEntry('<b>Day 1:</b> The path begins. Pray, study, serve and work \u2014 and mind the coins, for rising costs a little.');
+      ledgerEntry('<b>Day 1:</b> The road begins. Walk it, mind the pack, and arrive before the feast \u2014 in good shape, if he can.');
       showDay();
     }
-    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One stick figure, one calling. Each day, spend his energy at the chapel, the library, the parish hall or in the town, and rise from Seminarian to Bishop before the days run out. Some mornings open with a crossroads \u2014 a choice at the gate with something real on both sides \u2014 and the day waits until he answers it. Every rank asks for a mix of Faith, Wisdom and Charity, and Reputation besides \u2014 no single road gets him there. Score counts each virtue up to the measure a bishop needs, Reputation up to 50, a little for his coins, and 100 for every rank, less 3 for every day taken, so a swift balanced walk outscores a long grind. ' + gameMark('pilgrim') + '</p>' +
+    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One pilgrim, one long road: five stages from the village road to the shrine steps, and a feast day that will not wait for him. Each day, spend his energy walking, praying, and working the stage he is in, and buy bread where the road has a market. Each night he eats from the pack and sleeps rough or at an inn. Food, coins, faith and health all pull against each other, and the mountain pass in the fourth stage is where the road collects its debts. The road remembers, too: a kindness done early \u2014 a widow helped, a ferryman befriended, a stranger fed \u2014 has a way of walking back to meet him where help is dearest. At the end, the journey is graded whole: when he arrived, in what shape, how deep his faith ran, and how open his hand was. ' + gameMark('pilgrim') + '</p>' +
       diffPickerHtml('pilgrim', diff) +
-      '<button type="button" class="big-btn press" id="pilgrim-start">Begin the path</button>' +
-      kbdHint('Keyboard: Space or Enter begins the path \u00b7 1 to 4 chooses a place.');
+      '<button type="button" class="big-btn press" id="pilgrim-start">Begin the road</button>' +
+      kbdHint('Keyboard: Space or Enter begins the road \u00b7 1 to 3 chooses the day\u2019s work.');
     wireDiffButtons(card, 'pilgrim', function () { return diff; }, function (d) { diff = d; writeDiff('pilgrim', d); applyPilgrimDiff(); });
     var s = document.getElementById('pilgrim-start');
     if (s) s.addEventListener('click', startRun);
@@ -6837,8 +6960,8 @@
     function onKey(e) {
       if (kbdTyping(e)) return;
       var k = e.key.toLowerCase();
-      if (k === '1' || k === '2' || k === '3' || k === '4') {
-        if (!over && started && pendingChoice) { if (k === '1' || k === '2') chooseCrossroads(parseInt(k, 10) - 1); return; }
+      if (k >= '1' && k <= '4') {
+        if (!over && started && pendingEvent) { var vi = pendingVisible[parseInt(k, 10) - 1]; if (vi != null) chooseEvent(vi); return; }
         if (!over && started && card.querySelector('.pilgrim-action')) doAction(parseInt(k, 10) - 1);
         return;
       }
@@ -6847,7 +6970,7 @@
       e.preventDefault();
       if (over) { startRun(); return; }
       if (!started) { startRun(); return; }
-      restDay();
+      restDay('camp');
     }
     renderStats();
     return function cleanup() {
@@ -6855,7 +6978,509 @@
       if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
     };
   }
-
+  // ================= The Long Procession =================
+  // Lead the candle-bearer through the dark nave and gather the
+  // candles. Every candle lit joins a follower to the line behind
+  // him, and the line is the danger: cross it, or meet a wall, and
+  // the procession breaks. The pace quickens as the line grows, so
+  // the skill is route planning — take the wide way round while the
+  // line is short, because the same turn is a trap once twenty
+  // followers trail behind. A golden candle appears now and then and
+  // is gone again in seconds; it pays five times a plain one, and
+  // chasing it across your own line is exactly how processions end.
+  var PROC_COLS = 24, PROC_ROWS = 16, PROC_CELL = 20;
+  function mountProcession(parent, onBack) {
+    var api = createStage(parent, { title: 'The Long Procession', onBack: onBack });
+    var diff = readDiff('procession');
+    var stepMs = 128, goldenEvery = 9, obstacles = [];
+    function applyDiff() {
+      obstacles = [];
+      if (diff === 'easy') { stepMs = 165; goldenEvery = 7; }
+      else if (diff === 'hard') {
+        stepMs = 104; goldenEvery = 11;
+        // Stone pillars stand in the nave on Hard: fixed blocks the
+        // line must thread, placed clear of the starting rows.
+        obstacles = [{ x: 6, y: 4 }, { x: 17, y: 4 }, { x: 6, y: 11 }, { x: 17, y: 11 }, { x: 11, y: 6 }, { x: 12, y: 10 }];
+      } else { stepMs = 128; goldenEvery = 9; }
+    }
+    applyDiff();
+    var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
+    var best = readBest('procession');
+    var line = [], dir = { x: 1, y: 0 }, queued = [], acc = 0, curStep = stepMs;
+    var candle = null, golden = null, goldenT = 0, sinceGolden = 0;
+    var score = 0, lit = 0, goldLit = 0, popups = [], flick = 0;
+    function occupied(x, y) {
+      for (var i = 0; i < line.length; i++) if (line[i].x === x && line[i].y === y) return true;
+      for (var j = 0; j < obstacles.length; j++) if (obstacles[j].x === x && obstacles[j].y === y) return true;
+      return false;
+    }
+    function freeCell() {
+      var x, y, guard = 0;
+      do { x = randInt(1, PROC_COLS - 2); y = randInt(1, PROC_ROWS - 2); guard++; }
+      while (guard < 60 && (occupied(x, y) || (candle && candle.x === x && candle.y === y) || (golden && golden.x === x && golden.y === y)));
+      return { x: x, y: y };
+    }
+    function startGame() {
+      applyDiff();
+      parishSubmitted['procession'] = false;
+      line = [{ x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
+      dir = { x: 1, y: 0 }; queued = []; acc = 0; curStep = stepMs;
+      candle = freeCell(); golden = null; goldenT = 0; sinceGolden = 0;
+      score = 0; lit = 0; goldLit = 0; popups = [];
+      state = 'playing'; paused = false; api.pauseBtn.textContent = 'Pause';
+      api.hideOverlay(); updateHud();
+    }
+    function steer(dx, dy) {
+      var lastDir = queued.length ? queued[queued.length - 1] : dir;
+      if (dx === -lastDir.x && dy === -lastDir.y) return; // no doubling back
+      if (dx === lastDir.x && dy === lastDir.y) return;
+      if (queued.length < 3) queued.push({ x: dx, y: dy });
+    }
+    function step() {
+      if (queued.length) dir = queued.shift();
+      var head = { x: line[0].x + dir.x, y: line[0].y + dir.y };
+      var hitWall = head.x < 0 || head.y < 0 || head.x >= PROC_COLS || head.y >= PROC_ROWS;
+      // The tail cell vacates this step unless the line grows, so
+      // moving into the tail's current cell is safe.
+      var grows = (candle && head.x === candle.x && head.y === candle.y) || (golden && head.x === golden.x && head.y === golden.y);
+      var body = grows ? line : line.slice(0, line.length - 1);
+      var hitSelf = false;
+      for (var i = 0; i < body.length; i++) if (body[i].x === head.x && body[i].y === head.y) hitSelf = true;
+      for (var j = 0; j < obstacles.length; j++) if (obstacles[j].x === head.x && obstacles[j].y === head.y) hitSelf = true;
+      if (hitWall || hitSelf) { gameOver(); return; }
+      line.unshift(head);
+      if (golden && head.x === golden.x && head.y === golden.y) {
+        score += 50; goldLit++; golden = null; goldenT = 0; sinceGolden = 0;
+        popups.push({ x: head.x, y: head.y, text: '+50', color: '#e9c44a', t: 0.9 });
+      } else if (candle && head.x === candle.x && head.y === candle.y) {
+        score += 10; lit++; sinceGolden++;
+        popups.push({ x: head.x, y: head.y, text: '+10', color: '#f7ecd4', t: 0.7 });
+        candle = freeCell();
+        if (sinceGolden >= goldenEvery && !golden) { golden = freeCell(); goldenT = 7; }
+        // The pace quickens a touch with every five candles.
+        curStep = Math.max(stepMs * 0.62, stepMs - Math.floor(lit / 5) * 4);
+      } else {
+        line.pop();
+      }
+      updateHud();
+    }
+    function gameOver() {
+      state = 'over';
+      var fb = writeBest('procession', score); best = fb;
+      submitParishScore('procession', score);
+      var verdict = score >= 400 ? 'A procession the whole parish talks about. The candles burned to the very end.'
+        : score >= 220 ? 'A long, bright line through the nave. Well led.'
+        : score >= 100 ? 'The line held together respectably before it tangled.'
+        : 'The procession broke early. The candles are patient; they will wait for tomorrow.';
+      api.showOverlay('<h3>The procession breaks</h3>' +
+        '<p>' + verdict + '<br>Candles lit: ' + lit + (goldLit ? ' &middot; Golden: ' + goldLit : '') + ' &middot; Followers in line: ' + line.length + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        '<button type="button" class="big-btn press" id="proc-again">Process again</button>' +
+        kbdHint('Keyboard: Space or Enter processes again.') +
+        '<button type="button" class="linklike" id="proc-back">Back to arcade</button>');
+      var a = document.getElementById('proc-again');
+      if (a) a.addEventListener('click', startGame);
+      var b = document.getElementById('proc-back');
+      if (b) b.addEventListener('click', function () { onBack(); });
+      updateHud();
+    }
+    function updateHud() {
+      api.setHud('<span class="score">Score: ' + score + '</span>' +
+        '<span>Candles: ' + lit + '</span><span>Line: ' + (line.length || 3) + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+    }
+    function drawCandle(ctx, x, y, gold, t) {
+      var cx = x * PROC_CELL + PROC_CELL / 2, cy = y * PROC_CELL + PROC_CELL / 2;
+      ctx.fillStyle = gold ? '#e9c44a' : '#f3e5c3';
+      ctx.fillRect(cx - 3, cy - 1, 6, 10);
+      var fl = 4 + Math.sin(t * 9 + x * 3 + y) * 1.1;
+      ctx.beginPath(); ctx.ellipse(cx, cy - 4 - fl * 0.4, 2.4, fl * 0.7, 0, 0, Math.PI * 2);
+      ctx.fillStyle = gold ? '#ffd94d' : '#ffb84d'; ctx.fill();
+      ctx.beginPath(); ctx.arc(cx, cy, 13 + Math.sin(t * 5 + x) * 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = gold ? 'rgba(255,217,77,0.13)' : 'rgba(255,184,77,0.10)'; ctx.fill();
+    }
+    var procBg = null;
+    function draw() {
+      var ctx = api.ctx;
+      if (!procBg) {
+        procBg = ctx.createLinearGradient(0, 0, 0, GAME_H);
+        procBg.addColorStop(0, '#241d18'); procBg.addColorStop(1, '#332619');
+      }
+      ctx.fillStyle = procBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      ctx.strokeStyle = 'rgba(247,236,212,0.05)'; ctx.lineWidth = 1;
+      for (var gx = 1; gx < PROC_COLS; gx++) { ctx.beginPath(); ctx.moveTo(gx * PROC_CELL, 0); ctx.lineTo(gx * PROC_CELL, GAME_H); ctx.stroke(); }
+      for (var gy = 1; gy < PROC_ROWS; gy++) { ctx.beginPath(); ctx.moveTo(0, gy * PROC_CELL); ctx.lineTo(GAME_W, gy * PROC_CELL); ctx.stroke(); }
+      ctx.strokeStyle = 'rgba(217,180,90,0.5)'; ctx.lineWidth = 2; ctx.strokeRect(1, 1, GAME_W - 2, GAME_H - 2);
+      obstacles.forEach(function (o) {
+        ctx.fillStyle = '#57504a'; ctx.fillRect(o.x * PROC_CELL + 2, o.y * PROC_CELL + 2, PROC_CELL - 4, PROC_CELL - 4);
+        ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fillRect(o.x * PROC_CELL + 2, o.y * PROC_CELL + PROC_CELL - 7, PROC_CELL - 4, 3);
+      });
+      if (candle) drawCandle(ctx, candle.x, candle.y, false, flick);
+      if (golden) {
+        drawCandle(ctx, golden.x, golden.y, true, flick);
+        if (goldenT < 2.2 && Math.floor(flick * 5) % 2 === 0) { /* the golden candle flickers out as its time runs */ }
+        else drawCandle(ctx, golden.x, golden.y, true, flick);
+      }
+      // The line: the bearer first, gold with his flame, then the
+      // followers in burgundy, each a touch smaller down the line.
+      for (var i = line.length - 1; i >= 0; i--) {
+        var s = line[i], cx = s.x * PROC_CELL + PROC_CELL / 2, cy = s.y * PROC_CELL + PROC_CELL / 2;
+        var r = i === 0 ? 8.5 : Math.max(4.5, 8 - i * 0.18);
+        ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = i === 0 ? '#d9b45a' : i % 2 ? '#7d2230' : '#6e1a26'; ctx.fill();
+        if (i === 0) {
+          ctx.beginPath(); ctx.ellipse(cx, cy - 11, 2.2, 3.6 + Math.sin(flick * 9) * 0.6, 0, 0, Math.PI * 2);
+          ctx.fillStyle = '#ffb84d'; ctx.fill();
+        }
+      }
+      popups.forEach(function (p) {
+        ctx.globalAlpha = Math.min(1, p.t / 0.35);
+        ctx.fillStyle = p.color; ctx.font = 'bold 13px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(p.text, p.x * PROC_CELL + PROC_CELL / 2, p.y * PROC_CELL - 2);
+        ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+      });
+      if (state === 'ready') {
+        ctx.fillStyle = '#f7ecd4'; ctx.font = 'bold 19px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText('Gather the candles. Mind your own line.', GAME_W / 2, 40);
+        ctx.textAlign = 'left';
+      }
+      if (paused) {
+        ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(hasKeyboard() ? 'Paused — press P to resume' : 'Paused — tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
+      }
+    }
+    function tick(dt) {
+      if (destroyed) return;
+      flick += dt;
+      popups.forEach(function (p) { p.t -= dt; });
+      popups = popups.filter(function (p) { return p.t > 0; });
+      if (paused || state !== 'playing') return;
+      if (golden) { goldenT -= dt; if (goldenT <= 0) { golden = null; sinceGolden = 0; } }
+      acc += dt * 1000;
+      while (acc >= curStep && state === 'playing') { acc -= curStep; step(); }
+    }
+    function loop(t) {
+      if (destroyed) return;
+      var dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
+      tick(dt); draw();
+      raf = requestAnimationFrame(loop);
+    }
+    function doPause() { if (state === 'playing') { paused = true; api.pauseBtn.textContent = 'Resume'; } }
+    function doResume() { paused = false; api.pauseBtn.textContent = 'Pause'; }
+    var cleanupPause = wirePause(api, function () { return paused; }, doPause, doResume);
+    document.addEventListener('keydown', onKey);
+    function onKey(e) {
+      if (kbdTyping(e)) return;
+      var k = e.key.toLowerCase();
+      if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
+      if (state !== 'playing' || paused) return;
+      if (k === 'arrowup' || k === 'w') { e.preventDefault(); steer(0, -1); }
+      else if (k === 'arrowdown' || k === 's') { e.preventDefault(); steer(0, 1); }
+      else if (k === 'arrowleft' || k === 'a') { e.preventDefault(); steer(-1, 0); }
+      else if (k === 'arrowright' || k === 'd') { e.preventDefault(); steer(1, 0); }
+    }
+    // Swipe on the field steers; a tap toward a side steers that way too.
+    var touchStart = null;
+    api.canvas.addEventListener('pointerdown', function (e) { touchStart = canvasPoint(api.canvas, e); });
+    api.canvas.addEventListener('pointerup', function (e) {
+      if (!touchStart || state !== 'playing' || paused) { touchStart = null; return; }
+      var pt = canvasPoint(api.canvas, e);
+      var dx = pt.x - touchStart.x, dy = pt.y - touchStart.y;
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+        var hx = line.length ? (line[0].x + 0.5) * PROC_CELL : GAME_W / 2, hy = line.length ? (line[0].y + 0.5) * PROC_CELL : GAME_H / 2;
+        dx = pt.x - hx; dy = pt.y - hy;
+      }
+      if (Math.abs(dx) > Math.abs(dy)) steer(dx > 0 ? 1 : -1, 0); else steer(0, dy > 0 ? 1 : -1);
+      touchStart = null;
+    });
+    makeDpad(api.stage, function (dx, dy, active) { if (active && state === 'playing' && !paused) steer(dx, dy); });
+    api.actions.appendChild(el('p', 'game-note', gameNote('Arrows or WASD to steer. Space or Enter starts and processes again. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows, and the line itself is the danger: never cross it. On a phone, swipe the field or use the pad.', 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows, and the line itself is the danger: never cross it.')));
+    api.showOverlay('<h3>The Long Procession</h3><p>Lead the candle-bearer through the dark nave and gather every candle you can. Each candle lit adds a follower to the line behind him, and the pace quickens as it grows. Cross your own line, meet a wall, and the procession breaks. A golden candle appears now and then and fades in seconds: it pays 50, five times a plain candle, if you dare the detour. ' + gameMark('procession') + '</p>' +
+      diffPickerHtml('procession', diff) +
+      '<button type="button" class="big-btn press" id="proc-start">Take up the candle</button>' +
+      kbdHint('Keyboard: Space or Enter starts · arrows or WASD steer.'));
+    wireDiffButtons(api.overlay, 'procession', function () { return diff; }, function (d) { diff = d; writeDiff('procession', d); applyDiff(); });
+    var s = document.getElementById('proc-start');
+    if (s) s.addEventListener('click', startGame);
+    updateHud();
+    last = performance.now(); raf = requestAnimationFrame(loop);
+    return function cleanup() {
+      destroyed = true; cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', onKey);
+      cleanupPause();
+    };
+  }
+  // ================= The Rose Window =================
+  // A ball, a ledge, and a great round window of coloured panes.
+  // Keep the ball in play off the ledge and it climbs and clears the
+  // panes one by one; clear the whole window and a fresh one is
+  // glazed, a little faster and a little deeper than the last. Where
+  // the ball lands on the ledge sets its angle, so the steering is
+  // the skill: centre hits climb steep, edge hits run flat and fast.
+  // Gifts fall from broken panes now and then — a wider ledge, a
+  // slower ball, a spare light — and catching one means leaving the
+  // ball's line to go and get it, which is its own small wager.
+  var ROSE_COLS = 10, ROSE_PANE_W = 42, ROSE_PANE_H = 16, ROSE_X0 = 30, ROSE_Y0 = 46;
+  var ROSE_COLORS = ['#b28a2e', '#7d2230', '#2e5e4e', '#31456e', '#6b3a6e', '#8a4b1f'];
+  var ROSE_ROW_PTS = [60, 50, 40, 30, 20, 10];
+  function mountRose(parent, onBack) {
+    var api = createStage(parent, { title: 'The Rose Window', onBack: onBack });
+    var diff = readDiff('rose');
+    var baseSpeed = 265, lives0 = 3;
+    function applyDiff() {
+      if (diff === 'easy') { baseSpeed = 225; lives0 = 4; }
+      else if (diff === 'hard') { baseSpeed = 305; lives0 = 3; }
+      else { baseSpeed = 265; lives0 = 3; }
+    }
+    applyDiff();
+    var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
+    var best = readBest('rose');
+    var paddle = { x: GAME_W / 2, w: 84, wideT: 0 };
+    var ball = { x: 0, y: 0, vx: 0, vy: 0, stuck: true, slowT: 0 };
+    var panes = [], gifts = [], popups = [];
+    var score = 0, lives = 3, level = 1, cleared = 0, keys = null;
+    function buildWindow() {
+      panes = [];
+      // The window is round in spirit: the middle rows run the full
+      // width, the outer rows step in, like a rose over the door.
+      var shape = [6, 8, 10, 10, 8, 6];
+      for (var r = 0; r < 6; r++) {
+        var n = shape[r], x0 = ROSE_X0 + (ROSE_COLS - n) * ROSE_PANE_W / 2;
+        for (var c = 0; c < n; c++) {
+          panes.push({ x: x0 + c * ROSE_PANE_W, y: ROSE_Y0 + r * (ROSE_PANE_H + 3), w: ROSE_PANE_W - 3, h: ROSE_PANE_H, row: r, hp: (diff === 'hard' && r < 2) || (level >= 3 && r === 0) ? 2 : 1, dead: false });
+        }
+      }
+    }
+    function ballSpeed() {
+      var s = baseSpeed + (level - 1) * 22;
+      return ball.slowT > 0 ? s * 0.68 : s;
+    }
+    function serve() {
+      ball.stuck = true; ball.x = paddle.x; ball.y = GAME_H - 34;
+      ball.vx = 0; ball.vy = 0;
+    }
+    function launch() {
+      if (!ball.stuck || state !== 'playing' || paused) return;
+      var sp = ballSpeed(), ang = rand(-0.5, 0.5);
+      ball.vx = Math.sin(ang) * sp; ball.vy = -Math.cos(ang) * sp;
+      ball.stuck = false;
+    }
+    function startGame() {
+      applyDiff();
+      parishSubmitted['rose'] = false;
+      score = 0; lives = lives0; level = 1; cleared = 0;
+      paddle = { x: GAME_W / 2, w: 84, wideT: 0 };
+      gifts = []; popups = [];
+      buildWindow(); serve();
+      state = 'playing'; paused = false; api.pauseBtn.textContent = 'Pause';
+      api.hideOverlay(); updateHud();
+    }
+    function nextWindow() {
+      level++;
+      score += 250;
+      popups.push({ x: GAME_W / 2, y: 150, text: 'Window cleared · +250', color: '#e9c44a', t: 1.2 });
+      buildWindow(); serve();
+      api.showBanner('A fresh window is glazed', 1500);
+      updateHud();
+    }
+    function loseBall() {
+      lives--;
+      paddle.wideT = 0; ball.slowT = 0; gifts = [];
+      if (lives <= 0) { gameOver(); return; }
+      serve();
+      api.showBanner(lives === 1 ? 'One light left' : lives + ' lights left', 1300);
+      updateHud();
+    }
+    function gameOver() {
+      state = 'over';
+      var fb = writeBest('rose', score); best = fb;
+      submitParishScore('rose', score);
+      var verdict = level >= 4 ? 'Window after window, glazed and glorious. The glazier bows to you.'
+        : level >= 2 ? 'A whole window cleared and more besides. The light in the nave is different now.'
+        : cleared >= 30 ? 'So close to a full window. The last panes are the stubborn ones.'
+        : 'The ball got away. The window keeps its panes for another day.';
+      api.showOverlay('<h3>The ball is lost</h3>' +
+        '<p>' + verdict + '<br>Panes cleared: ' + cleared + ' &middot; Windows finished: ' + (level - 1) + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        '<button type="button" class="big-btn press" id="rose-again">Glaze it again</button>' +
+        kbdHint('Keyboard: Space or Enter glazes again.') +
+        '<button type="button" class="linklike" id="rose-back">Back to arcade</button>');
+      var a = document.getElementById('rose-again');
+      if (a) a.addEventListener('click', startGame);
+      var b = document.getElementById('rose-back');
+      if (b) b.addEventListener('click', function () { onBack(); });
+      updateHud();
+    }
+    function updateHud() {
+      api.setHud('<span class="score">Score: ' + score + '</span>' +
+        '<span>Window: ' + level + '</span><span>Lights: ' + Math.max(0, lives) + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+    }
+    function dropGift(x, y) {
+      var kinds = ['wide', 'slow', 'life'];
+      var kind = kinds[randInt(0, diff === 'easy' ? 2 : 2)];
+      gifts.push({ x: x, y: y, kind: kind, t: 0 });
+    }
+    function stepBall(dt) {
+      if (ball.stuck) { ball.x = paddle.x; ball.y = GAME_H - 34; return; }
+      var sp = ballSpeed(), cur = Math.hypot(ball.vx, ball.vy);
+      if (cur > 0) { ball.vx = ball.vx / cur * sp; ball.vy = ball.vy / cur * sp; }
+      ball.x += ball.vx * dt; ball.y += ball.vy * dt;
+      var R = 6;
+      if (ball.x < R) { ball.x = R; ball.vx = Math.abs(ball.vx); }
+      if (ball.x > GAME_W - R) { ball.x = GAME_W - R; ball.vx = -Math.abs(ball.vx); }
+      if (ball.y < R) { ball.y = R; ball.vy = Math.abs(ball.vy); }
+      // The ledge: where the ball lands sets the angle.
+      var py = GAME_H - 26;
+      if (ball.vy > 0 && ball.y + R >= py && ball.y - R <= py + 10 && Math.abs(ball.x - paddle.x) <= paddle.w / 2 + R) {
+        var rel = clamp((ball.x - paddle.x) / (paddle.w / 2), -1, 1);
+        var ang = rel * 1.05; // up to about 60 degrees off vertical
+        var s2 = ballSpeed();
+        ball.vx = Math.sin(ang) * s2; ball.vy = -Math.cos(ang) * s2;
+        ball.y = py - R;
+      }
+      // Panes.
+      for (var i = 0; i < panes.length; i++) {
+        var p = panes[i];
+        if (p.dead) continue;
+        if (ball.x + R > p.x && ball.x - R < p.x + p.w && ball.y + R > p.y && ball.y - R < p.y + p.h) {
+          p.hp--;
+          if (p.hp <= 0) {
+            p.dead = true; cleared++;
+            var pts = ROSE_ROW_PTS[p.row];
+            score += pts;
+            popups.push({ x: p.x + p.w / 2, y: p.y + 8, text: '+' + pts, color: '#f7ecd4', t: 0.6 });
+            if (Math.random() < 0.09) dropGift(p.x + p.w / 2, p.y + p.h);
+            if (panes.every(function (q) { return q.dead; })) { nextWindow(); return; }
+          }
+          // Bounce off the shallower axis of overlap.
+          var ox = Math.min(ball.x + R - p.x, p.x + p.w - (ball.x - R));
+          var oy = Math.min(ball.y + R - p.y, p.y + p.h - (ball.y - R));
+          if (ox < oy) ball.vx = ball.x < p.x + p.w / 2 ? -Math.abs(ball.vx) : Math.abs(ball.vx);
+          else ball.vy = ball.y < p.y + p.h / 2 ? -Math.abs(ball.vy) : Math.abs(ball.vy);
+          updateHud();
+          break;
+        }
+      }
+      if (ball.y - R > GAME_H) loseBall();
+    }
+    function tick(dt) {
+      if (destroyed) return;
+      popups.forEach(function (p) { p.t -= dt; p.y -= 18 * dt; });
+      popups = popups.filter(function (p) { return p.t > 0; });
+      if (paused || state !== 'playing') return;
+      var ax = keys ? keys.axis().x : 0;
+      if (ax) paddle.x = clamp(paddle.x + ax * 380 * dt, paddle.w / 2, GAME_W - paddle.w / 2);
+      if (paddle.wideT > 0) { paddle.wideT -= dt; if (paddle.wideT <= 0) paddle.w = 84; }
+      if (ball.slowT > 0) ball.slowT -= dt;
+      stepBall(dt);
+      // Falling gifts: catch one on the ledge for its gift.
+      for (var i = gifts.length - 1; i >= 0; i--) {
+        var g = gifts[i]; g.t += dt; g.y += 95 * dt;
+        if (g.y >= GAME_H - 30 && Math.abs(g.x - paddle.x) <= paddle.w / 2 + 8) {
+          if (g.kind === 'wide') { paddle.w = 124; paddle.wideT = 12; api.showBanner('A wider ledge', 1100); }
+          else if (g.kind === 'slow') { ball.slowT = 9; api.showBanner('A gentler ball', 1100); }
+          else { lives = Math.min(5, lives + 1); api.showBanner('A spare light', 1100); }
+          gifts.splice(i, 1); updateHud();
+        } else if (g.y > GAME_H + 6) gifts.splice(i, 1);
+      }
+    }
+    var roseBg = null;
+    function draw() {
+      var ctx = api.ctx;
+      if (!roseBg) {
+        roseBg = ctx.createLinearGradient(0, 0, 0, GAME_H);
+        roseBg.addColorStop(0, '#1d1a24'); roseBg.addColorStop(1, '#2c2118');
+      }
+      ctx.fillStyle = roseBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // Light through the window: a soft fan over the nave floor.
+      ctx.fillStyle = 'rgba(217,180,90,0.05)';
+      ctx.beginPath(); ctx.moveTo(70, 150); ctx.lineTo(410, 150); ctx.lineTo(470, GAME_H); ctx.lineTo(10, GAME_H); ctx.closePath(); ctx.fill();
+      // The roundel over the panes.
+      ctx.beginPath(); ctx.arc(GAME_W / 2, 26, 15, 0, Math.PI * 2);
+      ctx.fillStyle = '#b28a2e'; ctx.fill();
+      ctx.beginPath(); ctx.arc(GAME_W / 2, 26, 8, 0, Math.PI * 2);
+      ctx.fillStyle = '#7d2230'; ctx.fill();
+      panes.forEach(function (p) {
+        if (p.dead) return;
+        ctx.fillStyle = ROSE_COLORS[p.row];
+        ctx.globalAlpha = p.hp === 2 ? 1 : 0.88;
+        ctx.fillRect(p.x, p.y, p.w, p.h);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = 'rgba(10,8,6,0.8)'; ctx.lineWidth = 1.6; ctx.strokeRect(p.x, p.y, p.w, p.h);
+        if (p.hp === 2) { ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(p.x + 3, p.y + 3, p.w - 6, 4); }
+      });
+      gifts.forEach(function (g) {
+        ctx.beginPath(); ctx.arc(g.x, g.y, 8, 0, Math.PI * 2);
+        ctx.fillStyle = g.kind === 'wide' ? '#2e5e4e' : g.kind === 'slow' ? '#31456e' : '#7d2230'; ctx.fill();
+        ctx.fillStyle = '#f7ecd4'; ctx.font = 'bold 10px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(g.kind === 'wide' ? 'W' : g.kind === 'slow' ? 'S' : '+', g.x, g.y + 3.5);
+        ctx.textAlign = 'left';
+      });
+      // The ledge and the ball.
+      var py = GAME_H - 26;
+      ctx.fillStyle = '#8a6f3c'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 9);
+      ctx.fillStyle = '#d9b45a'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 3);
+      if (state === 'playing' || state === 'ready') {
+        ctx.beginPath(); ctx.arc(ball.x || paddle.x, ball.y || GAME_H - 34, 6, 0, Math.PI * 2);
+        ctx.fillStyle = '#f7ecd4'; ctx.fill();
+        ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1.5; ctx.stroke();
+        if (ball.stuck && state === 'playing') {
+          ctx.fillStyle = '#f7ecd4'; ctx.font = '13px Georgia'; ctx.textAlign = 'center';
+          ctx.fillText(hasKeyboard() ? 'Click, tap or press Space to loose the ball' : 'Tap to loose the ball', GAME_W / 2, GAME_H - 48);
+          ctx.textAlign = 'left';
+        }
+      }
+      popups.forEach(function (p) {
+        ctx.globalAlpha = Math.min(1, p.t / 0.3);
+        ctx.fillStyle = p.color; ctx.font = 'bold 13px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+      });
+      if (paused) {
+        ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(hasKeyboard() ? 'Paused — press P to resume' : 'Paused — tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
+      }
+    }
+    function loop(t) {
+      if (destroyed) return;
+      var dt = Math.min(0.033, (t - last) / 1000 || 0); last = t;
+      tick(dt); draw();
+      raf = requestAnimationFrame(loop);
+    }
+    function doPause() { if (state === 'playing') { paused = true; api.pauseBtn.textContent = 'Resume'; } }
+    function doResume() { paused = false; api.pauseBtn.textContent = 'Pause'; }
+    var cleanupPause = wirePause(api, function () { return paused; }, doPause, doResume);
+    keys = makeKeys();
+    document.addEventListener('keydown', onKey);
+    function onKey(e) {
+      if (kbdTyping(e)) return;
+      var k = e.key.toLowerCase();
+      if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
+      if (k === ' ' && state === 'playing' && !paused) { e.preventDefault(); launch(); }
+    }
+    function movePaddleTo(clientPt) {
+      var pt = canvasPoint(api.canvas, clientPt);
+      paddle.x = clamp(pt.x, paddle.w / 2, GAME_W - paddle.w / 2);
+    }
+    api.canvas.addEventListener('pointerdown', function (e) { movePaddleTo(e); launch(); });
+    api.canvas.addEventListener('pointermove', function (e) { if (state === 'playing' && !paused) movePaddleTo(e); });
+    api.actions.appendChild(el('p', 'game-note', gameNote('Move with the mouse, the arrow keys, or by dragging on the window. Click, tap or Space looses the ball. Where the ball lands on the ledge sets its angle: centre climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light. On a phone, drag on the window to steer.', 'Drag on the window to steer the ledge; tap to loose the ball. Where the ball lands on the ledge sets its angle: centre climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light.')));
+    api.showOverlay('<h3>The Rose Window</h3><p>A great round window of coloured panes, one ball, and the ledge below it. Keep the ball in play and it climbs and clears the panes; clear the whole window and a fresh one is glazed, faster and deeper than the last. Where the ball lands on the ledge sets its angle, so steer for the pane you want. The highest panes pay the most, and now and then a broken pane drops a gift: a wider ledge, a gentler ball, a spare light. Three lights to a game. ' + gameMark('rose') + '</p>' +
+      diffPickerHtml('rose', diff) +
+      '<button type="button" class="big-btn press" id="rose-start">Take up the ball</button>' +
+      kbdHint('Keyboard: Space or Enter starts · arrows steer · Space looses the ball.'));
+    wireDiffButtons(api.overlay, 'rose', function () { return diff; }, function (d) { diff = d; writeDiff('rose', d); applyDiff(); });
+    var s = document.getElementById('rose-start');
+    if (s) s.addEventListener('click', startGame);
+    buildWindow(); serve();
+    updateHud();
+    last = performance.now(); raf = requestAnimationFrame(loop);
+    return function cleanup() {
+      destroyed = true; cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', onKey);
+      cleanupPause();
+      if (keys) keys.cleanup();
+    };
+  }
   // __MORE_GAMES__
 
   renderShelf();
