@@ -3447,26 +3447,31 @@ app.post('/priest/:id/review', async (req, res) => {
   const churchRaw = String(req.body.church_beauty || '').trim();
   const churchBeauty = churchRaw === '' ? null : Number(churchRaw);
   if (churchBeauty !== null && !(Number.isInteger(churchBeauty) && churchBeauty >= 1 && churchBeauty <= 5)) {
+    await audit('review_validation_failed', 'priest', pid, 'church_beauty');
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Church beauty, if given, must be a whole number from 1 to 5.</p>'));
   }
   if (![pace, homily, likability].every((v) => Number.isInteger(v) && v >= 1 && v <= 5)) {
+    await audit('review_validation_failed', 'priest', pid, 'ratings');
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Each rating must be a whole number from 1 to 5.</p>'));
   }
   // Attendance is optional (audit item 7): empty stores NULL; a
   // non-empty value must still be one of the offered options, so the
   // stored vocabulary the profile display relies on cannot drift.
   if (attendance !== '' && !ATTENDANCE_OPTIONS.includes(attendance)) {
+    await audit('review_validation_failed', 'priest', pid, 'attendance');
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>That attendance choice is not one of the options. Please pick from the list or leave it blank.</p>'));
   }
   // One combined attestation (audit item 7), replacing the two separate
   // checkboxes. The Terms page already states it as one confirmation.
   if (!req.body.attest) {
+    await audit('review_validation_failed', 'priest', pid, 'attestation');
     return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Please confirm you are 18 or older and that the review is your own honest opinion.</p>'));
   }
   const token = sourceTokenHash(req);
   const bHash = srcCookieHash(ensureSrcCookie(req, res));
   const screen = screenBody(body);
   if (screen.outcome === 'refuse') {
+    await audit('review_refused', 'priest', pid, screen.reason);
     const msg = screen.reason === 'profanity'
       ? 'Reviews with bad language are not accepted. Please reword your review without the bad language. Nothing was published and nothing is held.'
       : 'Reviews containing private contact details such as phone numbers or email addresses are not accepted. Nothing was published and nothing is held.';
@@ -3475,11 +3480,13 @@ app.post('/priest/:id/review', async (req, res) => {
   // Duplicate check: same priest, same source token (any non-rejected review).
   const dup = await pool.query(`SELECT id FROM reviews WHERE priest_id=$1 AND status <> 'rejected' AND (source_token_hash=$2 OR browser_token_hash=$3) LIMIT 1`, [pid, token, bHash]);
   if (dup.rows.length) {
+    await audit('review_refused', 'priest', pid, 'duplicate');
     return res.status(400).send(page('Review refused', '<h1>Review refused</h1><p>You have already submitted a review of this priest. Repeat reviews of the same priest from the same source are not accepted.</p>'));
   }
   // Burst check: more than BURST_LIMIT reviews in the last hour from this source.
   const burst = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE source_token_hash=$1 AND created_at > NOW() - INTERVAL '1 hour'`, [token]);
   if (burst.rows[0].n >= BURST_LIMIT) {
+    await audit('review_refused', 'priest', pid, 'burst');
     return res.status(429).send(page('Review refused', `<h1>Review refused</h1><p>Too many reviews in a short time. After ${BURST_LIMIT} reviews in an hour from one source, further reviews are refused. Please try again later.</p>`));
   }
   let status = screen.outcome === 'approve' ? 'approved' : 'pending';
@@ -3547,7 +3554,7 @@ app.get('/add-priest', (req, res) => res.send(page('Add a priest', `<h1>Add a pr
     <p><label>City: <input name="city" maxlength="100"></label></p>
     <p><label>State: <input name="state" maxlength="2"></label></p>
     <p><label>ZIP (optional, only used for exact-ZIP matching of this user-added profile): <input name="zip" pattern="\\d{5}"></label></p>
-    <button type="submit">Submit for moderation</button></form>`)));
+    <button type="submit">Submit for moderation</button></form>`, '', { canonical: '/add-priest', description: 'Add a priest who is missing from the RateMyFather directory. Submissions are held for moderation before going public.' })));
 app.post('/add-priest', submitLimiter, async (req, res) => {
   const name = (req.body.name || '').trim();
   if (!name) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name is required.</p>'));
@@ -3608,7 +3615,7 @@ app.get('/legal', (req, res) => res.send(page('Legal notices', `<h1>Legal notice
   <form action="/legal" method="post">
     <p><label>Notice (required):<br><textarea name="details" rows="6" maxlength="5000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
-    <button type="submit">Submit notice</button></form>`)));
+    <button type="submit">Submit notice</button></form>`, '', { canonical: '/legal', description: 'Legal notices for RateMyFather: how to submit a notice about content on the site, and how notices are handled.' })));
 app.post('/legal', submitLimiter, async (req, res) => {
   const details = (req.body.details || '').trim();
   if (!details) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text is required.</p>'));
@@ -4202,7 +4209,7 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>By submitting a review, you confirm you are 18 or older and that the review is your own honest opinion. You are responsible for what you submit. You must not submit private contact details, unverified factual allegations about identifiable people, or content you do not have the right to post.</p>
   <p>RateMyFather is not liable for user-submitted content. The site hosts reviews as a platform for user opinions; it does not adopt, verify, or stand behind them.</p>
   <p>The owner may approve, hold, reject, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to stay published.</p>
-  <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the correction form on a priest's profile to request a correction, a right of reply, or a removal. Links to both are in the footer of every page.</p>
+  <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the correction form on a priest's profile to request a correction, a right of reply, or a removal. The Legal notices link is in the footer of every page; the correction form is on the priest's profile.</p>
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
   <p>This site does not claim that the site or its owner is immune from suit.</p>`, { canonical: '/terms', description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
@@ -4214,6 +4221,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Search misses:</strong> when a directory search returns no results, the search text is stored on its own, with no source token and nothing that identifies the searcher, so the owner can see which priests, parishes, or places people looked for and did not find.</li>
+  <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
   <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
@@ -4322,6 +4330,15 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   for (const [phrase, f] of filterMap) if (lower.includes(phrase)) { filter = f; break; }
   const col = filter ? FILTERS[filter] : null;
 
+  // Mass-times questions (Stage 4 audit, Dec 3, 2026): the site never
+  // lists, copies, or stores Mass times — every profile links out to
+  // MassTimes.org instead. Without this intent the question fell
+  // through to the parish match and answered with the priest's
+  // assignment, which does not answer what was asked.
+  if (/\bmass times?\b/.test(lower) || /\bwhen (is|are) (the )?mass/.test(lower) || /\bwhat time\b.*\bmass\b/.test(lower)) {
+    return res.json({ text: 'RateMyFather does not list Mass times, and it does not copy or store them. Mass times are on MassTimes.org, a separate site: each priest profile here has a "Find Mass times" link for his parish, under "Going to Mass".', cards: [] });
+  }
+
   const toCards = (list) => list.map(({ p, st }) => ({
     id: p.id, url: `/priest/${p.id}`, name: p.name,
     assignment: assignmentText(p),
@@ -4388,7 +4405,25 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       if (area) {
         const d = await placeData('p.city ILIKE $1 AND p.state = $2', [area.city, area.state]);
         const ans = placeAnswer(`${area.city}, ${area.state}`, d, countOnly);
-        if (ans) return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. ${ans.text}`, cards: ans.cards });
+        // Exact-ZIP listings (user-added profiles carry the directory's
+        // only ZIPs) belong in a ZIP answer even when they sit outside
+        // the ZIP's metro city — browse shows them, so the chatbot
+        // must not silently drop them (Stage 4 audit, Dec 3, 2026).
+        const exact = (await pool.query(`SELECT p.* FROM priests p WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.zip = $1 ORDER BY p.name LIMIT 5`, [zipHit])).rows;
+        if (ans) {
+          const shown = new Set(ans.cards.map((c) => c.id));
+          const extra = exact.filter((p) => !shown.has(p.id));
+          if (extra.length) {
+            const stats = await statsFor(extra.map((p) => p.id));
+            ans.cards = ans.cards.concat(toCards(extra.map((p) => ({ p, st: stats[p.id] }))));
+            ans.text += ` Also listed with that exact ZIP: ${extra.map((p) => `${p.name} (${p.city}, ${p.state})`).join('; ')}.`;
+          }
+          return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. ${ans.text}`, cards: ans.cards });
+        }
+        if (exact.length) {
+          const stats = await statsFor(exact.map((p) => p.id));
+          return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. No priests are listed in ${area.city} itself, but ${exact.length} ${exact.length === 1 ? 'priest is' : 'priests are'} listed with that exact ZIP: ${exact.map((p) => `${p.name} (${p.city}, ${p.state})`).join('; ')}.`, cards: toCards(exact.map((p) => ({ p, st: stats[p.id] }))) });
+        }
         return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area, but no priests are listed there in the directory.`, cards: [] });
       }
     }
@@ -4407,7 +4442,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         const tailCity = await chatResolveCity(inTail[2].split(' ').filter((w) => !CHAT_SCAFFOLD.has(w)).map(searchNormWord).join(' '));
         if (tailCity) { scope = tailCity; pPhrase = inTail[1]; }
       }
-      pPhrase = pPhrase.split(' ').filter((w) => !CHAT_SCAFFOLD.has(w) && !['parish', 'church', 'mission', 'cathedral', 'basilica', 'shrine', 'chapel'].includes(w)).map(searchNormWord).join(' ').trim();
+      pPhrase = pPhrase.split(' ').filter((w) => !CHAT_SCAFFOLD.has(w) && !/^(19|20)\d{2}$/.test(w) && !['parish', 'church', 'mission', 'cathedral', 'basilica', 'shrine', 'chapel'].includes(w)).map(searchNormWord).join(' ').trim();
       if (pPhrase.length >= 4) {
         async function parishQuery(phrase, sc) {
           // Word-wise AND matching, not one contiguous substring: the
@@ -4466,6 +4501,22 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     // City intent, under the place-resolution rule.
     if (candPhrase) {
       const resolved = await chatResolveCity(candPhrase);
+      // An explicit state in the question binds the city (Stage 4
+      // audit, Dec 3, 2026): "priests in Thomaston, GA" resolved to
+      // Thomaston, CT because the dominant-city test ignores the
+      // stated state. When the stated state has this city, answer for
+      // it; when the resolved city is in a different state than the
+      // one stated, say plainly that the stated place has no listings
+      // instead of substituting another state's city.
+      if (stateHit && resolved) {
+        const sd = await placeData('p.city ILIKE $1 AND p.state = $2', [candPhrase, stateHit.code]);
+        if (sd.total) {
+          const ans = placeAnswer(`${resolved.city}, ${stateHit.code}`, sd, countOnly);
+          if (ans) return res.json(ans);
+        } else if (resolved.state !== stateHit.code) {
+          return res.json({ text: `No priests are listed in ${resolved.city}, ${stateHit.name} in the directory. (There are listings under the same city name in ${resolved.state}, but that is a different state from the one you asked about.)`, cards: [] });
+        }
+      }
       if (resolved && resolved.ambiguous) {
         const names = resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ');
         return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${names}. Add the state, for example "priests in ${resolved.ambiguous[0].city}, ${resolved.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
@@ -4529,7 +4580,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       }
     }
     const words = lower.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);
-    const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any']);
+    const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any', 'dead', 'deceased', 'alive', 'died', 'still', 'living']);
     const terms = [...new Set(words.filter((w) => !stop.has(w)))].slice(0, 5);
     if (terms.length) {
       const like = terms.map((t) => `%${t}%`);
@@ -4578,15 +4629,30 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     }
   }
   if (!priests.length) {
+    // National overall ranking (Stage 4 audit, Dec 3, 2026): "who are
+    // the highest rated priests?" with no place and no category fell
+    // through to the name search and answered "could not find", even
+    // though rated priests exist. Answer it with the same shrunk
+    // overall ranking every other surface uses.
+    if (/\b(highest|top|best)\b[^.]*\brated\b/.test(lower) || /\bbest priests\b/.test(lower)) {
+      const { rows } = await pool.query(
+        `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${orderExpr} DESC, COUNT(r.id) DESC, p.id LIMIT 5`);
+      if (rows.length) {
+        const top = rows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
+        return res.json({ text: `The highest rated priests across the whole directory, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`, cards: toCards(top) });
+      }
+    }
     return res.json({ text: `I could not find a matching priest in the directory. You can add a priest for moderation review.`, cards: [], addLink: '/add-priest' });
   }
   const cards = toCards(priests);
   const first = cards[0];
   const text = filter
     ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`
-    : (first.reviewCount === 0
-      ? `${first.name} is listed but has no reviews yet: Not rated yet.`
-      : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
+    : priests.length > 1
+      ? `I found ${priests.length} priests matching that name in the directory, so there is more than one match. The cards show them; add a city or a parish to narrow it down. First match: ${first.name}: ${assignmentText(priests[0].p)}.`
+      : (first.reviewCount === 0
+        ? `${first.name} is listed but has no reviews yet: Not rated yet.`
+        : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
   res.json({ text, cards });
 });
 
