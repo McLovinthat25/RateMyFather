@@ -363,7 +363,7 @@ async function liveChecks(kindOf) {
   // database under the site's own rules.
   const { text: sm } = await fetchText(`${BASE_URL}/sitemap.xml`);
   const liveCount = (sm.match(/<loc>/g) || []).length;
-  const profiles = await q(`SELECT COUNT(*)::int AS n FROM priests p WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND NOT (p.verification_status IS DISTINCT FROM 'verified' AND (p.city IS NULL OR btrim(p.city) = '') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved'))`);
+  const profiles = await q(`SELECT COUNT(*)::int AS n FROM priests p WHERE p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND NOT ((p.city IS NULL OR btrim(p.city) = '') AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AND (p.verification_status IS DISTINCT FROM 'verified' OR (p.life_status = 'active' AND btrim(COALESCE(p.parish, '')) = 'Retired' AND (p.state IS NULL OR btrim(p.state) = ''))))`);
   const cities = await q(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= 30) t`);
   const dioNames = extractLiteral('DIOCESE_NAMES', 'object');
   const sectionCodes = extractLiteral('SECTION_CODE_LABELS', 'object');
