@@ -1865,7 +1865,7 @@ app.get('/api/search/suggest', async (req, res) => {
 // is collected or stored: the parish name, city, state and the score are
 // all that is kept. A player who never sets a home parish plays exactly
 // as before, and scores are never submitted.
-const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'flee', 'cross', 'pastor', 'defence', 'pilgrim', 'procession', 'rose', 'trivia'];
+const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'cross', 'pastor', 'defence', 'pilgrim', 'procession', 'rose', 'ember', 'trivia'];
 function parishKey(parish, city, state) {
   return [parish, city, state].map((s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()).join('|');
 }
@@ -2166,7 +2166,7 @@ app.get('/games', async (req, res) => {
     // and offer a retry instead of leaving "Loading games…" up forever.
     setTimeout(function () {
       var root = document.getElementById('arcade-root');
-      if (!root || root.querySelector('.arcade-shelf, .game-stage, .pastor-wrap')) return;
+      if (!root || root.querySelector('.arcade-shelf, .game-stage, .pastor-wrap, .pilgrim-wrap')) return;
       root.innerHTML = '<p class="notice">The games did not load. Check your connection and try again.</p><p><button type="button" id="games-retry">Try again</button></p>';
       var rb = document.getElementById('games-retry');
       if (rb) rb.addEventListener('click', function () { location.reload(); });

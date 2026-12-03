@@ -120,3 +120,23 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
    exists only on the review form). Desktop and other pages are
    unchanged: the row is only sticky under this media query. */
 @media (max-width:639px){body:has(.submit-row) #chat-widget{bottom:calc(88px + env(safe-area-inset-bottom,0px))}}
+
+/* Arcade cohesion layer (Dec 3, 2026): one designed collection. The
+   overlay and the banner arrive with a small, shared motion instead of
+   snapping in; shelf cards lift a touch under a real pointer; every
+   game's primary button already shares the gold treatment above.
+   Motion is brief and respects reduced-motion settings. */
+@keyframes rmf-overlay-in{from{opacity:0}to{opacity:1}}
+@keyframes rmf-banner-pop{0%{transform:translateX(-50%) scale(.82)}55%{transform:translateX(-50%) scale(1.06)}100%{transform:translateX(-50%) scale(1)}}
+.game-overlay{animation:rmf-overlay-in .18s ease-out}
+.game-banner{animation:rmf-banner-pop .28s ease-out}
+.game-card{transition:transform .18s ease-out,box-shadow .18s ease-out}
+@media (hover:hover) and (pointer:fine){.game-card:hover{transform:translateY(-2px);box-shadow:var(--shadow-lift)}}
+@media (prefers-reduced-motion:reduce){.game-overlay,.game-banner{animation:none}.game-card{transition:none}}
+.mass-schedule-box{margin:28px 0}
+.sched-list{margin:10px 0 4px}
+.sched-row{display:flex;gap:14px;padding:7px 0;border-bottom:1px solid var(--border)}
+.sched-row:last-child{border-bottom:none}
+.sched-row dt{flex:0 0 9.5rem;font-weight:700}
+.sched-row dd{margin:0}
+@media (max-width:639px){.sched-row{flex-direction:column;gap:0}.sched-row dt{flex:none}}

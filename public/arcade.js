@@ -138,7 +138,16 @@
     head.appendChild(back); head.appendChild(title); head.appendChild(pauseBtn);
     var wrap = el('div', 'game-canvas-wrap');
     var canvas = document.createElement('canvas');
-    canvas.width = GAME_W; canvas.height = GAME_H;
+    // Retina crispness (Dec 3 cohesion pass): the backing store is
+    // scaled by the device pixel ratio (capped at 2) and the context
+    // pre-scaled to match, so every game keeps drawing in the same
+    // 480x320 space while its lines and text land on physical pixels
+    // instead of smearing across them on a retina screen. Pointer
+    // math (canvasPoint) divides by the real backing size, so touch
+    // coordinates stay exact at any ratio.
+    var dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+    canvas.width = Math.round(GAME_W * dpr); canvas.height = Math.round(GAME_H * dpr);
+    canvas.getContext('2d').scale(dpr, dpr);
     canvas.setAttribute('aria-label', opts.title);
     // Dragging on the field must move the player, not scroll the page.
     canvas.style.touchAction = 'none';
@@ -363,13 +372,13 @@
     { id: 'maze', title: 'Candle Maze', blurb: 'Light 110 candles to complete the vigil while four sins hunt you. Holy water turns the tables.', verdict: 'Best for steady nerves.', how: 'Arrows or WASD to steer, or swipe and drag on the field. Father walks on his own. Once per life, grace shields you from a catch.', howTouch: 'Swipe and drag on the field to steer. Father walks on his own. Once per life, grace shields you from a catch.', mount: mountMaze },
     { id: 'steeple', title: 'Steeple Stack', blurb: 'Stack the stones into the tallest steeple. Mind the wind after stone fifteen.', verdict: 'Best for patient builders.', how: 'Tap or press Space to drop a stone on the tower. Once per run the buttress catches a clean miss.', howTouch: 'Tap to drop a stone on the tower. Once per run the buttress catches a clean miss.', mount: mountSteeple },
     { id: 'dash', title: 'Sanctuary Dash', blurb: 'The golden cube never stops. Jump the thorns, ride the pews, and reach the sanctuary 9,200px down the nave.', verdict: 'Best for quick reflexes.', how: 'Space, Up, W, click or tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', howTouch: 'Tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', mount: mountDash },
-    { id: 'flee', title: 'Flee the Sins', blurb: 'Outrun the seven sins. Grab halos, dash with grace, and mind the confession bell.', verdict: 'Best for a chase.', how: 'Arrows to move, Space for a grace-dash. On a phone, drag on the floor to run, tap to dash. Halos earn guardian halos that turn one catch aside — each new one takes more halos than the last.', howTouch: 'Drag on the floor to run, tap to dash. Halos earn guardian halos that turn one catch aside — each new one takes more halos than the last.', mount: mountFlee },
     { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
     { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
     { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
     { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'Walk the long road to the shrine before the feast day. Mind his food, his strength and his purse, and answer the road\u2019s choices as they come.', verdict: 'Best for a long walk.', how: 'Press 1 to 3 to choose each day\u2019s work, or click: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Space camps for the night. The road remembers what he did early, and the mountain pass is where it settles its accounts.', howTouch: 'Tap each day\u2019s work: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Camp or take an inn at night. The road remembers what he did early.', mount: mountPilgrim },
     { id: 'procession', title: 'The Long Procession', blurb: 'Lead the candle-bearer through the dark nave and gather the candles. Every one lit adds a follower to the line, and the line itself is the danger.', verdict: 'Best for route planners.', how: 'Arrows or WASD to steer, or swipe the field. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows. Never cross your own line.', howTouch: 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. Never cross your own line.', mount: mountProcession },
     { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
+    { id: 'ember', title: 'Ember Guard', blurb: 'Embers are drifting over the parish rooftops. Quench them with the fonts before the roofs catch.', verdict: 'Best for cool heads.', how: 'Click where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', howTouch: 'Tap where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', mount: mountEmber },
   ];
 
   // ---- arcade shelf ----
@@ -458,7 +467,7 @@
   // Top parishes across the country, per game. The player's home parish
   // row is marked when it is on the board.
   var currentBoardGame = 'rungun';
-  var BOARD_GAME_LABELS = { rungun: 'Parish Bowl', stack: 'Blocks', maze: 'Candle Maze', steeple: 'Steeple Stack', dash: 'Sanctuary Dash', flee: 'Flee the Sins', cross: 'Crossing', pastor: 'Parish Pastor', defence: 'Defence', pilgrim: 'Pilgrim', procession: 'Procession', rose: 'Rose Window', trivia: 'Trivia' };
+  var BOARD_GAME_LABELS = { rungun: 'Parish Bowl', stack: 'Blocks', maze: 'Candle Maze', steeple: 'Steeple Stack', dash: 'Sanctuary Dash', cross: 'Crossing', pastor: 'Parish Pastor', defence: 'Defence', pilgrim: 'Pilgrim', procession: 'Procession', rose: 'Rose Window', ember: 'Ember Guard', trivia: 'Trivia' };
   function leaderboardPanel() {
     var panel = el('div', 'game-card');
     panel.style.marginTop = '14px';
@@ -723,19 +732,19 @@
   var BOWL_BURGUNDY = '#6e1a26', BOWL_BURGUNDY_DEEP = '#521219', BOWL_BURGUNDY_BRIGHT = '#a02c3c';
   var BOWL_GOLD = '#b28a2e', BOWL_GOLD_BRIGHT = '#d9b45a', BOWL_GOLD_PALE = '#f0d48a';
   var BOWL_PARCHMENT = '#f7ecd4', BOWL_INK = '#2b1d12';
-  // Uniforms (Nov 10, Mikey: let the player change the kits). One scheme
-  // is a home kit (Father, Your Parish) and an away kit (St Swithin's).
-  // Every disc stays dark enough for the white F/S letter, and every kit
-  // stays clear of the green field and of the other kit, so the two teams
-  // always read apart on the pitch. Only the on-field discs change: the
-  // end zone, scoreboard, cards and buttons keep the brand burgundy and
-  // gold, so a kit can never make the game itself confusing.
+  // Uniforms (Nov 10, Mikey: let the player change the kits; Dec 3,
+  // Mikey: cut back to just two combos — "too much right now"). One
+  // scheme is a home kit (Father, Your Parish) and an away kit
+  // (St Swithin's). Every disc stays dark enough for the white F/S
+  // letter, and every kit stays clear of the green field and of the
+  // other kit, so the two teams always read apart on the pitch. Only
+  // the on-field discs change: the end zone, scoreboard, cards and
+  // buttons keep the brand burgundy and gold, so a kit can never make
+  // the game itself confusing. The two kept are the brand Classic and
+  // the Navy, the pair that read best against each other on the green.
   var BOWL_UNIFORMS = [
     { id: 'classic', name: 'Classic', home: { bright: '#8a2a38', deep: '#6e1a26', ring: '#b28a2e' }, away: { bright: '#4a3826', deep: '#241a10', ring: '#f7ecd4' } },
     { id: 'navy', name: 'Navy', home: { bright: '#2e4a7d', deep: '#1e3257', ring: '#d9b45a' }, away: { bright: '#8a2a38', deep: '#6e1a26', ring: '#f7ecd4' } },
-    { id: 'royal', name: 'Royal', home: { bright: '#2f5aa8', deep: '#1e3f7d', ring: '#ffffff' }, away: { bright: '#3d3d3d', deep: '#1c1c1c', ring: '#f7ecd4' } },
-    { id: 'purple', name: 'Purple', home: { bright: '#5b3a7a', deep: '#3f2a57', ring: '#d9b45a' }, away: { bright: '#9a4a16', deep: '#6e3410', ring: '#f7ecd4' } },
-    { id: 'teal', name: 'Teal', home: { bright: '#17706a', deep: '#0f4a46', ring: '#d9b45a' }, away: { bright: '#7d2430', deep: '#521219', ring: '#f7ecd4' } },
   ];
   function bowlUniform(id) { for (var i = 0; i < BOWL_UNIFORMS.length; i++) if (BOWL_UNIFORMS[i].id === id) return BOWL_UNIFORMS[i]; return BOWL_UNIFORMS[0]; }
   function readBowlUniform() { return bowlUniform(storeGet('rmf-parish-bowl-uniform')); }
@@ -774,46 +783,9 @@
         return '<button type="button" class="press diff-btn" data-diff="' + d + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="' + BOWL_SEG_STYLE + 'font-size:12px;' + (on ? 'background:#6e1a26;color:#f7ecd4;' : '') + '">' + DIFF_LABEL[d] + '</button>';
       }).join('')) + '</div>';
   }
-  // Field surfaces (Nov 25, Mikey: a field colour choice, with a
-  // stained-glass option). Classic is the mown green the game has
-  // always had; Stained Glass lays the pitch out in jewel-tone panes
-  // with dark leading, in burgundy, amber and deep blue; Midnight is a
-  // deep blue night pitch. The choice is remembered like the uniforms,
-  // and the yard lines and numbers brighten on the dark surfaces so
-  // the markings read on every field.
-  var BOWL_FIELDS = [
-    { id: 'classic', name: 'Classic', swatch: 'linear-gradient(180deg,#21543a,#1a4230)' },
-    { id: 'stained', name: 'Stained Glass', swatch: 'repeating-linear-gradient(90deg,#5e1a24 0 6px,#7a5a17 6px 12px,#1d3557 12px 18px,#3d2a57 18px 24px)' },
-    { id: 'midnight', name: 'Midnight', swatch: 'linear-gradient(180deg,#26304f,#171f36)' },
-  ];
-  var BOWL_STAINED_TONES = ['#5e1a24', '#7a5a17', '#1d3557', '#3d2a57'];
-  function bowlField(id) { for (var i = 0; i < BOWL_FIELDS.length; i++) if (BOWL_FIELDS[i].id === id) return BOWL_FIELDS[i]; return BOWL_FIELDS[0]; }
-  function readBowlField() { return bowlField(storeGet('rmf-parish-bowl-field')); }
-  function fieldPickerHtml(cur) {
-    return '<div class="field-row" style="margin:0 0 9px;">' + bowlSegLabel('Field') + bowlSegRow(
-      BOWL_FIELDS.map(function (f) {
-        var on = f.id === cur;
-        return '<button type="button" class="press field-btn" data-field="' + f.id + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="' + BOWL_SEG_STYLE + (on ? BOWL_SEG_ON : '') + '">' +
-          '<span style="display:inline-block;width:22px;height:12px;border-radius:3px;border:1px solid rgba(43,29,18,.5);background:' + f.swatch + ';vertical-align:-2px;margin-right:5px;"></span>' +
-          '<span style="font-size:11px;">' + f.name + '</span></button>';
-      }).join('')) + '</div>';
-  }
-  function wireFieldButtons(root, get, set) {
-    if (!root) return;
-    var btns = root.querySelectorAll('.field-btn');
-    btns.forEach(function (b) {
-      b.addEventListener('click', function () {
-        set(b.getAttribute('data-field'));
-        btns.forEach(function (x) {
-          var on = x.getAttribute('data-field') === get();
-          x.setAttribute('aria-pressed', on ? 'true' : 'false');
-          x.style.background = on ? '#6e1a26' : '';
-          x.style.color = on ? '#f7ecd4' : '';
-          x.style.boxShadow = on ? '0 0 0 2px #b28a2e' : '';
-        });
-      });
-    });
-  }
+  // Field surface: the Bowl plays on the normal green field only
+  // (Dec 3, Mikey: the Stained Glass and Midnight surfaces and their
+  // picker are removed — "just keep just the normal green field").
   function wireUniformButtons(root, get, set) {
     if (!root) return;
     var btns = root.querySelectorAll('.uniform-btn');
@@ -837,7 +809,7 @@
     var priestName = storeGet('rmf-parish-bowl-priest') || 'Father';
     var diff = readDiff('rungun'); // Easy / Medium / Hard; Medium is the tuned default
     var uniform = readBowlUniform(); // kit choice, remembered in the browser
-    var field = readBowlField(); // field surface choice, remembered the same way
+    storeDel('rmf-parish-bowl-field'); // the field choice is gone (Dec 3): drop the saved preference
     var defLo = 100, defHi = 125, covLo = 110, covHi = 130, defBase = 3;
     var passLimit = BOWL_PASS_TIME_LIMIT, oppChance = 0.5, waveSecs = BOWL_WAVE_SECONDS;
     var blockerChance = 0.35, blockerCount = 2; // how often blockers line up, and how many
@@ -1499,13 +1471,11 @@
         '<p style="margin:0 0 10px;font-size:13.5px;line-height:1.4;max-width:none;">Four 45-second quarters. Run or pass: four downs to gain ten yards, a touchdown worth the yards plus a hundred. St Swithin\u2019s drive after every quarter. Two blockers sometimes clear your lane \u2014 always, on Easy. <span style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b5636;">' + gameMark('rungun') + '</span></p>',
         bowlDiffRowHtml(diff) +
         uniformPickerHtml(uniform.id) +
-        fieldPickerHtml(field.id) +
         bowlBtn('bowl-kickoff', 'Kick off for ' + esc(parishName)) +
         keyHint('Keyboard: Space or Enter kicks off · R runs, T throws.') +
         '<button type="button" class="linklike" id="bowl-custom">Play as your home parish priest</button>', true));
       wireDiffButtons(api.overlay, 'rungun', function () { return diff; }, function (d) { diff = d; writeDiff('rungun', d); applyBowlDiff(); });
       wireUniformButtons(api.overlay, function () { return uniform.id; }, function (u) { uniform = bowlUniform(u); storeSet('rmf-parish-bowl-uniform', u); });
-      wireFieldButtons(api.overlay, function () { return field.id; }, function (f) { field = bowlField(f); storeSet('rmf-parish-bowl-field', f); });
       var kick = document.getElementById('bowl-kickoff');
       if (kick) {
         // A touch smaller than the shared big button and kept to one
@@ -1901,62 +1871,32 @@
         }
       }
     }
-    var bowlFieldGrad = null, bowlLightGrad = null, bowlGradField = null;
+    var bowlFieldGrad = null, bowlLightGrad = null;
     function draw() {
       var ctx = api.ctx;
       updateCam();
-      // Field: the chosen surface (see BOWL_FIELDS). Classic is a soft
-      // vertical gradient over the mown stripes, so the pitch reads as a
-      // lit surface, not a flat green board; Midnight is the same shape
-      // in deep blue; Stained Glass lays jewel-tone panes with dark
-      // leading where the panes meet, instead of stripes. The gradients
-      // are built once per surface instead of every frame, and the yard
-      // lines and numbers brighten on the dark surfaces so the markings
-      // read on every field.
-      if (!bowlFieldGrad || bowlGradField !== field.id) {
-        bowlGradField = field.id;
+      // Field: the normal green pitch only (Dec 3). A soft vertical
+      // gradient over the mown stripes, so the pitch reads as a lit
+      // surface, not a flat green board. The gradients are built once
+      // instead of every frame.
+      if (!bowlFieldGrad) {
         bowlFieldGrad = ctx.createLinearGradient(0, 0, 0, GAME_H);
-        if (field.id === 'midnight') {
-          bowlFieldGrad.addColorStop(0, '#26304f');
-          bowlFieldGrad.addColorStop(1, '#171f36');
-        } else {
-          bowlFieldGrad.addColorStop(0, '#21543a');
-          bowlFieldGrad.addColorStop(1, '#1a4230');
-        }
-        if (!bowlLightGrad) {
-          bowlLightGrad = ctx.createLinearGradient(0, 0, 0, GAME_H);
-          bowlLightGrad.addColorStop(0, 'rgba(255,246,220,0.10)');
-          bowlLightGrad.addColorStop(0.5, 'rgba(255,246,220,0.0)');
-          bowlLightGrad.addColorStop(1, 'rgba(0,0,0,0.10)');
-        }
+        bowlFieldGrad.addColorStop(0, '#21543a');
+        bowlFieldGrad.addColorStop(1, '#1a4230');
+        bowlLightGrad = ctx.createLinearGradient(0, 0, 0, GAME_H);
+        bowlLightGrad.addColorStop(0, 'rgba(255,246,220,0.10)');
+        bowlLightGrad.addColorStop(0.5, 'rgba(255,246,220,0.0)');
+        bowlLightGrad.addColorStop(1, 'rgba(0,0,0,0.10)');
       }
-      if (field.id === 'stained') {
-        // Base coat first: the panes only cover the marked field, so the
-        // ground behind the start line needs its own deep tone.
-        ctx.fillStyle = '#241118'; ctx.fillRect(0, 0, GAME_W, GAME_H);
-        for (var pane = 0; pane < 10; pane++) {
-          ctx.fillStyle = BOWL_STAINED_TONES[pane % BOWL_STAINED_TONES.length];
-          ctx.fillRect(0, screenY(RUNGUN_END_Y + pane * 78.4), GAME_W, 79.4);
-        }
-        ctx.strokeStyle = 'rgba(12,7,4,0.6)'; ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (var lead = 1; lead < 10; lead++) {
-          var leadY = screenY(RUNGUN_END_Y + lead * 78.4);
-          ctx.moveTo(0, leadY); ctx.lineTo(GAME_W, leadY);
-        }
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = bowlFieldGrad; ctx.fillRect(0, 0, GAME_W, GAME_H);
-        for (var band = 0; band < 10; band++) {
-          ctx.fillStyle = band % 2 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.05)';
-          ctx.fillRect(0, screenY(RUNGUN_END_Y + band * 78.4), GAME_W, 79.4);
-        }
+      ctx.fillStyle = bowlFieldGrad; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      for (var band = 0; band < 10; band++) {
+        ctx.fillStyle = band % 2 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.05)';
+        ctx.fillRect(0, screenY(RUNGUN_END_Y + band * 78.4), GAME_W, 79.4);
       }
       // A soft light from above, fading toward the goal, for depth.
       ctx.fillStyle = bowlLightGrad; ctx.fillRect(0, 0, GAME_W, GAME_H);
-      var darkField = field.id !== 'classic';
-      ctx.strokeStyle = darkField ? 'rgba(255,255,255,0.52)' : 'rgba(255,255,255,0.38)'; ctx.lineWidth = 1;
-      ctx.fillStyle = darkField ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.62)'; ctx.font = '11px Georgia';
+      ctx.strokeStyle = 'rgba(255,255,255,0.38)'; ctx.lineWidth = 1;
+      ctx.fillStyle = 'rgba(255,255,255,0.62)'; ctx.font = '11px Georgia';
       for (var y = 10; y <= 80; y += 10) {
         var fy = screenY(RUNGUN_END_Y + y * PX_PER_YARD);
         ctx.beginPath(); ctx.moveTo(0, fy); ctx.lineTo(GAME_W, fy); ctx.stroke();
@@ -1970,7 +1910,7 @@
         ctx.fillText(yardLabel, GAME_W - 8, fy - 5);
         ctx.textAlign = 'left';
       }
-      ctx.fillStyle = darkField ? 'rgba(255,255,255,0.82)' : 'rgba(255,255,255,0.62)';
+      ctx.fillStyle = 'rgba(255,255,255,0.62)';
       // First-down line: gold, dashed, so the target is visible on the field.
       var lineToGain = seriesStart - 10;
       if (lineToGain > 0 && lineToGain < 80) {
@@ -2428,7 +2368,14 @@
         stackBg.addColorStop(1, '#171008');
       }
       ctx.fillStyle = stackBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
-      ctx.fillStyle = '#fffdf7'; ctx.fillRect(OX - 4, OY - 4, COLS * CELL + 8, ROWS * CELL + 8);
+      // The window's frame (Dec 3 cohesion pass): warm parchment stone
+      // with a gold hairline inside the lead, instead of the old flat
+      // white slab, so the window sits in the chapel wall like the rest
+      // of the site's surfaces.
+      ctx.fillStyle = '#e9dcbc'; ctx.fillRect(OX - 4, OY - 4, COLS * CELL + 8, ROWS * CELL + 8);
+      ctx.fillStyle = '#fffdf7'; ctx.fillRect(OX, OY, COLS * CELL, ROWS * CELL);
+      ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1;
+      ctx.strokeRect(OX - 1.5, OY - 1.5, COLS * CELL + 3, ROWS * CELL + 3);
       ctx.strokeStyle = '#33261a'; ctx.lineWidth = 2;
       ctx.strokeRect(OX - 4, OY - 4, COLS * CELL + 8, ROWS * CELL + 8);
       for (var y = 0; y < ROWS; y++) for (var x = 0; x < COLS; x++) {
@@ -2460,8 +2407,15 @@
       }
       // Next piece, drawn as a small preview so the player can plan around
       // its shape, not just its letter. The piece after that sits below it,
-      // so a plan can stretch two panes ahead.
-      ctx.fillStyle = '#fffdf7'; ctx.font = '13px Georgia';
+      // so a plan can stretch two panes ahead. Both previews and the
+      // Hold sit on small dark plaques with a gold edge (Dec 3 cohesion
+      // pass), so the miniatures read as instruments of the window
+      // instead of floating loose on the gloom.
+      ctx.fillStyle = 'rgba(23,16,8,0.72)'; ctx.fillRect(6, 8, 68, 126);
+      ctx.strokeStyle = 'rgba(178,138,46,0.45)'; ctx.lineWidth = 1; ctx.strokeRect(6, 8, 68, 126);
+      ctx.fillStyle = 'rgba(23,16,8,0.72)'; ctx.fillRect(332, 8, 68, 66);
+      ctx.strokeRect(332, 8, 68, 66);
+      ctx.fillStyle = '#e6cf8f'; ctx.font = '13px Georgia';
       ctx.fillText('Next', 12, 30);
       var nextType = bag.length ? bag[bag.length - 1] : null;
       if (nextType) {
@@ -2477,7 +2431,7 @@
       }
       var next2Type = bag.length > 1 ? bag[bag.length - 2] : (peekBag && peekBag.length ? peekBag[peekBag.length - 1] : null);
       if (next2Type) {
-        ctx.fillStyle = '#fffdf7'; ctx.font = '13px Georgia';
+        ctx.fillStyle = '#e6cf8f'; ctx.font = '13px Georgia';
         ctx.fillText('Then', 12, 82);
         var n2s = STACK_SHAPES[next2Type];
         var n2c = 9;
@@ -2493,7 +2447,7 @@
       }
       // Hold preview, on the right of the window where the space is free,
       // so the player can plan around the held pane as well as the next one.
-      ctx.fillStyle = '#fffdf7'; ctx.font = '13px Georgia';
+      ctx.fillStyle = '#e6cf8f'; ctx.font = '13px Georgia';
       ctx.fillText('Hold', 340, 30);
       if (held) {
         var hs = STACK_SHAPES[held];
@@ -2816,6 +2770,19 @@
         '<span>' + (tower.length >= windFrom ? 'Wind: ' + (wind >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(wind)) + ' · next ' + (windNext >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(windNext)) : 'Calm air') + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     var steepleBg = null;
+    // One stone, drawn as dressed masonry instead of a flat slab
+    // (Dec 3 cohesion pass): a lit top edge, a shaded base, and the
+    // dark outline every stone on the site shares.
+    function drawStone(ctx, x, y, w, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, 18);
+      ctx.fillStyle = 'rgba(255,253,247,0.30)';
+      ctx.fillRect(x + 1, y + 1, w - 2, 4);
+      ctx.fillStyle = 'rgba(20,10,4,0.22)';
+      ctx.fillRect(x + 1, y + 13, w - 2, 4);
+      ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1;
+      ctx.strokeRect(x, y, w, 18);
+    }
     function draw() {
       var ctx = api.ctx;
       // Warm sky gradient, built once per mount instead of every frame.
@@ -2826,26 +2793,32 @@
         steepleBg.addColorStop(1, '#efdfc2');
       }
       ctx.fillStyle = steepleBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // A faint parish skyline along the horizon — rooftops and one
+      // small church — so the tower rises over a place, not a void.
+      var horizonY = GAME_H - 14 + camOff;
+      ctx.fillStyle = 'rgba(51,38,26,0.13)';
+      ctx.fillRect(18, horizonY - 16, 52, 16);
+      ctx.beginPath(); ctx.moveTo(12, horizonY - 16); ctx.lineTo(44, horizonY - 27); ctx.lineTo(76, horizonY - 16); ctx.closePath(); ctx.fill();
+      ctx.fillRect(392, horizonY - 13, 44, 13);
+      ctx.beginPath(); ctx.moveTo(388, horizonY - 13); ctx.lineTo(414, horizonY - 22); ctx.lineTo(440, horizonY - 13); ctx.closePath(); ctx.fill();
+      ctx.fillRect(96, horizonY - 22, 30, 22);
+      ctx.fillRect(107, horizonY - 34, 8, 12);
+      ctx.fillRect(110, horizonY - 40, 2, 6); ctx.fillRect(107.5, horizonY - 37.5, 7, 2);
+      ctx.beginPath(); ctx.moveTo(92, horizonY - 22); ctx.lineTo(111, horizonY - 31); ctx.lineTo(130, horizonY - 22); ctx.closePath(); ctx.fill();
       ctx.fillStyle = '#2e5e4e'; ctx.fillRect(0, GAME_H - 14 + camOff, GAME_W, 14);
       ctx.fillStyle = '#6e1a26';
       ctx.fillRect((GAME_W - BASE_W) / 2, BASE_Y + camOff, BASE_W, 14);
       tower.forEach(function (s, i) {
-        ctx.fillStyle = ['#6e1a26', '#b28a2e', '#2e5e4e', '#3a6ea5', '#8a6d3b'][i % 5];
-        ctx.fillRect(s.x, s.y + camOff, s.w, 18);
-        ctx.strokeStyle = '#33261a'; ctx.strokeRect(s.x, s.y + camOff, s.w, 18);
+        drawStone(ctx, s.x, s.y + camOff, s.w, ['#6e1a26', '#b28a2e', '#2e5e4e', '#3a6ea5', '#8a6d3b'][i % 5]);
       });
       // Trimmed slivers, falling and fading where they were cut.
       debris.forEach(function (d) {
         ctx.globalAlpha = Math.max(0, d.life / 0.9);
-        ctx.fillStyle = '#b28a2e';
-        ctx.fillRect(d.x, d.y + camOff, d.w, 18);
-        ctx.strokeStyle = '#33261a'; ctx.strokeRect(d.x, d.y + camOff, d.w, 18);
+        drawStone(ctx, d.x, d.y + camOff, d.w, '#b28a2e');
         ctx.globalAlpha = 1;
       });
       if (moving && state === 'playing') {
-        ctx.fillStyle = '#b28a2e';
-        ctx.fillRect(moving.x, 30, moving.w, 18);
-        ctx.strokeStyle = '#33261a'; ctx.strokeRect(moving.x, 30, moving.w, 18);
+        drawStone(ctx, moving.x, 30, moving.w, '#b28a2e');
         // Landing guide: a faint dashed outline of the stone projected onto
         // the tower top, with a thin line joining it to the moving stone,
         // so the player can judge the drop instead of guessing across the
@@ -2972,361 +2945,6 @@
     { name: 'Gluttony', speed: 44, color: '#8a6d3b', hunt: 'patrol' }, { name: 'Wrath', speed: 48, color: '#6e1a26', hunt: 'chase' },
     { name: 'Sloth', speed: 32, color: '#6f6259', hunt: 'chase' },
   ];
-  function mountFlee(parent, onBack) {
-    var api = createStage(parent, { title: 'Flee the Sins', onBack: onBack });
-    var px = GAME_W / 2, py = GAME_H / 2, score = 0, best = readBest('flee');
-    var sins = [], halos = [], dashT = 0, dashCd = 0, bellT = 60, elapsed = 0, warmupT = 0;
-    var bellCount = 0; // bells rung: the sins quicken after each one, so the late game tightens
-    var diff = readDiff('flee'); // Easy / Medium / Hard; Medium is the tuned default
-    var sinMult = 1, bellFirst = 30, bellEvery = 60, warmupSecs = 6;
-    var releaseSchedule = [0, 0, 0, 12, 20, 30, 40];
-    function applyFleeDiff() {
-      // Easy: slower sins that join the hunt later, and a quicker first
-      // bell. Hard: faster sins, sooner, and the bell takes longer.
-      // Medium is the current game.
-      if (diff === 'easy') { sinMult = 0.75; bellFirst = 25; bellEvery = 50; warmupSecs = 8; releaseSchedule = [0, 0, 0, 18, 28, 40, 52]; }
-      else if (diff === 'hard') { sinMult = 1.3; bellFirst = 35; bellEvery = 70; warmupSecs = 4; releaseSchedule = [0, 0, 0, 8, 14, 20, 26]; }
-      // Medium: Lust joins at 10s, not 3s, so the opening is a single
-      // hunter (Pride) while a casual player learns the arena; the second
-      // chaser arrives just after the 8s warmup ends.
-      else { sinMult = 1; bellFirst = 25; bellEvery = 60; warmupSecs = 8; releaseSchedule = [0, 8, 10, 18, 28, 38, 48]; }
-    }
-    applyFleeDiff();
-    var nearCd = 0; // near-miss bonus cooldown
-    var rings = []; // halo pickup rings: gold circles that bloom and fade
-    var fleeShield = false, fleeShieldBreaks = 0, fleeHalosSinceShield = 0, fleeShieldsEarned = 0, shieldGraceT = 0; // guardian halo (feature, flagged): held shield, times one broke, halos since the last shield was earned, shields earned this run, and the grace second after a break
-    var fleeHudT = 0; // HUD refresh throttle: the scoreboard redraws 4 times a second, not every frame
-    var fleeLastDx = 0, fleeLastDy = -1; // last direction moved, so a dash from a standstill still carries Father somewhere
-    var prevPx = px, prevPy = py, pvx = 0, pvy = 0;
-    var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
-    var keys = makeKeys();
-    var dpadVec = { x: 0, y: 0 };
-    function startGame() {
-      applyFleeDiff();
-      parishSubmitted['flee'] = false;
-      px = GAME_W / 2; py = GAME_H / 2; score = 0; elapsed = 0; bellT = bellFirst; warmupT = warmupSecs;
-      bellCount = 0; nearCd = 0; rings = [];
-      fleeShield = false; fleeShieldBreaks = 0; fleeHalosSinceShield = 0; fleeShieldsEarned = 0; shieldGraceT = 0; fleeHudT = 0;
-      fleeLastDx = 0; fleeLastDy = -1;
-      // The first bell rings after 30 seconds, not 60, so a casual player
-      // has a realistic shot at the pushback that is the point of the game.
-      // After the first bell it settles to every 60 seconds.
-      prevPx = px; prevPy = py; pvx = 0; pvy = 0;
-      dashT = 0; dashCd = 0; halos = [];
-      sins = FLEE_SINS.map(function (s, i) {
-        return { name: s.name, speed: s.speed, color: s.color, hunt: s.hunt,
-          x: rand(30, GAME_W - 30), y: i < 4 ? 20 : GAME_H - 20,
-          side: i % 2 === 0 ? 1 : -1, phase: rand(0, Math.PI * 2),
-          wp: i % 4,
-          // Staggered release: Pride hunts from the start, Greed patrols
-          // from 8s, Lust joins at 10s, then a new sin every ten seconds.
-          // A casual player gets a real chance to learn the arena before
-          // all seven are closing in at once.
-          releaseAt: releaseSchedule[i] || 0, announced: false };
-      });
-      halos.push({ x: px + 70, y: py - 50 }); spawnHalo(); spawnHalo();
-      state = 'playing'; api.hideOverlay(); updateHud();
-    }
-    function spawnHalo() {
-      // A halo sitting on top of a sin is a trap, not a pickup: try a few
-      // spots and keep clear of the hunting sins and the player, so every
-      // halo on the floor is one a player can actually run down.
-      var best = null;
-      for (var t = 0; t < 8; t++) {
-        var cand = { x: rand(30, GAME_W - 30), y: rand(30, GAME_H - 30) };
-        var ok = Math.hypot(cand.x - px, cand.y - py) >= 30;
-        if (ok) {
-          for (var i = 0; i < sins.length; i++) {
-            if (elapsed < sins[i].releaseAt) continue;
-            if (Math.hypot(cand.x - sins[i].x, cand.y - sins[i].y) < 45) { ok = false; break; }
-          }
-        }
-        best = cand;
-        if (ok) break;
-      }
-      halos.push(best);
-    }
-    function gameOver() {
-      state = 'over';
-      var finalScore = Math.floor(score);
-      var fb = writeBest('flee', finalScore); best = fb;
-      submitParishScore('flee', finalScore);
-      api.showOverlay('<h3>The sins caught up</h3><p>Score: ' + finalScore + ' &middot; Survived: ' + Math.floor(elapsed) + 's<br>Best: ' + fb + '</p>' +
-        '<button type="button" class="big-btn press" id="flee-again">Run again</button>' +
-        kbdHint('Keyboard: Space or Enter runs again.') +
-        '<button type="button" class="linklike" id="flee-back">Back to arcade</button>');
-      var a = document.getElementById('flee-again');
-      if (a) a.addEventListener('click', startGame);
-      var b = document.getElementById('flee-back');
-      if (b) b.addEventListener('click', function () { onBack(); });
-      updateHud();
-    }
-    function updateHud() {
-      // The bell is the reprieve, so its countdown turns gold in the last
-      // five seconds — the player can see the rescue coming and hold on.
-      api.setHud('<span class="score">Score: ' + Math.floor(score) + '</span><span>Halos: +' + (25 + 5 * bellCount) + ' each</span>' +
-        (fleeShield ? '<span style="color:#e8b64c;font-weight:700;">Guardian halo</span>' : '') +
-        '<span' + (bellT <= 5 ? ' style="color:#e8b64c;font-weight:700;"' : '') + '>Bell in: ' + Math.ceil(bellT) + 's</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
-    }
-    function draw() {
-      var ctx = api.ctx;
-      ctx.fillStyle = '#1d1712'; ctx.fillRect(0, 0, GAME_W, GAME_H);
-      ctx.strokeStyle = 'rgba(196,154,60,0.35)';
-      for (var gx = 40; gx < GAME_W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, GAME_H); ctx.stroke(); }
-      for (var gy = 40; gy < GAME_H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(GAME_W, gy); ctx.stroke(); }
-      halos.forEach(function (h) {
-        ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 3;
-        ctx.beginPath(); ctx.ellipse(h.x, h.y, 11, 5, 0, 0, Math.PI * 2); ctx.stroke();
-      });
-      // Halo pickup rings bloom where a halo was taken, then fade.
-      rings.forEach(function (rg) {
-        ctx.globalAlpha = Math.max(0, 0.8 * (1 - rg.t / 0.4));
-        ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.ellipse(rg.x, rg.y, 8 + rg.t * 45, (8 + rg.t * 45) * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
-      });
-      ctx.globalAlpha = 1;
-      sins.forEach(function (s) {
-        if (elapsed < s.releaseAt) return; // not yet in the hunt
-        ctx.fillStyle = s.color;
-        ctx.beginPath(); ctx.arc(s.x, s.y, 13, 0, Math.PI * 2); ctx.fill();
-        // Little horns, so the sins read as sins at a glance instead of
-        // plain coloured dots with initials.
-        ctx.beginPath();
-        ctx.moveTo(s.x - 8, s.y - 9); ctx.lineTo(s.x - 11, s.y - 18); ctx.lineTo(s.x - 3, s.y - 11);
-        ctx.moveTo(s.x + 8, s.y - 9); ctx.lineTo(s.x + 11, s.y - 18); ctx.lineTo(s.x + 3, s.y - 11);
-        ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.font = '8px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText(s.name.slice(0, 2).toUpperCase(), s.x, s.y + 3); ctx.textAlign = 'left';
-      });
-      ctx.fillStyle = dashT > 0 ? '#b28a2e' : '#6e1a26';
-      ctx.beginPath(); ctx.arc(px, py, 12, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
-      // Guardian halo (feature, flagged): a gold ring around Father while
-      // the shield is held, so the safety net reads at a glance.
-      if (fleeShield) {
-        ctx.strokeStyle = '#e8b64c'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(px, py, 17, 0, Math.PI * 2); ctx.stroke();
-      }
-      ctx.fillStyle = '#fff'; ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center';
-      ctx.fillText('F', px, py + 4); ctx.textAlign = 'left';
-      if (dashCd > 0) {
-        ctx.fillStyle = '#fffdf7'; ctx.font = '11px Georgia';
-        ctx.fillText('Dash ready in ' + Math.ceil(dashCd) + 's', 12, 20);
-      } else if (state === 'playing') {
-        // Dash is ready: say so at a glance, so the player knows the
-        // grace-dash is available without having to remember the cooldown.
-        ctx.fillStyle = '#b28a2e'; ctx.font = 'bold 11px Georgia';
-        ctx.fillText(hasKeyboard() ? 'Dash ready — Space' : 'Dash ready — tap', 12, 20);
-      }
-      if (paused) {
-        ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText(hasKeyboard() ? 'Paused — press P to resume' : 'Paused — tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
-      }
-    }
-    function tick(dt) {
-      if (paused || destroyed || state !== 'playing') return;
-      elapsed += dt;
-      // Survival pay decays (Dec 2026): the first minute pays a point a
-      // second, after that half a point — while each bell makes the next
-      // halo worth 5 more. Patience alone used to outscore daring,
-      // because no sin can run a moving player down; now the longer a
-      // run lasts, the more its score has to come from the halos.
-      score += dt * (elapsed < 60 ? 1 : 0.5);
-      bellT -= dt;
-      if (bellT <= 0) {
-        bellT = bellEvery;
-        bellCount += 1; // every bell quickens the sins a little, capped below
-        sins.forEach(function (s) {
-          var dx = s.x - px, dy = s.y - py, len = Math.hypot(dx, dy) || 1;
-          s.x = clamp(s.x + (dx / len) * 120, 20, GAME_W - 20);
-          s.y = clamp(s.y + (dy / len) * 120, 20, GAME_H - 20);
-        });
-        api.showBanner('The confession bell rings — the sins fall back!', 1800);
-      }
-      if (dashT > 0) dashT -= dt;
-      if (dashCd > 0) dashCd -= dt;
-      if (nearCd > 0) nearCd -= dt;
-      if (shieldGraceT > 0) shieldGraceT -= dt;
-      var ax = keys.axis();
-      var dx = ax.x + dpadVec.x, dy = ax.y + dpadVec.y;
-      // Direct touch: run toward the finger while it is on the floor.
-      if (fleeTouch) {
-        var fdx = fleeTouch.x - px, fdy = fleeTouch.y - py;
-        var fl = Math.hypot(fdx, fdy);
-        if (fl > 12) { dx += fdx / fl; dy += fdy / fl; }
-      }
-      var len = Math.hypot(dx, dy);
-      if (len > 0) { dx /= len; dy /= len; fleeLastDx = dx; fleeLastDy = dy; }
-      else if (dashT > 0) { dx = fleeLastDx; dy = fleeLastDy; } // a dash from a standstill carries Father in the last direction moved, instead of burning the cooldown on the spot
-      var speed = dashT > 0 ? 420 : 200;
-      px = clamp(px + dx * speed * dt, 14, GAME_W - 14);
-      py = clamp(py + dy * speed * dt, 14, GAME_H - 14);
-      pvx = (px - prevPx) / Math.max(dt, 0.001); pvy = (py - prevPy) / Math.max(dt, 0.001);
-      prevPx = px; prevPy = py;
-      if (warmupT > 0) warmupT -= dt;
-      var warm = warmupT > 0 ? 0.35 : 1;
-      sins.forEach(function (s) {
-        if (elapsed < s.releaseAt) return; // not yet in the hunt
-        if (!s.announced && s.releaseAt > 0) {
-          s.announced = true;
-          api.showBanner(s.name + ' joins the hunt!', 1600);
-        }
-        // Distinct hunts: chase runs straight at you, lead cuts ahead of
-        // your movement, flank aims at your side, patrol drifts between
-        // fixed waypoints around the edge and never hunts you. During the
-        // warmup every sin moves at a third of pace.
-        var tx = px, ty = py;
-        if (s.hunt === 'lead') { tx = px + pvx * 0.2; ty = py + pvy * 0.2; }
-        else if (s.hunt === 'flank') {
-          var fdx = px - s.x, fdy = py - s.y, fl = Math.hypot(fdx, fdy) || 1;
-          tx = px + (-fdy / fl) * 45 * s.side; ty = py + (fdx / fl) * 45 * s.side;
-        } else if (s.hunt === 'patrol') {
-          // Patrol the sanctuary edge on a slow loop; advance to the next
-          // waypoint when close. A patroller is a hazard you steer around,
-          // not a hunter closing on you.
-          var wp = FLEE_PATROL[s.wp % FLEE_PATROL.length];
-          tx = wp[0]; ty = wp[1];
-          if (Math.hypot(tx - s.x, ty - s.y) < 24) s.wp++;
-        }
-        var ddx = tx - s.x, ddy = ty - s.y, l = Math.hypot(ddx, ddy) || 1;
-        var sp = s.speed * sinMult * warm * (s.hunt === 'patrol' ? 0.7 : 1) * (1 + 0.06 * Math.min(bellCount, 5));
-        s.x += (ddx / l) * sp * dt;
-        s.y += (ddy / l) * sp * dt;
-      });
-      rings.forEach(function (rg) { rg.t += dt; });
-      rings = rings.filter(function (rg) { return rg.t < 0.4; });
-      for (var i = halos.length - 1; i >= 0; i--) {
-        if (Math.hypot(halos[i].x - px, halos[i].y - py) < 20) {
-          rings.push({ x: halos[i].x, y: halos[i].y, t: 0 });
-          halos.splice(i, 1); score += 25 + 5 * bellCount; if (!fleeShield) fleeHalosSinceShield += 1; spawnHalo(); updateHud();
-          // Guardian halo (feature, flagged): halos earn a shield that
-          // turns one catch aside. Only one is held at a time, and each
-          // new shield costs more halos than the last (5, then 10,
-          // then 15, ...), so the net stays earned late in a run.
-          // Halos only count toward the next shield while unshielded:
-          // a shield held for a long run must not bank its replacement.
-          if (FLEE_FEATURE_SHIELD && !fleeShield && fleeHalosSinceShield >= 5 * (fleeShieldsEarned + 1)) {
-            fleeShield = true; fleeShieldsEarned += 1; fleeHalosSinceShield = 0;
-            api.showBanner('A guardian halo shields you — it will turn one catch aside', 1800);
-          }
-        }
-      }
-      if (dashT <= 0 && shieldGraceT <= 0) {
-        for (var j = 0; j < sins.length; j++) {
-          if (elapsed < sins[j].releaseAt) continue;
-          var d = Math.hypot(sins[j].x - px, sins[j].y - py);
-          if (d < 18) {
-            // Guardian halo (feature, flagged): the shield breaks instead
-            // of the run ending, the sins are driven back a step, and a
-            // grace second keeps the next frame from catching Father
-            // again on the spot. The rest of this frame's checks are
-            // skipped: the grace covers them.
-            if (fleeShield) {
-              fleeShield = false; fleeShieldBreaks += 1; shieldGraceT = 1;
-              sins.forEach(function (s) {
-                var pdx = s.x - px, pdy = s.y - py, plen = Math.hypot(pdx, pdy) || 1;
-                s.x = clamp(s.x + (pdx / plen) * 60, 20, GAME_W - 20);
-                s.y = clamp(s.y + (pdy / plen) * 60, 20, GAME_H - 20);
-              });
-              api.showBanner('The guardian halo turns the sin aside!', 1800);
-              break;
-            }
-            gameOver(); return;
-          }
-          // A near miss pays: brushing past a sin without being caught is
-          // worth a little, so daring play beats circling at arm's length.
-          if (d < 34 && nearCd <= 0) { nearCd = 2.5; score += 5; api.showBanner('Close call! +5', 900); }
-        }
-      }
-      fleeHudT -= dt;
-      if (fleeHudT <= 0) { fleeHudT = 0.25; updateHud(); }
-    }
-    function loop(t) {
-      if (destroyed) return;
-      var dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
-      tick(dt); draw();
-      raf = requestAnimationFrame(loop);
-    }
-    function doPause() { if (state === 'playing') { paused = true; api.pauseBtn.textContent = 'Resume'; } }
-    function doResume() { paused = false; api.pauseBtn.textContent = 'Pause'; }
-    var cleanupPause = wirePause(api, function () { return paused; }, doPause, doResume);
-    document.addEventListener('keydown', onKey);
-    // Keyboard play for the whole loop: Space or Enter starts and runs
-    // again, Space dashes. Arrows / WASD steer through makeKeys.
-    function onKey(e) {
-      if (kbdTyping(e)) return;
-      var k = e.key.toLowerCase();
-      var go = (k === ' ' || k === 'enter');
-      if ((state === 'ready' || state === 'over') && go && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
-      if (k === ' ' && state === 'playing' && !paused && dashCd <= 0 && !kbdOnButton(e)) {
-        e.preventDefault(); dashT = 0.45; dashCd = 2;
-      }
-    }
-    // Direct touch on the sanctuary floor: drag and Father follows your
-    // finger; a quick tap dashes with grace. The pad and dash button still
-    // work exactly as before.
-    var fleeTouch = null;
-    api.canvas.addEventListener('pointerdown', function (e) {
-      if (state !== 'playing' || paused) return;
-      e.preventDefault();
-      var pt = canvasPoint(api.canvas, e);
-      fleeTouch = { sx: pt.x, sy: pt.y, x: pt.x, y: pt.y, t: performance.now() };
-    });
-    api.canvas.addEventListener('pointermove', function (e) {
-      if (!fleeTouch || state !== 'playing' || paused) return;
-      e.preventDefault();
-      var pt = canvasPoint(api.canvas, e);
-      fleeTouch.x = pt.x; fleeTouch.y = pt.y;
-    });
-    function endFleeTouch(e) {
-      if (!fleeTouch) return;
-      var dt = performance.now() - fleeTouch.t;
-      var pt = e ? canvasPoint(api.canvas, e) : null;
-      var moved = pt ? Math.hypot(pt.x - fleeTouch.sx, pt.y - fleeTouch.sy) : 999;
-      if (dt < 250 && moved < 12 && state === 'playing' && !paused && dashCd <= 0) { dashT = 0.45; dashCd = 2; }
-      fleeTouch = null;
-    }
-    api.canvas.addEventListener('pointerup', endFleeTouch);
-    api.canvas.addEventListener('pointerleave', function () { fleeTouch = null; });
-    api.canvas.addEventListener('pointercancel', function () { fleeTouch = null; });
-    var dpadHeld = {};
-    makeDpad(api.stage, function (dx, dy, active) {
-      var key = dx + ',' + dy;
-      if (active) dpadHeld[key] = [dx, dy]; else delete dpadHeld[key];
-      var hx = 0, hy = 0, ks = Object.keys(dpadHeld);
-      for (var hi = 0; hi < ks.length; hi++) { hx += dpadHeld[ks[hi]][0]; hy += dpadHeld[ks[hi]][1]; }
-      dpadVec.x = hx; dpadVec.y = hy;
-    });
-    var dashBtn = el('button', 'press', 'Grace-dash' + (hasKeyboard() ? ' (Space)' : '')); dashBtn.type = 'button';
-    dashBtn.addEventListener('click', function () {
-      if (state === 'playing' && !paused && dashCd <= 0) { dashT = 0.45; dashCd = 2; }
-    });
-    api.actions.appendChild(dashBtn);
-    api.actions.appendChild(el('p', 'game-note', gameNote('Halos are +25, worth 5 more after every bell, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. Survival pays full for the first minute, then half: the halos carry a long run. Space dashes through the sins. Space or Enter starts and runs again. The bell rings and drives the sins back \u2014 survive until it rings. On touch, drag on the floor to run, tap to dash.', 'Halos are +25, worth 5 more after every bell, and halos earn guardian halos that turn one catch aside — each new one takes more than the last. Survival pays full for the first minute, then half: the halos carry a long run. The bell rings and drives the sins back \u2014 survive until it rings. Drag on the floor to run, tap to dash.')));
-    api.showOverlay('<h3>Flee the Sins</h3><p>Seven sins are chasing you. Grab halos, dash with grace, and survive until the bell rings \u2014 it drives the sins back. Halos earn guardian halos that turn one catch aside, and each new one takes more than the last. ' + gameMark('flee') + '</p>' +
-      diffPickerHtml('flee', diff) +
-      '<button type="button" class="big-btn press" id="flee-start">Start running</button>' +
-      kbdHint('Keyboard: Space or Enter starts running.'));
-    wireDiffButtons(api.overlay, 'flee', function () { return diff; }, function (d) { diff = d; writeDiff('flee', d); applyFleeDiff(); });
-    var s = document.getElementById('flee-start');
-    if (s) s.addEventListener('click', startGame);
-    updateHud();
-    last = performance.now(); raf = requestAnimationFrame(loop);
-    return function cleanup() {
-      destroyed = true; cancelAnimationFrame(raf);
-      document.removeEventListener('keydown', onKey);
-      keys.cleanup();
-      cleanupPause();
-    };
-  }
-
-  // ================= Father's Crossing =================
-  // Five traffic lanes, a river of logs and turtles, five church doors, a bell
-  // timer, and a moth that circles the right door.
-  // Golden candle: one per level, waiting on a road lane. Stepping on it
-  // is +50 and +8s on the bell. Set false to play without it.
-  var CROSS_GOLDEN_CANDLE = true;
   function mountCross(parent, onBack) {
     var api = createStage(parent, { title: 'Father\u2019s Crossing', onBack: onBack });
     var LANE_Y = [258, 226, 194, 162, 130];
@@ -3459,6 +3077,13 @@
     function draw() {
       var ctx = api.ctx;
       ctx.fillStyle = '#2e5e4e'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // Mow stripes on the grass (Dec 3 cohesion pass): the church,
+      // river and road are painted over them, so only the banks show
+      // the striping — the same kept-lawn read as Cathedral Defence.
+      ctx.fillStyle = 'rgba(255,255,240,0.05)';
+      for (var mb = 0; mb < 8; mb += 2) ctx.fillRect(mb * 60, 0, 60, GAME_H);
+      ctx.fillStyle = 'rgba(10,25,15,0.05)';
+      for (var mb2 = 1; mb2 < 8; mb2 += 2) ctx.fillRect(mb2 * 60, 0, 60, GAME_H);
       // Church (top): all five doors look the same, so the moth circling
       // one of them is the only tell. The right door used to be gold, which
       // gave the answer away and made the moth pointless.
@@ -4929,7 +4554,10 @@
       // offscreen canvas is unavailable, the direct draw below is used.
       wallTried = true;
       var cv = null, c2 = null;
-      try { cv = document.createElement('canvas'); cv.width = GAME_W; cv.height = GAME_H; c2 = cv.getContext('2d'); } catch (e) { c2 = null; }
+      // Painted at the stage's pixel ratio and blitted at logical size,
+      // so the walls stay as crisp as everything else on retina screens.
+      var wdpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
+      try { cv = document.createElement('canvas'); cv.width = Math.round(GAME_W * wdpr); cv.height = Math.round(GAME_H * wdpr); c2 = cv.getContext('2d'); if (c2) c2.scale(wdpr, wdpr); } catch (e) { c2 = null; }
       if (!c2) return;
       c2.fillStyle = '#1d1712'; c2.fillRect(0, 0, GAME_W, GAME_H);
       for (var r = 0; r < MAZE_ROWS; r++) for (var c = 0; c < MAZE_COLS; c++) {
@@ -4948,7 +4576,7 @@
       var ctx = api.ctx;
       if (!wallTried) renderWallLayer();
       if (wallLayer) {
-        ctx.drawImage(wallLayer, 0, 0);
+        ctx.drawImage(wallLayer, 0, 0, GAME_W, GAME_H);
       } else {
         ctx.fillStyle = '#1d1712'; ctx.fillRect(0, 0, GAME_W, GAME_H);
         // Walls
@@ -5595,20 +5223,31 @@
         (practice ? '<span>Practice</span>' : '');
       if (h !== lastHud) { lastHud = h; api.setHud(h); }
     }
+    var dashBg = null;
     function draw() {
       var ctx = api.ctx;
-      ctx.fillStyle = '#fffdf7'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // Warm dawn gradient instead of the old flat cream, so the nave
+      // has air in it; built once per mount (Dec 3 cohesion pass).
+      if (!dashBg) {
+        dashBg = ctx.createLinearGradient(0, 0, 0, GAME_H);
+        dashBg.addColorStop(0, '#fffdf7');
+        dashBg.addColorStop(0.7, '#f7ecd7');
+        dashBg.addColorStop(1, '#efdfc2');
+      }
+      ctx.fillStyle = dashBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
       // Parallax nave: tall arches drifting past at a third of the run
       // speed, so the nave has depth instead of a flat cream wall.
-      ctx.strokeStyle = 'rgba(138,109,59,0.28)'; ctx.lineWidth = 5;
+      ctx.strokeStyle = 'rgba(138,109,59,0.34)'; ctx.lineWidth = 5;
       var archOff = (dist * 0.35) % 340;
       for (var ai = -1; ai < 3; ai++) {
         var ax = 60 - archOff + ai * 340;
         ctx.beginPath(); ctx.moveTo(ax, DASH_FLOOR); ctx.lineTo(ax, 90);
         ctx.quadraticCurveTo(ax + 45, 30, ax + 90, 90); ctx.lineTo(ax + 90, DASH_FLOOR); ctx.stroke();
       }
-      // Nave: floor and ceiling
+      // Nave: floor and ceiling. A gold hairline caps the floor, so
+      // the running surface reads as an edge, not a smudge.
       ctx.fillStyle = '#33261a'; ctx.fillRect(0, DASH_FLOOR, GAME_W, GAME_H - DASH_FLOOR);
+      ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, DASH_FLOOR, GAME_W, 2);
       ctx.fillStyle = '#6e1a26'; ctx.fillRect(0, 0, GAME_W, 14);
       // Best-depth gold line
       if (!practice && bestDepth > 0) {
@@ -5728,6 +5367,13 @@
         ctx.rotate(rot);
         ctx.fillStyle = '#b28a2e';
         ctx.fillRect(-DASH_CUBE / 2, -DASH_CUBE / 2, DASH_CUBE, DASH_CUBE);
+        // Bevel: a lit top face and a shaded base, so the cube reads as
+        // a solid gold block instead of a flat square.
+        ctx.fillStyle = 'rgba(255,244,200,0.55)';
+        ctx.fillRect(-DASH_CUBE / 2, -DASH_CUBE / 2, DASH_CUBE, 5);
+        ctx.fillRect(-DASH_CUBE / 2, -DASH_CUBE / 2, 5, DASH_CUBE);
+        ctx.fillStyle = 'rgba(90,58,8,0.35)';
+        ctx.fillRect(-DASH_CUBE / 2, DASH_CUBE / 2 - 5, DASH_CUBE, 5);
         ctx.strokeStyle = '#6e1a26'; ctx.lineWidth = 2;
         ctx.strokeRect(-DASH_CUBE / 2, -DASH_CUBE / 2, DASH_CUBE, DASH_CUBE);
       }
@@ -6332,12 +5978,23 @@
     function draw() {
       var ctx = api.ctx;
       ctx.fillStyle = '#7d8f57'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // Mow stripes (Dec 3 cohesion pass): alternating light down the
+      // lawn, so the green reads as a kept churchyard, not a flat fill.
+      ctx.fillStyle = 'rgba(255,255,240,0.055)';
+      for (var mb = 0; mb < 8; mb += 2) ctx.fillRect(mb * 60, 26, 60, GAME_H - 26);
+      ctx.fillStyle = 'rgba(20,30,10,0.05)';
+      for (var mb2 = 1; mb2 < 8; mb2 += 2) ctx.fillRect(mb2 * 60, 26, 60, GAME_H - 26);
       ctx.fillStyle = '#efe3c2'; ctx.fillRect(0, 0, GAME_W, 26);
       ctx.fillStyle = '#2b1d12'; ctx.font = 'bold 12px Georgia'; ctx.textAlign = 'center';
       ctx.fillText(phase === 'wave' ? 'Wave ' + wave + ' is marching' : 'Place your towers, then begin wave ' + (wave + 1), GAME_W / 2, 17);
       ctx.textAlign = 'left';
-      // Stone path
+      // Stone path: the stones, a worn lighter tread down the middle,
+      // and the centre line the sins march along.
       ctx.strokeStyle = '#b8a88f'; ctx.lineWidth = 22; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      DEF_PATH.forEach(function (p, i) { if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,250,235,0.20)'; ctx.lineWidth = 13;
       ctx.beginPath();
       DEF_PATH.forEach(function (p, i) { if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
       ctx.stroke();
@@ -6345,7 +6002,9 @@
       ctx.beginPath();
       DEF_PATH.forEach(function (p, i) { if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
       ctx.stroke();
-      // Cathedral at the path end
+      // Cathedral at the path end (with a soft shadow at its foot)
+      ctx.fillStyle = 'rgba(20,30,10,0.20)';
+      ctx.beginPath(); ctx.ellipse(457, 250, 30, 5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#f7ecd4'; ctx.fillRect(438, 192, 38, 56);
       ctx.fillStyle = '#6e1a26';
       ctx.beginPath(); ctx.moveTo(432, 192); ctx.lineTo(457, 168); ctx.lineTo(482, 192); ctx.closePath(); ctx.fill();
@@ -6355,6 +6014,10 @@
       DEF_PLOTS.forEach(function (pl, idx) {
         var occupied = false;
         towers.forEach(function (tw) { if (tw.plot === idx) occupied = true; });
+        // A ring of stones marks the plot, so it reads as a place
+        // prepared for a tower rather than a pale coin on the grass.
+        ctx.fillStyle = 'rgba(43,29,18,0.28)';
+        ctx.beginPath(); ctx.arc(pl[0], pl[1], 18.5, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = occupied ? '#8aa05c' : 'rgba(247,236,212,0.35)';
         ctx.beginPath(); ctx.arc(pl[0], pl[1], 17, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(43,29,18,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
@@ -6366,6 +6029,8 @@
       }
       towers.forEach(function (tw) {
         var pl = DEF_PLOTS[tw.plot], b = DEF_TOWERS[tw.type];
+        ctx.fillStyle = 'rgba(20,30,10,0.25)';
+        ctx.beginPath(); ctx.ellipse(pl[0], pl[1] + 13, 14, 4, 0, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = b.color; ctx.fillRect(pl[0] - 11, pl[1] - 8, 22, 20);
         ctx.fillStyle = '#f7ecd4'; ctx.fillRect(pl[0] - 11, pl[1] - 14, 22, 7);
         if (tw.type === 'candle') { ctx.fillStyle = '#e8b64c'; ctx.beginPath(); ctx.arc(pl[0], pl[1] - 19, 4, 0, Math.PI * 2); ctx.fill(); }
@@ -7404,6 +7069,11 @@
         ctx.globalAlpha = p.hp === 2 ? 1 : 0.88;
         ctx.fillRect(p.x, p.y, p.w, p.h);
         ctx.globalAlpha = 1;
+        // Leaded-glass bevel on every pane (Dec 3 cohesion pass), the
+        // same light the Blocks window panes carry: a lit top edge and
+        // a shaded base inside the dark leading.
+        ctx.fillStyle = 'rgba(255,253,247,0.20)'; ctx.fillRect(p.x + 2, p.y + 2, p.w - 4, 3);
+        ctx.fillStyle = 'rgba(10,6,4,0.20)'; ctx.fillRect(p.x + 2, p.y + p.h - 5, p.w - 4, 3);
         ctx.strokeStyle = 'rgba(10,8,6,0.8)'; ctx.lineWidth = 1.6; ctx.strokeRect(p.x, p.y, p.w, p.h);
         if (p.hp === 2) { ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(p.x + 3, p.y + 3, p.w - 6, 4); }
       });
@@ -7419,7 +7089,14 @@
       ctx.fillStyle = '#8a6f3c'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 9);
       ctx.fillStyle = '#d9b45a'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 3);
       if (state === 'playing' || state === 'ready') {
-        ctx.beginPath(); ctx.arc(ball.x || paddle.x, ball.y || GAME_H - 34, 6, 0, Math.PI * 2);
+        // A small halo of light around the ball, so it can be tracked
+        // against the dark nave at speed.
+        var bgx = ball.x || paddle.x, bgy = ball.y || GAME_H - 34;
+        var bGlow = ctx.createRadialGradient(bgx, bgy, 2, bgx, bgy, 15);
+        bGlow.addColorStop(0, 'rgba(255,236,180,0.35)'); bGlow.addColorStop(1, 'rgba(255,236,180,0)');
+        ctx.fillStyle = bGlow;
+        ctx.beginPath(); ctx.arc(bgx, bgy, 15, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bgx, bgy, 6, 0, Math.PI * 2);
         ctx.fillStyle = '#f7ecd4'; ctx.fill();
         ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1.5; ctx.stroke();
         if (ball.stuck && state === 'playing') {
@@ -7481,7 +7158,283 @@
       if (keys) keys.cleanup();
     };
   }
-  // __MORE_GAMES__
+  // ================= The Night Watch (challenger) =================
+  // A fixed-screen vigil: the sins descend in ranks on the sleeping
+  // parish, and the watchman's candle answers with a steady tongue of
+  // flame. One input only — move — because the candle fires on its
+  // own; the skill is where to stand and when to cross the floor.
+  function mountEmber(parent, onBack) {
+    var api = createStage(parent, { title: 'Ember Guard', onBack: onBack });
+    var diff = readDiff('ember');
+    var best = readBest('ember');
+    var state = 'ready', paused = false, destroyed = false, raf = 0, last = 0;
+    var score = 0, wave = 0, quenched = 0;
+    var embers = [], clouds = [], streams = [], debris = [];
+    var toLaunch = 0, launchT = 0;
+    var emberSpeed = 55, launchEvery = 1.5, waveSize = 10, splitChance = 0;
+    var EMBER_FONTS = [70, 240, 410];
+    // Five buildings stand between and beside the three fonts; the
+    // church (taller, with its cross) holds the middle of the row.
+    var homes = [];
+    function applyDiff() {
+      if (diff === 'easy') { emberSpeed = 44; launchEvery = 1.8; waveSize = 8; splitChance = 0; }
+      else if (diff === 'hard') { emberSpeed = 68; launchEvery = 1.15; waveSize = 13; splitChance = 0.22; }
+      else { emberSpeed = 55; launchEvery = 1.5; waveSize = 10; splitChance = 0.12; }
+    }
+    applyDiff();
+    function buildHomes() {
+      homes = [
+        { x: 118, w: 36, h: 26, alive: true, church: false },
+        { x: 176, w: 30, h: 20, alive: true, church: false },
+        { x: 240, w: 40, h: 38, alive: true, church: true },
+        { x: 306, w: 30, h: 20, alive: true, church: false },
+        { x: 362, w: 36, h: 26, alive: true, church: false },
+      ];
+    }
+    var fonts = [];
+    function resetFonts() { fonts = EMBER_FONTS.map(function (x) { return { x: x, ammo: 8, alive: true }; }); }
+    function startWave() {
+      wave++;
+      toLaunch = waveSize + (wave - 1) * 3;
+      launchT = 0.5;
+      fonts.forEach(function (f) { if (f.alive) f.ammo = 8; });
+      api.showBanner('Wave ' + wave + ' — embers over the rooftops', 1500);
+      updateHud();
+    }
+    function startGame() {
+      applyDiff();
+      parishSubmitted['ember'] = false;
+      score = 0; wave = 0; quenched = 0;
+      embers = []; clouds = []; streams = []; debris = [];
+      buildHomes(); resetFonts();
+      state = 'playing'; api.hideOverlay();
+      startWave();
+      updateHud();
+    }
+    function homesAlive() { var n = 0; homes.forEach(function (h) { if (h.alive) n++; }); return n; }
+    function gameOver() {
+      state = 'over';
+      var fb = writeBest('ember', score); best = fb;
+      submitParishScore('ember', score);
+      api.showOverlay('<h3>The last roof falls</h3><p>The village rebuilds at dawn; it always does. You kept the embers off through wave ' + wave + ' and quenched ' + quenched + '.<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        '<button type="button" class="big-btn press" id="ember-again">Stand guard again</button>' +
+        kbdHint('Keyboard: Space or Enter stands guard again.') +
+        '<button type="button" class="linklike" id="ember-back">Back to arcade</button>');
+      var a = document.getElementById('ember-again');
+      if (a) a.addEventListener('click', startGame);
+      var b = document.getElementById('ember-back');
+      if (b) b.addEventListener('click', function () { onBack(); });
+      updateHud();
+    }
+    function updateHud() {
+      var ammo = fonts.map(function (f) { return f.alive ? f.ammo : '—'; }).join(' · ');
+      api.setHud('<span class="score">Score: ' + score + '</span><span>Wave: ' + wave + '</span><span>Roofs: ' + homesAlive() + '/5</span><span>Font water: ' + ammo + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+    }
+    function fire(tx, ty) {
+      if (state !== 'playing' || paused) return;
+      var bestF = null, bestD = 1e9;
+      fonts.forEach(function (f) {
+        if (!f.alive || f.ammo <= 0) return;
+        var d = Math.abs(f.x - tx);
+        if (d < bestD) { bestD = d; bestF = f; }
+      });
+      if (!bestF) { api.showBanner('The fonts are dry — hold on for the wave to end', 1300); return; }
+      bestF.ammo--;
+      streams.push({ x0: bestF.x, y0: 268, x1: tx, y1: ty, t: 0, dur: 0.22 });
+      clouds.push({ x: tx, y: ty, r: 2, max: 34, t: 0, life: 0.85, grow: 0.16 });
+      updateHud();
+    }
+    var emberBg = null;
+    function draw() {
+      var ctx = api.ctx;
+      if (!emberBg) {
+        emberBg = ctx.createLinearGradient(0, 0, 0, GAME_H);
+        emberBg.addColorStop(0, '#1c1626'); emberBg.addColorStop(0.75, '#33241c'); emberBg.addColorStop(1, '#241a10');
+      }
+      ctx.fillStyle = emberBg; ctx.fillRect(0, 0, GAME_W, GAME_H);
+      // Stars.
+      ctx.fillStyle = 'rgba(247,236,212,0.5)';
+      for (var si = 0; si < 26; si++) {
+        var sx = (si * 173) % GAME_W, sy = (si * 89) % 120;
+        ctx.fillRect(sx, sy, si % 3 === 0 ? 2 : 1, si % 3 === 0 ? 2 : 1);
+      }
+      // Ground.
+      ctx.fillStyle = '#1d150d'; ctx.fillRect(0, 288, GAME_W, GAME_H - 288);
+      ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, 288, GAME_W, 2);
+      // Buildings.
+      homes.forEach(function (h) {
+        var bx = h.x - h.w / 2, by = 288 - h.h;
+        if (!h.alive) {
+          ctx.fillStyle = '#3a2d1e';
+          ctx.beginPath(); ctx.moveTo(bx, 288); ctx.lineTo(bx + 8, 288 - 7); ctx.lineTo(bx + h.w - 12, 288 - 4); ctx.lineTo(bx + h.w, 288); ctx.closePath(); ctx.fill();
+          return;
+        }
+        ctx.fillStyle = h.church ? '#efe3c2' : '#8a6d4b';
+        ctx.fillRect(bx, by, h.w, h.h);
+        ctx.fillStyle = '#6e1a26';
+        ctx.beginPath(); ctx.moveTo(bx - 3, by); ctx.lineTo(bx + h.w / 2, by - 12); ctx.lineTo(bx + h.w + 3, by); ctx.closePath(); ctx.fill();
+        if (h.church) {
+          ctx.fillStyle = '#b28a2e'; ctx.fillRect(h.x - 1, by - 24, 2, 9); ctx.fillRect(h.x - 4, by - 21, 8, 2);
+        }
+        ctx.fillStyle = '#ffd98a';
+        ctx.fillRect(h.x - 6, by + h.h - 14, 5, 7);
+        if (!h.church) ctx.fillRect(h.x + 3, by + h.h - 14, 5, 7);
+      });
+      // Fonts.
+      fonts.forEach(function (f) {
+        if (!f.alive) { ctx.fillStyle = '#3a2d1e'; ctx.fillRect(f.x - 10, 282, 20, 6); return; }
+        ctx.fillStyle = '#5d5348';
+        ctx.beginPath(); ctx.moveTo(f.x - 11, 272); ctx.lineTo(f.x + 11, 272); ctx.lineTo(f.x + 7, 288); ctx.lineTo(f.x - 7, 288); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#3a6ea5'; ctx.fillRect(f.x - 11, 269, 22, 4);
+        ctx.fillStyle = '#f7ecd4'; ctx.font = 'bold 10px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(String(f.ammo), f.x, 264);
+        ctx.textAlign = 'left';
+      });
+      // Streams in flight.
+      streams.forEach(function (s) {
+        var p = Math.min(1, s.t / s.dur);
+        var cx = s.x0 + (s.x1 - s.x0) * p, cy = s.y0 + (s.y1 - s.y0) * p - Math.sin(p * Math.PI) * 26;
+        ctx.strokeStyle = 'rgba(140,180,230,0.75)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.moveTo(s.x0, s.y0 - 16);
+        ctx.quadraticCurveTo((s.x0 + cx) / 2, Math.min(s.y0, cy) - 30, cx, cy); ctx.stroke();
+      });
+      // Clouds of quenched water hanging in the air.
+      clouds.forEach(function (c) {
+        var a = c.t < c.grow ? c.t / c.grow : Math.max(0, 1 - (c.t - c.grow) / (c.life - c.grow));
+        ctx.fillStyle = 'rgba(170,205,245,' + (0.34 * a).toFixed(2) + ')';
+        ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(220,238,255,' + (0.5 * a).toFixed(2) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
+      });
+      // Embers, with their trails.
+      embers.forEach(function (e) {
+        ctx.strokeStyle = 'rgba(232,120,40,0.55)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(e.x - e.vx * 0.14, e.y - e.vy * 0.14); ctx.lineTo(e.x, e.y); ctx.stroke();
+        ctx.fillStyle = '#e8762a';
+        ctx.beginPath(); ctx.arc(e.x, e.y, 4.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffd24d';
+        ctx.beginPath(); ctx.arc(e.x, e.y, 2, 0, Math.PI * 2); ctx.fill();
+      });
+      // Debris puffs where a roof was lost.
+      debris.forEach(function (d) {
+        ctx.globalAlpha = Math.max(0, d.t / 0.7);
+        ctx.fillStyle = '#8a6d4b';
+        ctx.beginPath(); ctx.arc(d.x, d.y, 6 + (0.7 - d.t) * 22, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      });
+      if (paused) {
+        ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
+        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
+        ctx.fillText(hasKeyboard() ? 'Paused — press P to resume' : 'Paused — tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
+      }
+    }
+    function quench(e, chained) {
+      e.dead = true; quenched++;
+      score += chained ? 15 : 25;
+      if (!chained) clouds.push({ x: e.x, y: e.y, r: 3, max: 17, t: 0, life: 0.5, grow: 0.1 });
+    }
+    function tick(dt) {
+      if (paused || destroyed || state !== 'playing') return;
+      streams.forEach(function (s) { s.t += dt; });
+      streams = streams.filter(function (s) { return s.t < s.dur; });
+      clouds.forEach(function (c) { c.t += dt; if (c.t < c.grow) c.r = c.max * (c.t / c.grow); });
+      clouds = clouds.filter(function (c) { return c.t < c.life; });
+      debris.forEach(function (d) { d.t -= dt; d.y -= 12 * dt; });
+      debris = debris.filter(function (d) { return d.t > 0; });
+      if (toLaunch > 0) {
+        launchT -= dt;
+        if (launchT <= 0) {
+          launchT = launchEvery * rand(0.7, 1.25) * Math.max(0.55, 1 - wave * 0.03);
+          toLaunch--;
+          var targets = [];
+          homes.forEach(function (h) { if (h.alive) targets.push(h.x); });
+          fonts.forEach(function (f) { if (f.alive) targets.push(f.x); });
+          if (targets.length) {
+            var tx = targets[randInt(0, targets.length - 1)];
+            var sx = clamp(tx + rand(-130, 130), 16, GAME_W - 16);
+            var fall = (288 - 6) / emberSpeed * (1 + wave * 0.04);
+            embers.push({ x: sx, y: -6, vx: (tx - sx) / fall, vy: emberSpeed * (1 + wave * 0.04), split: Math.random() < splitChance, splitAt: rand(90, 170) });
+          }
+        }
+      }
+      embers.forEach(function (e) {
+        e.x += e.vx * dt; e.y += e.vy * dt;
+        if (e.split && !e.splitDone && e.y > e.splitAt) {
+          e.splitDone = true;
+          embers.push({ x: e.x, y: e.y, vx: e.vx - 16, vy: e.vy, split: false, splitDone: true });
+          e.vx += 16;
+        }
+        // Quenched by a cloud?
+        for (var i = 0; i < clouds.length; i++) {
+          var c = clouds[i];
+          if (Math.hypot(e.x - c.x, e.y - c.y) < c.r + 3) { quench(e, c.max <= 17); break; }
+        }
+        if (e.dead) return;
+        if (e.y >= 284) {
+          e.dead = true;
+          // What did it hit?
+          var hit = null;
+          homes.forEach(function (h) { if (h.alive && Math.abs(e.x - h.x) < h.w / 2 + 4) hit = h; });
+          if (hit) {
+            hit.alive = false;
+            debris.push({ x: hit.x, y: 272, t: 0.7 });
+            api.showBanner(hit.church ? 'The church roof is lost!' : 'A roof is lost!', 1400);
+          } else {
+            fonts.forEach(function (f) { if (f.alive && Math.abs(e.x - f.x) < 14) { f.alive = false; debris.push({ x: f.x, y: 272, t: 0.7 }); api.showBanner('A font is smashed!', 1400); } });
+          }
+          updateHud();
+        }
+      });
+      embers = embers.filter(function (e) { return !e.dead; });
+      if (homesAlive() === 0) { gameOver(); return; }
+      if (toLaunch === 0 && embers.length === 0 && state === 'playing') {
+        var bonus = homesAlive() * 50;
+        score += bonus;
+        api.showBanner('The village stands! +' + bonus, 1600);
+        startWave();
+      }
+      updateHud();
+    }
+    function loop(t) {
+      if (destroyed) return;
+      var dt = Math.min(0.033, (t - last) / 1000 || 0); last = t;
+      tick(dt); draw();
+      raf = requestAnimationFrame(loop);
+    }
+    function doPause() { if (state === 'playing') { paused = true; api.pauseBtn.textContent = 'Resume'; } }
+    function doResume() { paused = false; api.pauseBtn.textContent = 'Pause'; }
+    var cleanupPause = wirePause(api, function () { return paused; }, doPause, doResume);
+    function onKey(e) {
+      if (kbdTyping(e)) return;
+      var k = e.key.toLowerCase();
+      if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); }
+    }
+    document.addEventListener('keydown', onKey);
+    api.canvas.addEventListener('pointerdown', function (e) {
+      var p = canvasPoint(api.canvas, e);
+      fire(p.x, Math.min(p.y, 280));
+    });
+    api.actions.appendChild(el('p', 'game-note', gameNote('Click or tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. A quenched ember blooms smaller in its turn, so a well-placed shot can chain. Each font holds eight measures a wave.', 'Tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. Quenched embers bloom smaller, so a good shot can chain. Each font holds eight measures a wave.')));
+    api.showOverlay('<h3>Ember Guard</h3><p>A dry wind is carrying embers over the parish rooftops. Stand guard with the holy water fonts: tap where an ember will be, and the nearest font throws its water in an arc that blooms where it lands. Anything falling through the bloom is quenched — and quenched embers bloom smaller in their turn, so one good shot can chain through a cluster. Five roofs, three fonts, eight measures of water in each font per wave. ' + gameMark('ember') + '</p>' +
+      diffPickerHtml('ember', diff) +
+      '<button type="button" class="big-btn press" id="ember-start">Stand guard</button>' +
+      kbdHint('Keyboard: Space or Enter starts · click to throw water.'));
+    wireDiffButtons(api.overlay, 'ember', function () { return diff; }, function (d) { diff = d; writeDiff('ember', d); applyDiff(); });
+    var s = document.getElementById('ember-start');
+    if (s) s.addEventListener('click', startGame);
+    buildHomes(); resetFonts();
+    updateHud();
+    last = performance.now(); raf = requestAnimationFrame(loop);
+    return function cleanup() {
+      destroyed = true; cancelAnimationFrame(raf);
+      document.removeEventListener('keydown', onKey);
+      cleanupPause();
+    };
+  }
 
+  // ================= Chime the Bells (challenger) =================
+  // The peal is rung once; ring it back. Four bells in the tower, each
+  // its own size and colour; the sequence lengthens by one every
+  // round, and three cracked notes end the ringing. Nothing moves
+  // but the bells — the game is memory, played at a church pace.
   renderShelf();
 })();
