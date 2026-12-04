@@ -3013,7 +3013,7 @@ app.get('/browse', async (req, res) => {
       try {
         dn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1`, [dc])).rows[0].n;
       } catch (e) { console.error('browse canonical diocese count failed', e.message); }
-      browseCanonical = dn >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[dc]
+      browseCanonical = (dn >= DIOCESE_PAGE_MIN || (await contentGateSets()).dioceses.has(dc)) && !SECTION_CODE_LABELS[dc]
         ? dioceseLandingPath(dc)
         : `/browse?diocese=${encodeURIComponent(dc)}`;
     } else if (state && city) {
@@ -3021,7 +3021,7 @@ app.get('/browse', async (req, res) => {
       try {
         cn = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city ILIKE $2`, [state.toUpperCase(), searchLikeEscape(city)])).rows[0].n;
       } catch (e) { console.error('browse canonical city count failed', e.message); }
-      browseCanonical = cn >= CITY_PAGE_MIN
+      browseCanonical = cn >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${state.toUpperCase()}|${String(city).toUpperCase()}`)
         ? cityLandingPath(state, city)
         : `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
     } else if (state) {
@@ -3399,7 +3399,7 @@ app.get('/priest/:id', async (req, res) => {
   // when the city qualifies for one, otherwise to the browse view.
   let cityCrumbHref = null;
   if (p.city && p.state) {
-    cityCrumbHref = cityCount >= CITY_PAGE_MIN ? cityLandingPath(p.state, p.city) : `/browse?state=${encodeURIComponent(p.state)}&city=${encodeURIComponent(p.city)}`;
+    cityCrumbHref = cityCount >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${p.state}|${String(p.city).toUpperCase()}`) ? cityLandingPath(p.state, p.city) : `/browse?state=${encodeURIComponent(p.state)}&city=${encodeURIComponent(p.city)}`;
   }
   const crumbs = [{ label: 'Home', href: '/' }];
   if (p.state) crumbs.push({ label: p.state, href: `/browse?state=${encodeURIComponent(p.state)}` });
@@ -3814,6 +3814,140 @@ const STATE_PAGE_MIN = 1000;
 // thin-profile rule applies to profiles.
 const PARISH_PAGE_MIN = 2;
 const PARISH_INDEX_MIN = 3;
+// Content gate (landing pages, Dec 3, 2026): the count gates above
+// are a proxy for "this page has real content". A territory can also
+// earn its page on the content itself, measured live from the data —
+// never hardcoded to a place. Three tests, the same families at both
+// levels, with the schedule count scaled to the territory (a diocese
+// holds dozens of parishes; a city page needs a real local Mass-times
+// section, not one token parish):
+//   enrichedShare   — share of the territory's parish entities
+//                     carrying identity data from an official source
+//                     (address, website, phone, or a diocesan finder
+//                     URL), not just the 2017 derivation
+//   schedules       — parishes with a live stored schedule: a current
+//                     version with at least one rule, checked within
+//                     the year, so an expired schedule never counts
+//   verifiedCurrent — browse-visible priests with a verified current
+//                     assignment (vf_assignment_current)
+// Only the Diocese of Erie qualifies today, at both levels (diocese:
+// 63 of 67 parishes enriched, 55 with live schedules, 63 verified
+// current; Erie city: 19 of 21 enriched, 17 with schedules, 22
+// verified current). The sets are recomputed from the data on a
+// 10-minute cache: if the richness decays below the gate the pages go
+// away again, and any territory that builds the same richness earns
+// its pages the same way. The integrity battery mirrors this rule
+// from these same constants (it extracts CONTENT_GATE from this
+// file), so the gate lives in exactly one place.
+const CONTENT_GATE = { enrichedShare: 0.6, dioceseSchedules: 50, citySchedules: 10, verifiedCurrent: 20 };
+const PARISH_ENRICHED_SQL = `(par.address_line IS NOT NULL OR par.website_url IS NOT NULL OR par.phone IS NOT NULL OR par.diocese_finder_url IS NOT NULL)`;
+const PARISH_LIVE_SCHEDULE_SQL = `EXISTS (SELECT 1 FROM worship_sites ws JOIN schedule_versions sv ON sv.worship_site_id = ws.id AND sv.status = 'current' AND sv.checked_at >= CURRENT_DATE - 365 WHERE ws.parish_id = par.id AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id))`;
+let contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
+async function contentGateSets() {
+  if (Date.now() - contentGateCache.at < 600e3) return contentGateCache;
+  const sets = { at: Date.now(), dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
+  try {
+    const [dioPar, dioVc, cityPar, cityVc] = await Promise.all([
+      pool.query(`SELECT par.diocese_code AS code, COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
+              COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
+       FROM parishes par WHERE par.status = 'active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`).then((r) => r.rows),
+      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
+      pool.query(`SELECT par.state, par.city, COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
+              COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
+       FROM parishes par WHERE par.status = 'active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`).then((r) => r.rows),
+      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
+    ]);
+    const dioVcMap = new Map(dioVc.map((r) => [r.code, r.vc]));
+    for (const r of dioPar) {
+      const m = { total: r.total, enriched: r.enriched, scheduled: r.scheduled, vc: dioVcMap.get(r.code) || 0 };
+      sets.dioMetrics.set(r.code, m);
+      if (!SECTION_CODE_LABELS[r.code] && m.total > 0 && m.enriched / m.total >= CONTENT_GATE.enrichedShare && m.scheduled >= CONTENT_GATE.dioceseSchedules && m.vc >= CONTENT_GATE.verifiedCurrent) {
+        sets.dioceses.add(r.code); sets.dioList.push(r.code);
+      }
+    }
+    const cityVcMap = new Map(cityVc.map((r) => [`${r.state}|${String(r.city).toUpperCase()}`, r.vc]));
+    for (const r of cityPar) {
+      const key = `${r.state}|${String(r.city).toUpperCase()}`;
+      const m = { total: r.total, enriched: r.enriched, scheduled: r.scheduled, vc: cityVcMap.get(key) || 0 };
+      sets.cityMetrics.set(key, m);
+      if (m.total > 0 && m.enriched / m.total >= CONTENT_GATE.enrichedShare && m.scheduled >= CONTENT_GATE.citySchedules && m.vc >= CONTENT_GATE.verifiedCurrent) {
+        sets.cities.add(key); sets.cityList.push({ state: r.state, city: r.city });
+      }
+    }
+  } catch (e) { console.error('content gate failed', e.message); return contentGateCache; }
+  contentGateCache = sets;
+  return sets;
+}
+// The parish entities of one territory (a diocese, or one city), with
+// the two content flags the landing sections render from. Only called
+// for territories the content metrics say carry this content, so the
+// sections below never list derived-only parishes.
+async function territoryParishRows(whereSql, params) {
+  try {
+    return (await pool.query(
+      `SELECT par.id, par.name, par.city, par.state, par.address_line, par.website_url, par.phone,
+              ${PARISH_ENRICHED_SQL} AS enriched, ${PARISH_LIVE_SCHEDULE_SQL} AS scheduled
+       FROM parishes par WHERE par.status = 'active' AND ${whereSql} ORDER BY par.city, par.name`, params)).rows;
+  } catch (e) { console.error('territory parishes failed', e.message); return []; }
+}
+// Which of a territory's parish entities have a parish page: the
+// parish route's own gate (parishPageInfo) evaluated in bulk over the
+// priest groups the entities were derived from, keyed by the same
+// normalized composite parishEntity uses.
+async function parishLinkMap(whereSql, params) {
+  const map = new Map();
+  try {
+    const rows = (await pool.query(
+      `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
+              COUNT(DISTINCT r.priest_id)::int AS rated
+       FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status = 'approved'
+       WHERE p.status = 'approved' AND ${ACTIVE_WHERE_P} AND (p.parish, p.city, p.state) IN (SELECT par.name, par.city, par.state FROM parishes par WHERE par.status = 'active' AND ${whereSql})
+       GROUP BY p.parish, p.city, p.state`, params)).rows;
+    for (const g of rows) map.set(parishMatchKey(g.parish, g.city, g.state), g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1));
+  } catch (e) { console.error('parish link map failed', e.message); }
+  return map;
+}
+// The Mass-times section shared by the content-gated landing pages:
+// the territory's parishes with live stored schedules, grouped by
+// city, each linking to its parish page where that page exists (the
+// schedule itself lives there, with its provenance and freshness).
+function massTimesSectionHtml(terrParishes, linkMap, heading) {
+  const sched = terrParishes.filter((r) => r.scheduled);
+  if (!sched.length) return '';
+  const byCity = new Map();
+  for (const r of sched) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
+  const item = (r) => linkMap.get(parishMatchKey(r.name, r.city, r.state))
+    ? `<li><a href="${parishLandingPath(r.state, r.city, r.name)}">${esc(r.name)}</a></li>`
+    : `<li>${esc(r.name)}</li>`;
+  const groups = [...byCity.entries()].map(([place, rs]) =>
+    (byCity.size > 1 ? `<h3>${esc(place)}</h3>` : '') + `<ul class="landing-list">${rs.map(item).join('')}</ul>`).join('');
+  return `<section class="home-section"><div class="section-head"><h2>${esc(heading)}</h2><p class="lede">Weekly Mass times for these parishes are gathered from diocesan and parish sources and kept current against them. Where a parish has its own page here, its times are shown there with the date they were last checked.</p></div>${groups}</section>`;
+}
+// The parishes section on a content-gated diocese page: every parish
+// entity of the diocese — enriched ones with the address, website,
+// and phone an official source supplied; identity-only ones by name
+// and city, as their parish pages present them — with a Mass-times
+// marker on the parishes carrying a live schedule.
+function dioceseParishesHtml(terrParishes, linkMap, kindLabel) {
+  if (!terrParishes.length) return '';
+  const item = (r) => {
+    const nameHtml = linkMap.get(parishMatchKey(r.name, r.city, r.state))
+      ? `<a href="${parishLandingPath(r.state, r.city, r.name)}">${esc(r.name)}</a>` : esc(r.name);
+    const bits = [];
+    if (r.enriched) {
+      if (r.address_line) bits.push(esc([r.address_line, r.city, r.state].filter(Boolean).join(', ')));
+      else if (r.city) bits.push(esc([r.city, r.state].filter(Boolean).join(', ')));
+      if (r.website_url) bits.push(`<a href="${esc(r.website_url)}" target="_blank" rel="noopener">Parish website <span aria-hidden="true">&#8599;</span></a>`);
+      if (r.phone) bits.push(esc(r.phone));
+    } else if (r.city) bits.push(esc([r.city, r.state].filter(Boolean).join(', ')));
+    if (r.scheduled) bits.push(linkMap.get(parishMatchKey(r.name, r.city, r.state)) ? `<a href="${parishLandingPath(r.state, r.city, r.name)}">Mass times</a>` : 'Mass times');
+    return `<li>${nameHtml}${bits.length ? ` &middot; ${bits.join(' &middot; ')}` : ''}</li>`;
+  };
+  return `<section class="home-section"><div class="section-head"><h2>Parishes of the ${esc(kindLabel)}</h2></div><ul class="landing-list">${terrParishes.map(item).join('')}</ul></section>`;
+}
 function slugifyPlace(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
 function cityLandingPath(state, city) { return `/place/${String(state || '').toLowerCase()}/${slugifyPlace(city)}`; }
 function dioceseLandingPath(code) { return `/diocese/${String(code || '').toLowerCase()}`; }
@@ -4001,6 +4135,13 @@ async function landingPaths() {
     .filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
   const states = (await pool.query(
     `SELECT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY state`)).rows;
+  // Content-gated territories (see CONTENT_GATE above) earn their
+  // pages on measured richness instead of the count gates; merge any
+  // the count queries did not already return, so the sitemap lists
+  // exactly the pages the routes serve.
+  const gate = await contentGateSets();
+  for (const code of gate.dioList) if (!dioceses.some((d) => d.diocese_code === code)) dioceses.push({ diocese_code: code });
+  for (const c of gate.cityList) if (!cities.some((x) => x.state === c.state && x.city === c.city)) cities.push(c);
   // Parish paths for the sitemap: only the indexable tier of the
   // parish gate (see PARISH_INDEX_MIN above). The grouped query
   // applies the base gate in SQL; the classification and the tier
@@ -4059,7 +4200,11 @@ app.get('/place/:state/:city', async (req, res) => {
   // fallback profile breadcrumbs already use — instead of a hard 404.
   // A 302, not a 301: the city may cross the threshold later and earn
   // its page, and a cached permanent redirect would keep bypassing it.
-  if (match.n < CITY_PAGE_MIN) {
+  // The content gate (CONTENT_GATE above) is the one other way in: a
+  // city whose parishes are enriched and schedule-bearing and whose
+  // assignments are verified earns its page on that content.
+  const gate = await contentGateSets();
+  if (match.n < CITY_PAGE_MIN && !gate.cities.has(`${state}|${match.city.toUpperCase()}`)) {
     return res.redirect(`/browse?state=${state}&city=${encodeURIComponent(match.city)}`);
   }
   const city = match.city;
@@ -4071,7 +4216,7 @@ app.get('/place/:state/:city', async (req, res) => {
   const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
@@ -4112,7 +4257,7 @@ app.get('/place/:state/:city', async (req, res) => {
   // INACTIVE_LIFE_SET status the review form refuses.
   const listHtml = [...byParish.entries()].map(([parish, rs]) =>
     `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a> &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
-  const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
+  const dioLinks = dioRows.map((d) => (d.n >= DIOCESE_PAGE_MIN || gate.dioceses.has(d.diocese_code)) && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
@@ -4121,6 +4266,18 @@ app.get('/place/:state/:city', async (req, res) => {
   // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
   // the priests actually listed on the page — the same rows the page
   // renders, nothing added.
+  // The Mass-times section renders only where the city's parishes
+  // actually carry live stored schedules (the content gate's data);
+  // everywhere else the page is exactly as before.
+  const cityM = gate.cityMetrics.get(`${state}|${city.toUpperCase()}`);
+  let massHtml = '';
+  if (cityM && cityM.scheduled > 0) {
+    const [terrParishes, linkMap] = await Promise.all([
+      territoryParishRows('par.state=$1 AND par.city=$2', [state, city]),
+      parishLinkMap('par.state=$1 AND par.city=$2', [state, city]),
+    ]);
+    massHtml = massTimesSectionHtml(terrParishes, linkMap, `Mass times in ${city}`);
+  }
   const cityLd = [
     breadcrumbLd(cityCrumbs, cityLandingPath(state, city)),
     {
@@ -4136,6 +4293,7 @@ app.get('/place/:state/:city', async (req, res) => {
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p>
     <p class="small">Know ${esc(city)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: cityLandingPath(state, city), medium: 'place', text: `Catholic priests in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${city}, ${state}` })}</p></div>
     ${topHtml}
+    ${massHtml}
     <section class="home-section"><div class="section-head"><h2>All listed priests in ${esc(city)}</h2></div>${listHtml}</section>
   `, '', {
     canonical: cityLandingPath(state, city),
@@ -4150,7 +4308,11 @@ app.get('/diocese/:code', async (req, res) => {
   }
   const count = (await pool.query(
     `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1`, [code])).rows[0].n;
-  if (count < DIOCESE_PAGE_MIN) {
+  // The content gate (CONTENT_GATE above) is the one other way in: a
+  // diocese whose parishes are enriched and schedule-bearing and
+  // whose assignments are verified earns its page on that content.
+  const gate = await contentGateSets();
+  if (count < DIOCESE_PAGE_MIN && !gate.dioceses.has(code)) {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have a landing page for that diocese. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
   const name = dioceseName(code);
@@ -4158,13 +4320,13 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
   const cityRows = (await pool.query(
     `SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city ORDER BY n DESC LIMIT 24`, [code])).rows;
-  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN
+  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN || gate.cities.has(`${c.state}|${String(c.city).toUpperCase()}`)
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
@@ -4174,6 +4336,26 @@ app.get('/diocese/:code', async (req, res) => {
   const listHtml = [...byCity.entries()].map(([place, rs]) =>
     `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''} &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  // The two content sections render only where the territory carries
+  // the content (enriched parishes, live schedules — today only the
+  // Diocese of Erie, via the pilot); everywhere else the page is
+  // exactly as before. The intro's schedule sentence prints only
+  // while schedule coverage holds at the content gate's level.
+  const dioM = gate.dioMetrics.get(code);
+  let massHtml = '';
+  let parishesHtml = '';
+  let scheduleSentence = '';
+  if (dioM && (dioM.scheduled > 0 || dioM.enriched > 0)) {
+    const [terrParishes, linkMap] = await Promise.all([
+      territoryParishRows('par.diocese_code=$1', [code]),
+      parishLinkMap('par.diocese_code=$1', [code]),
+    ]);
+    massHtml = massTimesSectionHtml(terrParishes, linkMap, `Mass times in the ${kindLabel}`);
+    if (dioM.enriched > 0) parishesHtml = dioceseParishesHtml(terrParishes, linkMap, kindLabel);
+    if (dioM.scheduled >= CONTENT_GATE.dioceseSchedules) {
+      scheduleSentence = ` Its parishes also publish their weekly Mass times here: ${dioM.scheduled} of them, kept current against diocesan and parish sources.`;
+    }
+  }
   const dioceseCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }];
   // Same structured-data pair as the city pages (Part 1 batch,
   // Dec 1, 2026): BreadcrumbList plus an ItemList of the listed rows.
@@ -4187,10 +4369,12 @@ app.get('/diocese/:code', async (req, res) => {
   res.send(page(`${kindLabel} priests`, `
     ${breadcrumbsHtml(dioceseCrumbs)}
     <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
-    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
+    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.${scheduleSentence}</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p>
     <p class="small">Know this diocese? Share its page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: dioceseLandingPath(code), medium: 'diocese', text: `Priests of the ${kindLabel} — ratings and reviews from the pews on RateMyFather`, title: `${kindLabel} priests` })}</p></div>
     ${topHtml}
+    ${massHtml}
+    ${parishesHtml}
     <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
     <section class="home-section"><div class="section-head"><h2>Listed priests</h2></div>${listHtml}</section>
   `, '', {
@@ -4211,20 +4395,21 @@ app.get('/state/:state', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(*) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1`, [state])).rows[0];
   const top = await landingTopRated('p.state=$1', [state], means);
+  const gate = await contentGateSets();
   const cityRows = (await pool.query(
     `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY n DESC LIMIT 24`, [state])).rows;
-  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN
+  const cityLinks = cityRows.map((c) => c.n >= CITY_PAGE_MIN || gate.cities.has(`${state}|${String(c.city).toUpperCase()}`)
     ? `<li><a href="${cityLandingPath(state, c.city)}">${esc(c.city)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}</a> (${c.n})</li>`).join('');
   const dioRows = (await pool.query(
     `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 12`, [state])).rows;
-  const dioLinks = dioRows.map((d) => d.n >= DIOCESE_PAGE_MIN && !SECTION_CODE_LABELS[d.diocese_code]
+  const dioLinks = dioRows.map((d) => (d.n >= DIOCESE_PAGE_MIN || gate.dioceses.has(d.diocese_code)) && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<li><a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`
     : `<li><a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`).join('');
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(name)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
@@ -4236,7 +4421,7 @@ app.get('/state/:state', async (req, res) => {
     breadcrumbLd(stateCrumbs, stateLandingPath(state)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${name}`,
-      itemListElement: cityRows.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
+      itemListElement: cityRows.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN || gate.cities.has(`${state}|${String(c.city).toUpperCase()}`) ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
     },
   ];
   res.send(page(`Priests in ${name}`, `
@@ -4299,7 +4484,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     { label: 'Home', href: '/' },
     { label: 'Browse', href: '/browse' },
     { label: stateName(state), href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` },
-    { label: `${city}, ${state}`, href: cityMatch.n >= CITY_PAGE_MIN ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
+    { label: `${city}, ${state}`, href: cityMatch.n >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${state}|${city.toUpperCase()}`) ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
     { label: parish },
   ];
   const parishLabel = parishPlaceLabel(parish, city, state);

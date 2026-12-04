@@ -405,7 +405,36 @@ async function liveChecks(kindOf) {
   const states = await q(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= 1000) t`);
   const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT r.priest_id)::int AS rated FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state HAVING COUNT(DISTINCT p.id) >= 2 AND (COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`);
   const parishCount = parishGroups.filter((g) => kindOf(g.parish) === 'parish' && (g.n >= 3 || g.rated >= 1)).length;
-  const expected = 12 + profiles[0].n + cities[0].n + dioCount + states[0].n + parishCount;
+  // Content gate mirror (Dec 3, 2026): landing pages can also be
+  // earned on measured richness — the CONTENT_GATE rule in server.js,
+  // extracted from that file above so this recompute uses the site's
+  // own constants. A territory qualifying on content but not on the
+  // count gates adds its URL to the sitemap.
+  const cg = extractLiteral('CONTENT_GATE', 'object');
+  const ENR = `(par.address_line IS NOT NULL OR par.website_url IS NOT NULL OR par.phone IS NOT NULL OR par.diocese_finder_url IS NOT NULL)`;
+  const SCHED = `EXISTS (SELECT 1 FROM worship_sites ws JOIN schedule_versions sv ON sv.worship_site_id = ws.id AND sv.status = 'current' AND sv.checked_at >= CURRENT_DATE - 365 WHERE ws.parish_id = par.id AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id))`;
+  const dioParRows = await q(`SELECT par.diocese_code AS code, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE ${ENR})::int AS enriched, COUNT(*) FILTER (WHERE ${SCHED})::int AS scheduled FROM parishes par WHERE par.status='active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`);
+  const dioVcRows = await q(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`);
+  const dioVcMap = new Map(dioVcRows.map((r) => [r.code, r.vc]));
+  const numericDioSet = new Set(dios.map((r) => r.diocese_code));
+  let extraDio = 0;
+  for (const r of dioParRows) {
+    if (sectionCodes[r.code]) continue;
+    const vc = dioVcMap.get(r.code) || 0;
+    if (r.total > 0 && r.enriched / r.total >= cg.enrichedShare && r.scheduled >= cg.dioceseSchedules && vc >= cg.verifiedCurrent && !numericDioSet.has(r.code)) extraDio++;
+  }
+  const cityParRows = await q(`SELECT par.state, par.city, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE ${ENR})::int AS enriched, COUNT(*) FILTER (WHERE ${SCHED})::int AS scheduled FROM parishes par WHERE par.status='active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`);
+  const cityVcRows = await q(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`);
+  const cityVcMap = new Map(cityVcRows.map((r) => [`${r.state}|${String(r.city).toUpperCase()}`, r.vc]));
+  const numericCityRows = await q(`SELECT state, city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= 30`);
+  const numericCitySet = new Set(numericCityRows.map((r) => `${r.state}|${String(r.city).toUpperCase()}`));
+  let extraCities = 0;
+  for (const r of cityParRows) {
+    const key = `${r.state}|${String(r.city).toUpperCase()}`;
+    const vc = cityVcMap.get(key) || 0;
+    if (r.total > 0 && r.enriched / r.total >= cg.enrichedShare && r.scheduled >= cg.citySchedules && vc >= cg.verifiedCurrent && !numericCitySet.has(key)) extraCities++;
+  }
+  const expected = 12 + profiles[0].n + cities[0].n + dioCount + states[0].n + parishCount + extraDio + extraCities;
   // About page: the printed figures must match the Part III.5
   // definitions recomputed from the database (the page rounds with
   // approx() to the nearest 100 for checked/confirmed/resolved/
@@ -437,8 +466,8 @@ async function liveChecks(kindOf) {
   if (aboutMiss.length) add('live-about-stats', 'critical', `About page does not print the defined figures for: ${aboutMiss.join(', ')} (db: browse ${ab.browse}, checked ${ab.checked}, confirmed ${ab.verified_current}, resolved ${ab.resolved}, unchecked ${ab.unchecked})`);
   else pass('live-about-stats', `About page prints the defined populations (browse ${ab.browse}, checked ${ab.checked}, confirmed ${ab.verified_current}, resolved ${ab.resolved}, unchecked ${ab.unchecked})`);
 
-  if (liveCount !== expected) add('live-sitemap', 'high', `sitemap carries ${liveCount} URLs; the database rules recompute ${expected} (12 static + ${profiles[0].n} profiles + ${cities[0].n} cities + ${dioCount} dioceses + ${states[0].n} states + ${parishCount} parishes)`);
-  else pass('live-sitemap', `sitemap count ${liveCount} matches the recomputed composition exactly`);
+  if (liveCount !== expected) add('live-sitemap', 'high', `sitemap carries ${liveCount} URLs; the database rules recompute ${expected} (12 static + ${profiles[0].n} profiles + ${cities[0].n} cities + ${dioCount} dioceses + ${states[0].n} states + ${parishCount} parishes + ${extraDio} content-gated dioceses + ${extraCities} content-gated cities)`);
+  else pass('live-sitemap', `sitemap count ${liveCount} matches the recomputed composition exactly (including ${extraDio} content-gated diocese and ${extraCities} content-gated city pages)`);
 }
 
 (async () => {
