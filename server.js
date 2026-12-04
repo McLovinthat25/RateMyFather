@@ -530,12 +530,12 @@ function parishInPlaceLabel(parish, city, state) {
 function lifeStatusHtml(p) {
   // The notice states the status only. The directory review's finding
   // note (status_note) is internal research prose — it names sources,
-  // flags, and the review's own working remarks — so it is NOT pasted
-  // into this public notice. It appears, labelled as review findings,
-  // inside the expandable Verification details block (verificationHtml),
-  // the same place active priests' notes already live. (Live audit,
-  // Dec 3, 2026: notes rendered here read as the page's own narrative
-  // and could contradict the headline; e.g. priest 428.)
+  // flags, and the review's own working remarks — so it is never
+  // rendered on a public page at all (remediation, Dec 3, 2026; the
+  // public Verification details now list the verification_facts
+  // claims instead). (Live audit, Dec 3, 2026: notes rendered here
+  // read as the page's own narrative and could contradict the
+  // headline; e.g. priest 428.)
   switch (p.life_status) {
     case 'deceased': {
       const d = p.death_date ? ` Died ${esc(p.death_date)}.` : '';
@@ -561,35 +561,30 @@ function lifeStatusHtml(p) {
       return '';
   }
 }
-// Concise one-line attribution derived from a stored verification
-// source: the source text with URLs removed (the full text, URLs
-// included, stays available in the expandable details). It is an
-// excerpt of the stored string, never a paraphrase, so nothing is
-// invented. Returns '' when nothing readable remains (for example a
-// source that is only a URL).
-function conciseSource(src) {
-  if (!src) return '';
-  let t = String(src).replace(/https?:\/\/\S+/g, ' ').replace(/\s+/g, ' ').trim();
-  t = t.replace(/^\d+\)\s*/, '').replace(/[\s:;,\u2013-]+$/, '').trim();
-  if (t.length > 140) {
-    const cut = t.slice(0, 140);
-    const sp = cut.lastIndexOf(' ');
-    t = (sp > 60 ? cut.slice(0, sp) : cut) + '\u2026';
-  }
-  return t;
-}
-// Verification display, built only from the sweep columns actually stored
-// on the row (verification_status, verification_source, status_note, and
-// verified_at once migration 012 is applied). verified_at is stamped only
-// when a sweep or an owner action genuinely verifies or re-verifies the
-// record (see migrations/012_verified_at.sql); it is never backfilled, so
-// a "Verified on" line appears only when the column is populated. The
-// fact list shows the status and a
-// one-line source attribution; the full stored source text (and, for
-// active priests, the sweep's finding note, which appears nowhere else
-// on the page) sits in an expandable details block, so long verification
-// narratives no longer push the ratings down the page.
+// Verification display, built from the verification_facts model
+// (migration 016) plus the row's status columns. verified_at is
+// stamped only when a sweep or an owner action genuinely verifies or
+// re-verifies the record (see migrations/012_verified_at.sql); it is
+// never backfilled, so a "Verified on" line appears only when the
+// column is populated. The fact list shows the status and a one-line
+// source attribution; the expandable details block lists one line per
+// fact, so long verification narratives no longer push the ratings
+// down the page.
 // Returns a header badge (or '') and fact-list rows (or '').
+//
+// PUBLIC-SAFETY RULE (remediation, Dec 3, 2026 — audit P1-2): the
+// raw stored columns verification_source and status_note are internal
+// research material. Some sources are whole diocese-sweep methodology
+// logs (extraction rules, pairing logic, omissions); some notes carry
+// working remarks and flags ("The DB still shows…", "FLAG: …"). None
+// of that text is ever rendered on a public page. The details block
+// shows only the facts' own claims (templated wording from the
+// backfill, never stored prose) and a source line built from the
+// fact's evidence class, source date, and source URL — plus the
+// stored publication name ONLY when it passes the gate below. The
+// backfilled fact source_name is a slice of the raw stored source,
+// so it can carry the same sweep logs; the gate is the enforcement
+// point, server-side, not a client-side hiding.
 // Render a verified_at DATE value (a Date object from the driver, or a
 // 'YYYY-MM-DD' string) as e.g. 'November 30, 2026'. Parsed from the ISO
 // date parts directly so no timezone shift can move the day. Returns ''
@@ -602,15 +597,83 @@ function fmtVerifiedDate(v) {
   const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   return `${months[Number(m[2]) - 1]} ${Number(m[3])}, ${m[1]}`;
 }
-function verificationHtml(p) {
+// Plain-language labels for the migration-016 evidence-class enum.
+const EVIDENCE_CLASS_LABELS = {
+  diocesan_announcement: 'Diocesan announcement',
+  diocesan_directory: 'Diocesan directory',
+  parish_staff_page: 'Parish staff page',
+  diocesan_newspaper_list: 'Diocesan newspaper',
+  jubilarian_list: 'Jubilarian listing',
+  birthday_list: 'Birthday list',
+  prayer_calendar: 'Prayer calendar',
+  obituary: 'Obituary',
+  directory_2017: '2017 Official Catholic Directory',
+  sweep_other: 'Directory-review source',
+  legacy_unspecified: 'Directory-review record (source not recorded)',
+};
+const FACT_TYPE_LABELS = {
+  identity: 'Identity',
+  life_status: 'Life status',
+  assignment_current: 'Current assignment',
+  assignment_historical: '2017 listing',
+  affiliation: 'Affiliation',
+};
+// Substrings that mark a stored source string as sweep working text
+// rather than a citable publication name. A source name containing
+// any of these is never shown publicly; the evidence-class label is
+// shown instead (the source URL and date are still shown).
+const INTERNAL_SOURCE_MARKERS = [
+  'coverage:', 'extracted in full', 'date accessed:', 'sequential pairing',
+  'bulk directory verification', 'flag:', 'the csv', 'extraction',
+  'omitted to avoid', 'partial enumeration', 'could not be extracted',
+  'methodology', 'sweep', 'no ordination years', 'ambiguous groups',
+  'directory name:', 'urls:', 'database', 'status-only finding',
+  'visually confirmed', 'rendered page',
+];
+// A stored source name is safe to show publicly only when it is a
+// short, single-line publication name with none of the internal
+// markers. Returns the display name, or null (caller falls back to
+// the evidence-class label).
+function publicSourceLabel(fact) {
+  if (!fact || !fact.source_name) return null;
+  let t = String(fact.source_name).replace(/https?:\/\/\S+/g, ' ').split('\n')[0].replace(/\s+/g, ' ').trim();
+  t = t.replace(/^\d+\)\s*/, '').replace(/[\s:;,\u2013-]+$/, '').trim();
+  if (!t) return null;
+  if (t.length > 140) {
+    const cut = t.slice(0, 140);
+    const sp = cut.lastIndexOf(' ');
+    t = (sp > 60 ? cut.slice(0, sp) : cut) + '\u2026';
+  }
+  if (INTERNAL_SOURCE_MARKERS.some((m) => t.toLowerCase().includes(m))) return null;
+  return t;
+}
+// One public source line for a fact: the gated publication name (or
+// the evidence-class label), the source date when recorded, and a
+// link to the source URL when one was stored.
+function factSourceLine(fact) {
+  const label = publicSourceLabel(fact) || EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Directory-review source';
+  const date = fact.source_date ? fmtVerifiedDate(fact.source_date) : '';
+  let link = '';
+  if (fact.source_url) {
+    try {
+      const host = new URL(String(fact.source_url)).hostname;
+      link = ` <a href="${esc(String(fact.source_url))}">${esc(host)} ↗</a>`;
+    } catch (e) { /* malformed stored URL: show the label without a link */ }
+  }
+  return `${esc(label)}${date ? ` · ${esc(date)}` : ''}${link}`;
+}
+function verificationHtml(p, facts) {
   const vs = p.verification_status || '';
-  const attr = conciseSource(p.verification_source);
-  const attrRow = attr ? `<div><dt>Verification source</dt><dd>${esc(attr)}</dd></div>` : '';
+  const list = (Array.isArray(facts) ? facts : []).filter((f) => f && f.status === 'current');
+  // Controlling fact for the one-line attribution: the current
+  // assignment first, then life status, then identity, then the rest.
+  const priority = { assignment_current: 0, life_status: 1, identity: 2, affiliation: 3, assignment_historical: 4 };
+  const ordered = [...list].sort((a, b) => (priority[a.fact_type] ?? 5) - (priority[b.fact_type] ?? 5) || (Number(a.id) || 0) - (Number(b.id) || 0));
+  const controlling = ordered[0] || null;
+  const attrRow = controlling ? `<div><dt>Verification source</dt><dd>${factSourceLine(controlling)}</dd></div>` : '';
   const vdate = (vs === 'verified') ? fmtVerifiedDate(p.verified_at) : '';
   const dateRow = vdate ? `<div><dt>Verified on</dt><dd>${esc(vdate)}</dd></div>` : '';
-  const detailParts = [];
-  if (p.verification_source) detailParts.push(`<p><strong>Source:</strong> ${esc(p.verification_source)}</p>`);
-  if (p.status_note) detailParts.push(`<p><strong>What the directory review found:</strong> ${esc(p.status_note)}</p>`);
+  const detailParts = ordered.map((f) => `<p><strong>${esc(FACT_TYPE_LABELS[f.fact_type] || 'Verification')}:</strong> ${esc(f.claim)} — ${factSourceLine(f)}</p>`);
   const details = detailParts.length
     ? `<details class="verif-details"><summary>Verification details</summary>${detailParts.join('')}</details>`
     : '';
@@ -1488,17 +1551,22 @@ app.get('/', async (req, res) => {
   const ratingsPromise = (async () => {
   try {
     const means = await globalMeans();
+    // Ties at the same shrunk score are broken by most recent review
+    // (remediation, Dec 3, 2026): with 19 priests tied at one 5.0
+    // review, id order picked the same three names forever; recency
+    // rotates the showcase across the tied priests. The rating math
+    // is unchanged — same overall, same shrinkage, same prior weight.
     const { rows } = await pool.query(
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
-              (AVG(r.homily) + AVG(r.likability)) / 2 AS overall
+              (AVG(r.homily) + AVG(r.likability)) / 2 AS overall, MAX(r.created_at) AS latest
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, MAX(r.created_at) DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     if (rows.length) {
       ratingsHtml = `<section class="home-section">
     <div class="section-head">
     <p class="eyebrow">From the pews</p>
     <h2>Highest rated</h2>
-    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Priests with few reviews are weighted toward the overall average, so one review cannot put a priest at the top by itself. Every score carries its review count.</p>
+    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with few reviews so far most scores are preliminary. Every score carries its review count.</p>
     </div>
     <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
     </section>`;
@@ -3202,7 +3270,7 @@ app.get('/priest/:id', async (req, res) => {
   // (that block is simply not rendered); the pieces that had none
   // still fail the request exactly as before.
   const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
-  const [stats, revs, church, cityCount, rel, parishInfo, responses] = await Promise.all([
+  const [stats, revs, church, cityCount, rel, parishInfo, responses, verifFacts] = await Promise.all([
     statsFor([p.id]),
     pool.query(`SELECT id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows),
     // Church beauty is a separate average over the BUILDING only. It
@@ -3247,6 +3315,15 @@ app.get('/priest/:id', async (req, res) => {
       try { return (await pool.query(`SELECT body, created_at FROM priest_responses WHERE priest_id=$1 ORDER BY created_at`, [p.id])).rows; }
       catch (e) { console.error('priest responses failed', e.message); return null; }
     })(),
+    // Verification facts for the public details block (remediation,
+    // Dec 3, 2026): only the facts' own claims and gated source lines
+    // are rendered publicly — the raw verification_source and
+    // status_note columns never reach a public page. On failure the
+    // block is simply omitted; the raw columns are never the fallback.
+    (async () => {
+      try { return (await pool.query(`SELECT id, fact_type, claim, source_name, source_url, source_date, evidence_class, status FROM verification_facts WHERE priest_id=$1 AND status='current' ORDER BY id`, [p.id])).rows; }
+      catch (e) { console.error('verification facts failed', e.message); return null; }
+    })(),
   ]);
   const st = stats[p.id];
   const reviewHtml = revs.length ? revs.map((r) => {
@@ -3278,8 +3355,10 @@ app.get('/priest/:id', async (req, res) => {
   if (p.ordination_year) factRows.push(`<div><dt>Ordination year</dt><dd>${esc(p.ordination_year)} (as listed)</dd></div>`);
   factRows.push(`<div><dt>Source</dt><dd>${p.user_added ? 'User-added profile' : '2017 Official Catholic Directory'}</dd></div>`);
   // Verification status from the sweep columns (user-added profiles have
-  // no sweep row, so they get no verification claim at all).
-  const verif = p.user_added ? { badge: '', fact: '' } : verificationHtml(p);
+  // no sweep row, so they get no verification claim at all). The facts
+  // list comes from verification_facts; the raw source/note columns
+  // are never rendered publicly (see verificationHtml).
+  const verif = p.user_added ? { badge: '', fact: '' } : verificationHtml(p, verifFacts);
   if (verif.fact) factRows.push(verif.fact);
   // Rating distribution: how the published reviews' overall scores spread
   // across the five stars. Shown only once there are enough reviews for a
@@ -4390,7 +4469,7 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <section class="how-section"><h2>How averages work</h2>
   <p>Every average score is shown with its review count, everywhere it appears. Averages use approved reviews only. A held review counts toward nothing.</p>
   <p><strong>The overall score is the average of homily and likability only.</strong> Pace of Mass is a speed measurement, not a quality grade, so it is always shown as its own number and never enters the overall score.</p>
-  <p>Ranked lists (highest rated, the category lists, the chatbot's answers) are ordered with small samples weighted toward the average: a priest's ranking score blends his own average with the site-wide average for that category, counting the site-wide average as three reviews. One glowing review therefore cannot put a priest at the top by itself; the more reviews he earns, the more his own average decides his place. The number displayed is always his true average, with its review count.</p>
+  <p>Ranked lists (highest rated, the category lists, the chatbot's answers) are ordered with small samples weighted toward the average: a priest's ranking score blends his own average with the site-wide average for that category, counting the site-wide average as three reviews. The weighting pulls a one-review score toward the average, but it does not keep a one-review priest off the top: with few reviews site-wide, most scores are still preliminary, and the number displayed is always his true average, with its review count.</p>
   <p>Category lists ("Quick Mass", "Great homily", "Lovable priest") show rated priests only, ranked by that category under the same weighting, tie-broken by review count. Every listing also carries a review-volume label next to its count: a single review is Preliminary, 2 to 4 reviews are Limited feedback, 5 to 9 are Developing feedback, 10 to 24 are Established feedback, and 25 or more are Substantial feedback.</p>
   <p>Each review also says how long the reviewer has attended the parish or known the priest, from a first-time visitor to a lifelong parishioner, and that is printed on the review so readers can weigh it.</p></section>
   <section class="how-section"><h2>How reviews are checked</h2>
@@ -4513,6 +4592,59 @@ async function chatResolveCity(phrase) {
   if (cityRows.length > 1 && N <= T) return { ambiguous: cityRows.slice(0, 5) };
   return null;
 }
+// Diocese qualifier parsing (remediation, Dec 3, 2026 — audit P1-3):
+// the chatbot had no diocese intent at all, so "Highest rated in the
+// Diocese of Fresno?" fell through to the national ranking. A diocese
+// is resolved against the same name table the diocese landing pages
+// use (DIOCESE_NAMES + EPARCHY_NAMES), never guessed: an exact name
+// match wins; a name that matches several jurisdictions is ambiguous
+// (the answer must list them, not pick one); anything else is
+// unresolvable (the answer must say so, never broaden to national).
+// "Saint" and "St." spellings are the same name; a trailing state
+// ("Diocese of Springfield in Illinois") is part of several stored
+// names, so it is tried both with and without the state.
+function chatNormDioceseName(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\b(saint|st)\b/g, 'st').replace(/\s+/g, ' ').trim();
+}
+function chatParseDiocese(norm) {
+  let phrase = null;
+  const ofMatch = norm.match(/\b(?:diocese|archdiocese|eparchy)\s+of\s+(.+)$/);
+  if (ofMatch) phrase = ofMatch[1].trim();
+  else {
+    const bareMatch = norm.match(/(?:^|\s)([a-z]+(?:\s+[a-z]+){0,2})\s+(?:diocese|archdiocese|eparchy)\b/);
+    if (bareMatch) phrase = bareMatch[1].replace(/^((the|a|an|in|of)\s+)+/, '').trim();
+  }
+  if (!phrase || phrase.split(' ').length > 5) return null;
+  return { phrase, words: phrase.split(' ') };
+}
+function chatResolveDiocese(phrase) {
+  const target = chatNormDioceseName(phrase);
+  if (!target) return null;
+  const all = { ...DIOCESE_NAMES, ...EPARCHY_NAMES };
+  const entries = Object.entries(all);
+  const exact = entries.find(([, name]) => chatNormDioceseName(name) === target);
+  if (exact) return { code: exact[0], name: exact[1] };
+  // Try without a trailing state name ("fresno california" -> "fresno").
+  const noState = target.replace(/\s+(alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|nevada|new hampshire|new jersey|new mexico|new york|north carolina|north dakota|ohio|oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|texas|utah|vermont|virginia|washington|west virginia|wisconsin|wyoming)$/, '');
+  if (noState !== target) {
+    const exact2 = entries.find(([, name]) => chatNormDioceseName(name) === noState);
+    if (exact2) return { code: exact2[0], name: exact2[1] };
+  }
+  // Prefix matches ("springfield" -> the three Springfields): one is
+  // an answer, several are a clarification question, never a pick.
+  const cands = entries.filter(([, name]) => {
+    const n = chatNormDioceseName(name);
+    return n.startsWith(target + ' ') || n.startsWith(target + '-');
+  }).map(([code, name]) => ({ code, name }));
+  if (cands.length === 1) return cands[0];
+  if (cands.length > 1) return { ambiguous: cands.slice(0, 5) };
+  return null;
+}
+// Public label for a resolved diocese in chatbot answers.
+function dioceseChatLabel(hit) {
+  if (DIOCESE_NAMES[hit.code]) return `the Diocese of ${hit.name}`;
+  return `the ${hit.name}`;
+}
 const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'listed', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being',
   // Category superlatives and framing words (Workstream 1.2): without
   // these, "quickest Mass in Philadelphia" built the candidate place
@@ -4520,7 +4652,14 @@ const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom',
   // question silently fell through to the national ranking — the place
   // was dropped with no disclosure. These words frame a question; they
   // are never part of a place or a name.
-  'quickest', 'fastest', 'slowest', 'shortest', 'longest', 'greatest', 'most']);
+  // (Remediation, Dec 3, 2026: 'quicker' / 'slower' / 'masses' were
+  // missing, so "Quicker Masses in Erie" built the place phrase
+  // "quicker masses erie" and fell through the same way; 'reviewed'
+  // is stripped so "most reviewed priest in Erie" leaves the place
+  // phrase "erie"; diocese words are stripped because a diocese
+  // qualifier is parsed separately, below, and must never leak into
+  // a city phrase.)
+  'quickest', 'fastest', 'slowest', 'shortest', 'longest', 'greatest', 'most', 'quicker', 'slower', 'masses', 'reviewed', 'diocese', 'archdiocese', 'eparchy']);
 
 app.post('/api/chat', chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
@@ -4582,11 +4721,38 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     if (countOnly) {
       text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${top.p.name} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
     } else if (filter) {
-      text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`;
+      text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:`;
     } else {
-      text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`;
+      text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:`;
     }
+    // Small-sample honesty (remediation, Dec 3, 2026): the old copy
+    // claimed one review cannot top a list, while one-review priests
+    // do top these lists. Say what the data actually supports.
+    if (d.ratedCount === 1) text += ' Only one priest here has an approved review so far, so this is a first impression, not a ranking with depth.';
+    else if (top.st.n === 1) text += ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.`;
     return { text, cards: toCards(d.rated) };
+  }
+  // Most-reviewed ranking (remediation, Dec 3, 2026 — audit P1-3):
+  // the bot had no most-reviews intent, so "which priest has the most
+  // reviews?" answered that no priest exists. Ranked by approved
+  // review count, ties broken by shrunk overall score, then by most
+  // recent review — the count is the ranking, and the answer states
+  // the count and the volume label, never just a name.
+  async function mostReviewedData(extraWhere, params) {
+    const rows = (await pool.query(
+      `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability, MAX(r.created_at) AS latest FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere} GROUP BY p.id ORDER BY COUNT(r.id) DESC, ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, MAX(r.created_at) DESC, p.id LIMIT 5`, params)).rows;
+    return rows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
+  }
+  function mostReviewedAnswer(label, rows) {
+    if (!rows.length) {
+      return { text: `No priest${label ? ` in ${label}` : ' in the directory'} has an approved review yet, so there is no most-reviewed priest to name.`, cards: [] };
+    }
+    const top = rows[0];
+    const scope = label ? ` in ${label}` : ' in the directory';
+    let text = `${top.p.name} has the most approved reviews${scope}: ${top.st.n} review${top.st.n === 1 ? '' : 's'} (${reviewVolumeLabel(top.st.n)}), averaging ${fmtAvg(overallAvg(top.st))} out of 5 overall.`;
+    if (rows[1] && rows[1].st.n === top.st.n) text += ` ${rows[1].p.name} is tied at ${top.st.n} reviews.`;
+    text += ` With at most ${top.st.n} approved review${top.st.n === 1 ? '' : 's'} per priest${label ? ' here' : ' in the directory'}, every priest's feedback is still a small sample.`;
+    return { text, cards: toCards(rows) };
   }
 
   // ---- geographic parsing ----
@@ -4594,14 +4760,88 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   const zipHit = (msg.match(/\b\d{5}\b/) || [])[0] || null;
   const stateHit = chatFindState(norm, lower);
   const countOnly = /\bhow many\b/.test(norm);
+  // Ranking questions are the ones a place/diocese qualifier must
+  // survive through: a category ranking, a "highest/top/best/most"
+  // ranking, or a count question. Anything else (a name lookup, a
+  // parish question) is not a ranking and takes its own path below.
+  const mostReviews = /\bmost\s+reviews?\b/.test(norm) || /\bmost\s+reviewed\b/.test(norm);
+  const rankingIntent = !!filter || mostReviews || /\b(highest|top|best)\b[^.]*\brated\b/.test(lower) || /\bbest priests\b/.test(lower);
+  const scopedQuestion = rankingIntent || countOnly;
+  // A qualifier the question stated but the bot could not apply:
+  // the answer must say so, never silently broaden to a wider list.
+  // Set as parsing proceeds; checked before any national fallback.
+  let unresolvedPlace = null;
+  let unresolvedDiocese = null;
+  const atMatch = norm.match(/\bat\s+(.+)$/);
+  const parishMarker = /\b(parish|church|mission|cathedral|basilica|shrine|chapel)\b/.test(norm);
+  const placeFraming = /\b(in|near|around|from)\b/.test(norm);
+  const cannotApplyPlace = (phrase, stateSuffix) => `I could not find a place called "${phrase}"${stateSuffix ? ` in ${stateSuffix}` : ''} in the directory, so I cannot rank priests there. Try adding the state, or ask about a nearby city.`;
+  const dioParse = chatParseDiocese(norm);
+  let dioceseHit = null;
+  let dioceseAmbiguous = null;
+  if (dioParse) {
+    const r = chatResolveDiocese(dioParse.phrase);
+    if (r && r.code) dioceseHit = r;
+    else if (r && r.ambiguous) dioceseAmbiguous = r.ambiguous;
+    else unresolvedDiocese = dioParse.phrase;
+  }
   let workWords = norm.split(' ').filter(Boolean);
   if (stateHit) {
     const nameWords = stateHit.name.toLowerCase().split(' ');
     workWords = workWords.filter((w) => !nameWords.includes(w) && w !== stateHit.code.toLowerCase());
   }
   if (zipHit) workWords = workWords.filter((w) => w !== zipHit);
+  if (dioParse) {
+    const drop = new Set([...dioParse.words, 'diocese', 'archdiocese', 'eparchy', 'of', 'the']);
+    workWords = workWords.filter((w) => !drop.has(w));
+  }
   const candWords = workWords.filter((w) => !CHAT_SCAFFOLD.has(w));
   const candPhrase = candWords.map(searchNormWord).join(' ').trim();
+
+  // Most-reviews intent, answered before the place intents below so a
+  // qualifier in the question scopes the count instead of the place
+  // intent answering a different (top-rated) question. A parish
+  // phrase ("most reviews at St. Patrick") stays with the parish
+  // intent, which lists that parish's priests. A failure here falls
+  // through to the normal flow below rather than erroring the chat.
+  if (mostReviews && !atMatch && !parishMarker) {
+    try {
+    if (dioceseAmbiguous) {
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+    }
+    if (unresolvedDiocese) {
+      return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
+    }
+    if (dioceseHit) {
+      const rows = await mostReviewedData('p.diocese_code = $1', [dioceseHit.code]);
+      return res.json(mostReviewedAnswer(dioceseChatLabel(dioceseHit), rows));
+    }
+    if (zipHit) {
+      const area = areaForZip(zipHit);
+      if (!area) return res.json({ text: `I do not recognize ZIP ${zipHit}, so I cannot rank priests there.`, cards: [] });
+      const rows = await mostReviewedData('p.city ILIKE $1 AND p.state = $2', [area.city, area.state]);
+      return res.json(mostReviewedAnswer(`${area.city}, ${area.state}`, rows));
+    }
+    if (candPhrase) {
+      const resolved = await chatResolveCity(candPhrase);
+      if (resolved && resolved.ambiguous) {
+        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state, for example "most reviews in ${resolved.ambiguous[0].city}, ${resolved.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
+      }
+      if (resolved) {
+        const rows = await mostReviewedData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]);
+        return res.json(mostReviewedAnswer(`${resolved.city}, ${resolved.state}`, rows));
+      }
+      if (placeFraming || stateHit) {
+        return res.json({ text: cannotApplyPlace(candPhrase, stateHit ? stateHit.name : null), cards: [] });
+      }
+    }
+    if (stateHit) {
+      const rows = await mostReviewedData('p.state = $1', [stateHit.code]);
+      return res.json(mostReviewedAnswer(stateHit.name, rows));
+    }
+    return res.json(mostReviewedAnswer(null, await mostReviewedData('TRUE', [])));
+    } catch (e) { console.error('chat most-reviews intent failed', e.message); }
+  }
 
   try {
     // ZIP: resolve to its metro city/state, then answer for that area.
@@ -4631,14 +4871,37 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         }
         return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area, but no priests are listed there in the directory.`, cards: [] });
       }
+      // A ZIP the directory does not recognize cannot scope a ranking
+      // or count question: say so instead of answering nationally.
+      if (scopedQuestion) return res.json({ text: `I do not recognize ZIP ${zipHit}, so I cannot rank priests there.`, cards: [] });
+    }
+    // Diocese intent (remediation, Dec 3, 2026 — audit P1-3 and the
+    // Stage 4 open item): ranking and count questions scoped to a
+    // diocese run against diocese_code, the same key browse and the
+    // diocese landing pages use. A diocese the directory does not
+    // recognize, or one matching several jurisdictions, is answered
+    // with that fact — never with a national list. A parish question
+    // ("who serves at St. Patrick in the Diocese of Fresno?") skips
+    // this branch; the parish intent below applies the diocese as a
+    // scope to its own query instead.
+    if (dioceseHit && scopedQuestion) {
+      const label = dioceseChatLabel(dioceseHit);
+      const d = await placeData('p.diocese_code = $1', [dioceseHit.code]);
+      const ans = placeAnswer(label, d, countOnly);
+      if (ans) return res.json(ans);
+      return res.json({ text: `No priests are listed in ${label} in the directory.`, cards: [] });
+    }
+    if (dioceseAmbiguous && scopedQuestion) {
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+    }
+    if (unresolvedDiocese && scopedQuestion) {
+      return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
     }
     // Parish intent: "priests at <parish>", "who is at <parish>", or a
     // parish marker word. Historical listings count here (a priest who
     // has moved or retired still answers, labelled as historical);
     // deceased priests are excluded because their profiles are not
     // served. An "in <place>" tail scopes the parish to that place.
-    const atMatch = norm.match(/\bat\s+(.+)$/);
-    const parishMarker = /\b(parish|church|mission|cathedral|basilica|shrine|chapel)\b/.test(norm);
     if (atMatch || parishMarker) {
       let pPhrase = atMatch ? atMatch[1] : candPhrase;
       let scope = null;
@@ -4649,7 +4912,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       }
       pPhrase = pPhrase.split(' ').filter((w) => !CHAT_SCAFFOLD.has(w) && !/^(19|20)\d{2}$/.test(w) && !['parish', 'church', 'mission', 'cathedral', 'basilica', 'shrine', 'chapel'].includes(w)).map(searchNormWord).join(' ').trim();
       if (pPhrase.length >= 4) {
-        async function parishQuery(phrase, sc) {
+        async function parishQuery(phrase, sc, dio) {
           // Word-wise AND matching, not one contiguous substring: the
           // phrase has already had question-scaffold words stripped
           // ("the" among them), so "Christ the King" arrives here as
@@ -4667,10 +4930,15 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           });
           let where = `p.status='approved' AND COALESCE(p.life_status,'') <> 'deceased' AND ${conds.join(' AND ')}`;
           if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $${params.length - 1} AND p.state = $${params.length}`; }
+          // A stated diocese scopes the parish the same way a stated
+          // city does (remediation, Dec 3, 2026): "who serves at St.
+          // Patrick in the Diocese of Fresno?" must not answer with
+          // a St. Patrick from another diocese.
+          if (dio) { params.push(dio); where += ` AND p.diocese_code = $${params.length}`; }
           return (await pool.query(
             `SELECT p.* FROM priests p WHERE ${where} ORDER BY (p.vf_assignment_current) DESC, p.name LIMIT 25`, params)).rows;
         }
-        let rows = await parishQuery(pPhrase, scope);
+        let rows = await parishQuery(pPhrase, scope, dioceseHit ? dioceseHit.code : null);
         if (!rows.length && !scope) {
           // "at St. George, Erie" without the word "in": try the last
           // one or two words as the place and the rest as the parish.
@@ -4680,7 +4948,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
             const tailCity = await chatResolveCity(ws.slice(ws.length - tailLen).join(' '));
             if (tailCity && !tailCity.ambiguous) {
               const head = ws.slice(0, ws.length - tailLen).join(' ');
-              const scoped = await parishQuery(head, tailCity);
+              const scoped = await parishQuery(head, tailCity, dioceseHit ? dioceseHit.code : null);
               if (scoped.length) { rows = scoped; scope = tailCity; break; }
             }
           }
@@ -4697,7 +4965,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
             else if (historical) text = `${first.name} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
             else text = `${first.name} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
           } else {
-            text = `${rows.length} priests are listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
+            text = `${rows.length} priests are listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : dioceseHit ? ` in ${dioceseChatLabel(dioceseHit)}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
           }
           return res.json({ text, cards });
         }
@@ -4706,6 +4974,11 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     // City intent, under the place-resolution rule.
     if (candPhrase) {
       const resolved = await chatResolveCity(candPhrase);
+      // A place phrase that resolves to no city is remembered: a
+      // ranking or count question carrying it must be answered with
+      // that fact below, never with a wider (state or national) list
+      // the question did not ask for (remediation, Dec 3, 2026).
+      if (!resolved) unresolvedPlace = candPhrase;
       // An explicit state in the question binds the city (Stage 4
       // audit, Dec 3, 2026): "priests in Thomaston, GA" resolved to
       // Thomaston, CT because the dominant-city test ignores the
@@ -4733,16 +5006,46 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
           if (resolved.others.length) ans.text += ` (Priests are also listed under the name ${resolved.city} in ${resolved.others.map((o) => o.state).join(', ')}; add the state to see those.)`;
           return res.json(ans);
         }
+        // Resolved city, nothing listed there in the active
+        // directory: an answer in its own right, not a reason to
+        // fall through to the state or national list.
+        return res.json({ text: `No priests are listed in ${resolved.city}, ${resolved.state} in the directory.`, cards: [] });
       }
     }
     // State intent.
     if (stateHit) {
+      // The question named a city the directory could not resolve:
+      // a ranking or count question must not silently broaden to
+      // the whole state (remediation, Dec 3, 2026). A parish
+      // question keeps its own path below.
+      if (scopedQuestion && unresolvedPlace && !atMatch && !parishMarker) {
+        return res.json({ text: cannotApplyPlace(unresolvedPlace, stateHit.name), cards: [] });
+      }
       const d = await placeData('p.state = $1', [stateHit.code]);
       const ans = placeAnswer(stateHit.name, d, countOnly);
       if (ans) return res.json(ans);
       return res.json({ text: `No priests are listed in ${stateHit.name} in the directory.`, cards: [] });
     }
   } catch (e) { console.error('chat place intent failed', e.message); }
+
+  // A ranking or count question whose qualifier could not be applied
+  // must not fall through to the national ranking below: the national
+  // list is a different question, and answering it as if it were the
+  // one asked silently drops the qualifier (remediation, Dec 3, 2026).
+  if (scopedQuestion && !atMatch && !parishMarker) {
+    if (unresolvedDiocese) {
+      return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
+    }
+    if (dioceseAmbiguous) {
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+    }
+    if (unresolvedPlace && (placeFraming || stateHit || zipHit)) {
+      return res.json({ text: cannotApplyPlace(unresolvedPlace, stateHit ? stateHit.name : null), cards: [] });
+    }
+    if (zipHit && !areaForZip(zipHit)) {
+      return res.json({ text: `I do not recognize ZIP ${zipHit}, so I cannot rank priests there.`, cards: [] });
+    }
+  }
 
   let priests = [];
   if (filter) {
@@ -4844,7 +5147,11 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
         `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${orderExpr} DESC, COUNT(r.id) DESC, p.id LIMIT 5`);
       if (rows.length) {
         const top = rows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
-        return res.json({ text: `The highest rated priests across the whole directory, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`, cards: toCards(top) });
+        // Small-sample honesty, as in placeAnswer: the leading priest
+        // here has one approved review, and the copy must say so
+        // instead of claiming one review cannot top the list.
+        const note = top[0].st.n === 1 ? ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.` : '';
+        return res.json({ text: `The highest rated priests across the whole directory, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${note}`, cards: toCards(top) });
       }
     }
     return res.json({ text: `I could not find a matching priest in the directory. You can add a priest for moderation review.`, cards: [], addLink: '/add-priest' });
@@ -4852,7 +5159,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   const cards = toCards(priests);
   const first = cards[0];
   const text = filter
-    ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, so one review cannot top a list by itself; the averages shown are the actual averages:`
+    ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${first && first.reviewCount === 1 ? ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.` : ''}`
     : priests.length > 1
       ? `I found ${priests.length} priests matching that name in the directory, so there is more than one match. The cards show them; add a city or a parish to narrow it down. First match: ${first.name}: ${assignmentText(priests[0].p)}.`
       : (first.reviewCount === 0

@@ -314,6 +314,39 @@ async function dbChecks(baseline) {
   if (a.checked !== a.verified_current + a.resolved + a.neither) add('db-about-stats', 'critical', `About populations do not reconcile: checked ${a.checked} != confirmed ${a.verified_current} + resolved ${a.resolved} + neither ${a.neither}`);
   else pass('db-about-stats', `About definitions reconcile: browse ${a.browse}; checked ${a.checked} = confirmed-current ${a.verified_current} + resolved ${a.resolved} + neither ${a.neither}; unchecked-in-browse ${a.unchecked}`);
 
+  // The moved-headline class (remediation, Dec 3, 2026): a verified
+  // profile whose life_status is moved/moved_out is headlined "Last
+  // listed 2017 at <stored parish>". That headline is false when the
+  // stored verification source itself names the stored parish in
+  // appointment/current-assignment language — the sweep that produced
+  // the row wrote the DESTINATION into the assignment fields while
+  // setting life_status from the sending diocese's perspective (the
+  // Alba-Infante pattern). Read-only detection: this check counts the
+  // class and lists the strongest subset (source names the stored
+  // parish AND carries appointment language). It never corrects
+  // anything; the row-level correction list is owner-approved work
+  // (remediation-944-review-2026-12-03.md). The class is a known,
+  // documented population, so it reports at high severity with its
+  // count; any GROWTH beyond the Dec 3, 2026 census (944 total, 152
+  // naming the stored parish) is the signal to act on.
+  const movedClass = await q(`SELECT id, parish, verification_source FROM priests WHERE status='approved' AND verification_status='verified' AND life_status IN ('moved','moved_out')`);
+  const normTxt = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+  const parishInSource = (parish, src) => {
+    const p = normTxt(parish);
+    if (!p) return false;
+    const variants = new Set([p, p.replace(/^st /, 'saint '), p.replace(/^saint /, 'st ')]);
+    for (const suf of [' parish', ' church', ' catholic church', ' catholic parish', ' catholic']) {
+      for (const v of [...variants]) if (v.endsWith(suf) && v.length - suf.length > 4) variants.add(v.slice(0, -suf.length));
+    }
+    const s = normTxt(src);
+    return [...variants].some((v) => v.length > 4 && s.includes(v));
+  };
+  const APPT_LANG = /\b(pastor|parochial vicar|administrator|appointed|assigned|named|rector|chaplain|director of|president of)\b/i;
+  const namingStored = movedClass.filter((r) => parishInSource(r.parish, r.verification_source));
+  const strongSubset = namingStored.filter((r) => APPT_LANG.test(r.verification_source || ''));
+  if (movedClass.length) add('db-moved-headline-class', 'high', `${movedClass.length} verified moved/moved_out profile(s) carry the "Last listed 2017" headline (Dec 3, 2026 census: 944); ${namingStored.length} have sources naming the stored parish (census: 152), ${strongSubset.length} of those with appointment language — the owner-approved correction list covers this class; growth beyond the census is new`, strongSubset.map((r) => r.id));
+  else pass('db-moved-headline-class', 'no verified moved/moved_out profiles');
+
   return { kindOf };
 }
 
@@ -385,14 +418,20 @@ async function liveChecks(kindOf) {
     COUNT(*) FILTER (WHERE (${ACTIVE_WHERE}) AND verification_status IS NULL)::int AS unchecked
     FROM priests WHERE status='approved'`);
   const ab = aboutRows[0];
-  const approx = (n) => 'about ' + (Math.round(n / 100) * 100).toLocaleString('en-US');
   const { text: aboutHtml } = await fetchText(`${BASE_URL}/about`);
+  // Expected fragments follow the About copy as rewritten by the
+  // Dec 3, 2026 live-audit fix (exact figures, no "about" rounding):
+  // the page prints the full directory total, then the browse count,
+  // checked, confirmed, resolved, and unchecked figures in prose.
+  // (The previous fragments expected the pre-Dec-3 rounded wording
+  // and failed against the corrected page; updated Dec 3, 2026 as
+  // part of the remediation phase, and disclosed in its report.)
   const aboutExpect = [
-    [`currently lists ${ab.browse.toLocaleString('en-US')} priests`, 'browse'],
-    [`${approx(ab.checked).replace(/^a/, 'A')} profiles have been checked`, 'checked'],
-    [`${approx(ab.verified_current).replace(/^a/, 'A')} of those checks confirmed`, 'verified_current'],
-    [`${approx(ab.resolved).replace(/^a/, 'A')} checks resolved`, 'resolved'],
-    [`${approx(ab.unchecked)}, have not been checked yet`, 'unchecked'],
+    [`lists ${ab.browse.toLocaleString('en-US')} of them`, 'browse'],
+    [`${ab.checked.toLocaleString('en-US')} profiles have been checked`, 'checked'],
+    [`${ab.verified_current.toLocaleString('en-US')} of those checks confirmed`, 'verified_current'],
+    [`${ab.resolved.toLocaleString('en-US')} checks resolved`, 'resolved'],
+    [`${ab.unchecked.toLocaleString('en-US')} have not been checked yet`, 'unchecked'],
   ];
   const aboutMiss = aboutExpect.filter(([frag]) => !aboutHtml.includes(frag)).map(([, k]) => k);
   if (aboutMiss.length) add('live-about-stats', 'critical', `About page does not print the defined figures for: ${aboutMiss.join(', ')} (db: browse ${ab.browse}, checked ${ab.checked}, confirmed ${ab.verified_current}, resolved ${ab.resolved}, unchecked ${ab.unchecked})`);
