@@ -3812,6 +3812,19 @@ const STATE_PAGE_MIN = 1000;
 // listed priests, or any rated priest — is indexed and listed in the
 // sitemap; the rest render with noindex, the same discipline the
 // thin-profile rule applies to profiles.
+//
+// Schedule path (owner-approved middle path, Dec 3, 2026): a parish
+// holding a current, non-expired published Mass schedule (the
+// content gate's own live-schedule test, PARISH_LIVE_SCHEDULE_SQL)
+// also earns its page, whatever its listed priest count — the
+// schedule is the page's content, rendered with its source and check
+// date. The index tier does NOT move with it: a schedule page is
+// indexed and sitemapped only where it independently clears
+// PARISH_INDEX_MIN or has a rated priest, exactly as a count-gated
+// page is. Today the path adds 52 pages, all in the Diocese of Erie
+// (the only diocese with stored schedules), 51 of them noindex and
+// exactly one sitemap URL (St. James, Erie). A parish whose schedule
+// expires loses the page again unless it clears the count gate.
 const PARISH_PAGE_MIN = 2;
 const PARISH_INDEX_MIN = 3;
 // Content gate (landing pages, Dec 3, 2026): the count gates above
@@ -3908,6 +3921,20 @@ async function parishLinkMap(whereSql, params) {
        GROUP BY p.parish, p.city, p.state`, params)).rows;
     for (const g of rows) map.set(parishMatchKey(g.parish, g.city, g.state), g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1));
   } catch (e) { console.error('parish link map failed', e.message); }
+  // Schedule path (see PARISH_PAGE_MIN above): a territory parish
+  // whose entity carries a live stored schedule has a page whatever
+  // its priest count — including the parishes with no browse-visible
+  // priest group at all, which the query above cannot see — so its
+  // name links too.
+  try {
+    const entRows = (await pool.query(
+      `SELECT par.name, par.city, par.state FROM parishes par WHERE par.status = 'active' AND ${whereSql} AND ${PARISH_LIVE_SCHEDULE_SQL}`, params)).rows;
+    for (const e of entRows) {
+      if (assignmentKind({ parish: e.name }) !== 'parish') continue;
+      const k = parishMatchKey(e.name, e.city, e.state);
+      if (!map.get(k)) map.set(k, true);
+    }
+  } catch (e) { console.error('parish link map schedule pass failed', e.message); }
   return map;
 }
 // The Mass-times section shared by the content-gated landing pages:
@@ -3953,6 +3980,20 @@ function cityLandingPath(state, city) { return `/place/${String(state || '').toL
 function dioceseLandingPath(code) { return `/diocese/${String(code || '').toLowerCase()}`; }
 function stateLandingPath(state) { return `/state/${String(state || '').toLowerCase()}`; }
 function parishLandingPath(state, city, parish) { return `/parish/${String(state || '').toLowerCase()}/${slugifyPlace(city)}/${slugifyPlace(parish)}`; }
+// Whether one parish entity carries a live stored schedule, under
+// exactly the content gate's definition (PARISH_LIVE_SCHEDULE_SQL:
+// a current version with at least one rule, checked within the
+// year — past that the schedule block's own Expired band hides it,
+// so an expired schedule never counts here either). Every failure
+// degrades to false, the same discipline as parishEntity.
+async function parishEntityHasLiveSchedule(ent) {
+  if (!ent || !ent.id) return false;
+  try {
+    const r = (await pool.query(
+      `SELECT ${PARISH_LIVE_SCHEDULE_SQL} AS live FROM parishes par WHERE par.id = $1`, [ent.id])).rows[0];
+    return !!(r && r.live);
+  } catch (e) { console.error('parish schedule gate failed', e.message); return false; }
+}
 // The parish-page gate, in one place so the route, the sitemap, and
 // every link to a parish page agree. Returns the group's figures when
 // the parish qualifies, null when it does not (including when the
@@ -3967,8 +4008,20 @@ async function parishPageInfo(parish, city, state) {
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
     [parish, city, state])).rows[0];
-  if (!r || r.n < PARISH_PAGE_MIN || (r.vc < 1 && r.rated < 1)) return null;
-  return { n: r.n, vc: r.vc, rated: r.rated, indexable: r.n >= PARISH_INDEX_MIN || r.rated >= 1 };
+  const n = r ? r.n : 0, vc = r ? r.vc : 0, rated = r ? r.rated : 0;
+  if (n >= PARISH_PAGE_MIN && (vc >= 1 || rated >= 1)) {
+    return { n, vc, rated, indexable: n >= PARISH_INDEX_MIN || rated >= 1 };
+  }
+  // Schedule path (see PARISH_PAGE_MIN above): a live published
+  // schedule earns the page on its own content. The indexable test
+  // is the same expression as the count path's — the tier does not
+  // move — so a schedule page is indexed only where it independently
+  // clears PARISH_INDEX_MIN or has a rated priest.
+  const ent = await parishEntity(parish, city, state);
+  if (ent && await parishEntityHasLiveSchedule(ent)) {
+    return { n, vc, rated, indexable: n >= PARISH_INDEX_MIN || rated >= 1, viaSchedule: true };
+  }
+  return null;
 }
 // The parish entity (migration 015, Mass schedules proposal Phase 0):
 // identity data for a parish — address, website, phone, and its page
@@ -4154,6 +4207,24 @@ async function landingPaths() {
      GROUP BY p.parish, p.city, p.state
      HAVING COUNT(DISTINCT p.id) >= ${PARISH_PAGE_MIN} AND (COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`)).rows;
   const parishes = parishGroups.filter((g) => assignmentKind(g) === 'parish' && (g.n >= PARISH_INDEX_MIN || g.rated >= 1));
+  // Schedule path (see PARISH_PAGE_MIN above): a parish with a live
+  // stored schedule has a page whatever its priest count; it joins
+  // the sitemap only where it independently clears the same index
+  // tier. Today this adds exactly one URL (St. James, Erie: one
+  // listed priest, one rated).
+  try {
+    const schedGroups = (await pool.query(
+      `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
+              COUNT(DISTINCT r.priest_id)::int AS rated
+       FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+       JOIN parishes par ON par.match_key = LOWER(BTRIM(p.parish)) || '|' || LOWER(BTRIM(p.city)) || '|' || UPPER(BTRIM(p.state)) AND par.status='active'
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${PARISH_LIVE_SCHEDULE_SQL}
+       GROUP BY p.parish, p.city, p.state`)).rows;
+    for (const g of schedGroups) {
+      if (assignmentKind(g) !== 'parish' || !(g.n >= PARISH_INDEX_MIN || g.rated >= 1)) continue;
+      if (!parishes.some((x) => x.parish === g.parish && x.city === g.city && x.state === g.state)) parishes.push(g);
+    }
+  } catch (e) { console.error('sitemap schedule parishes failed', e.message); }
   return { cities, dioceses, states, parishes };
 }
 function breadcrumbsHtml(items) {
@@ -4248,6 +4319,16 @@ app.get('/place/:state/:city', async (req, res) => {
       if (assignmentKind(g) === 'parish' && g.n >= PARISH_PAGE_MIN && (g.vc >= 1 || g.rated >= 1)) parishInfos.set(g.parish, g);
     }
   }
+  // Schedule path (see PARISH_PAGE_MIN above): a parish in this city
+  // with a live stored schedule has a page whatever its priest
+  // count, so its heading links too.
+  try {
+    const schedRows = (await pool.query(
+      `SELECT par.name FROM parishes par WHERE par.status='active' AND par.state=$1 AND par.city=$2 AND ${PARISH_LIVE_SCHEDULE_SQL}`, [state, city])).rows;
+    for (const s of schedRows) {
+      if (assignmentKind({ parish: s.name }) === 'parish' && !parishInfos.has(s.name)) parishInfos.set(s.name, { n: 0, vc: 0, rated: 0 });
+    }
+  } catch (e) { console.error('city parish schedule links failed', e.message); }
   // Every row also carries a direct Rate link (growth pass B,
   // Dec 2, 2026): parish pages have had a per-priest rate path since
   // Dec 1, but the city and diocese lists were name-only walls, so a
@@ -4447,16 +4528,34 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
   const cityRows = (await pool.query(
     `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
   const cityMatch = cityRows.filter((r) => slugifyPlace(r.city) === citySlug).sort((a, b) => b.n - a.n)[0];
-  if (!cityMatch) return notFound();
-  const city = cityMatch.city;
-  const groups = (await pool.query(
-    `SELECT parish, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
-  const gMatch = groups.filter((r) => slugifyPlace(r.parish) === parishSlug).sort((a, b) => b.n - a.n)[0];
-  if (!gMatch) return notFound();
-  const parish = gMatch.parish;
+  let city = cityMatch ? cityMatch.city : null;
+  let parish = null;
+  let ent = null;
+  if (city) {
+    const groups = (await pool.query(
+      `SELECT parish, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
+    const gMatch = groups.filter((r) => slugifyPlace(r.parish) === parishSlug).sort((a, b) => b.n - a.n)[0];
+    if (gMatch) parish = gMatch.parish;
+  }
+  if (!parish) {
+    // Schedule path (see PARISH_PAGE_MIN above): a parish whose
+    // listed priests all sit outside the browse-visible population —
+    // or whose city has no listed priests at all — has no priest
+    // group to resolve through. Where its entity carries a live
+    // stored schedule it still has a page, resolved through the
+    // entity instead.
+    try {
+      const ents = (await pool.query(
+        `SELECT id, name, address_line, city, state, zip, website_url, phone, diocese_code, diocese_finder_url FROM parishes par WHERE par.status='active' AND par.state=$1 AND ${PARISH_LIVE_SCHEDULE_SQL}`, [state])).rows;
+      const eMatch = ents.filter((e) => slugifyPlace(e.city) === citySlug && slugifyPlace(e.name) === parishSlug)
+        .sort((a, b) => String(a.city).localeCompare(String(b.city)) || String(a.name).localeCompare(String(b.name)))[0];
+      if (eMatch) { ent = eMatch; city = eMatch.city; parish = eMatch.name; }
+    } catch (e) { console.error('parish entity route resolution failed', e.message); }
+    if (!parish) return notFound();
+  }
   const info = await parishPageInfo(parish, city, state);
   if (!info) return notFound();
-  const ent = await parishEntity(parish, city, state);
+  if (!ent) ent = await parishEntity(parish, city, state);
   const sched = ent ? await parishSchedule(ent.id) : null;
   const finderOpts = ent && ent.diocese_finder_url
     ? { finderUrl: ent.diocese_finder_url, finderLabel: ent.diocese_code && DIOCESE_NAMES[ent.diocese_code] ? `Diocese of ${DIOCESE_NAMES[ent.diocese_code]}` : 'diocesan' }
@@ -4484,7 +4583,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     { label: 'Home', href: '/' },
     { label: 'Browse', href: '/browse' },
     { label: stateName(state), href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` },
-    { label: `${city}, ${state}`, href: cityMatch.n >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${state}|${city.toUpperCase()}`) ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
+    { label: `${city}, ${state}`, href: (cityMatch ? cityMatch.n : 0) >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${state}|${city.toUpperCase()}`) ? cityLandingPath(state, city) : `/browse?state=${state}&city=${encodeURIComponent(city)}` },
     { label: parish },
   ];
   const parishLabel = parishPlaceLabel(parish, city, state);
@@ -4500,12 +4599,12 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
   res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
     <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
-    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.</p>
+    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? 'No priests are currently listed at this parish.' : `${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.`}</p>
     <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
-    <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Priests listed at ${esc(parish)}</h2></div><ul class="parish-priests">${rowsHtml || '<li class="parish-priest">No priests are currently listed at this parish.</li>'}</ul></section>
     ${massTimesHtml({ parish, city, state }, finderOpts)}
   `, '', {
     canonical: parishLandingPath(state, city, parish),

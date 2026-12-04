@@ -403,8 +403,17 @@ async function liveChecks(kindOf) {
   const dios = await q(`SELECT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= 100`);
   const dioCount = dios.filter((r) => !sectionCodes[r.diocese_code]).length;
   const states = await q(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= 1000) t`);
-  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT r.priest_id)::int AS rated FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state HAVING COUNT(DISTINCT p.id) >= 2 AND (COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1)`);
-  const parishCount = parishGroups.filter((g) => kindOf(g.parish) === 'parish' && (g.n >= 3 || g.rated >= 1)).length;
+  // Parish sitemap tier, mirroring parishPageInfo in server.js: a
+  // group is sitemapped when it has a page — the count gate (2+
+  // listed, anchored by a verified current assignment or a rated
+  // priest) or the schedule path (a live stored schedule on its
+  // parish entity; owner-approved middle path, Dec 3, 2026) — AND
+  // it clears the index tier (3+ listed, or any rated priest). The
+  // schedule EXISTS below is PARISH_LIVE_SCHEDULE_SQL from
+  // server.js, keyed to the group through the entity match_key.
+  const PARISH_SCHED = `EXISTS (SELECT 1 FROM parishes par WHERE par.match_key = LOWER(BTRIM(p.parish)) || '|' || LOWER(BTRIM(p.city)) || '|' || UPPER(BTRIM(p.state)) AND par.status='active' AND EXISTS (SELECT 1 FROM worship_sites ws JOIN schedule_versions sv ON sv.worship_site_id = ws.id AND sv.status = 'current' AND sv.checked_at >= CURRENT_DATE - 365 WHERE ws.parish_id = par.id AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id)))`;
+  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc, COUNT(DISTINCT r.priest_id)::int AS rated, ${PARISH_SCHED} AS sched FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state`);
+  const parishCount = parishGroups.filter((g) => kindOf(g.parish) === 'parish' && ((g.n >= 2 && (g.vc >= 1 || g.rated >= 1)) || g.sched) && (g.n >= 3 || g.rated >= 1)).length;
   // Content gate mirror (Dec 3, 2026): landing pages can also be
   // earned on measured richness — the CONTENT_GATE rule in server.js,
   // extracted from that file above so this recompute uses the site's
