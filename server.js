@@ -4904,6 +4904,19 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     // served. An "in <place>" tail scopes the parish to that place.
     if (atMatch || parishMarker) {
       let pPhrase = atMatch ? atMatch[1] : candPhrase;
+      if (dioParse) {
+        // "at St. Patrick Parish in the Diocese of Fresno": the
+        // diocese tail is a scope (applied through dioceseHit in
+        // parishQuery below), not part of the parish name. Strip it
+        // before word-matching, or the diocese's name becomes a
+        // required parish word and the query can never match
+        // (chatbot regression case 28, Dec 3, 2026).
+        const dioEsc = dioParse.phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        pPhrase = pPhrase
+          .replace(new RegExp('\\s+in\\s+(the\\s+)?(archdiocese|diocese|eparchy)\\s+of\\s+' + dioEsc + '\\s*$'), '')
+          .replace(new RegExp('\\s+' + dioEsc + '\\s+(archdiocese|diocese|eparchy)\\s*$'), '')
+          .trim();
+      }
       let scope = null;
       const inTail = pPhrase.match(/^(.+?)\s+in\s+(.+)$/);
       if (inTail && atMatch) {
