@@ -680,7 +680,7 @@ function verificationHtml(p, facts) {
   const statusRow = (ddText) => `<div><dt>Listing status</dt><dd>${ddText}${details}</dd></div>${attrRow}${dateRow}`;
   if (vs === 'verified' && isVerifiedCurrent(p)) {
     return {
-      badge: '<span class="badge badge-verified">Assignment verified</span>',
+      badge: '<span class="badge badge-verified">Verified current assignment</span>',
       fact: statusRow('Verified current assignment'),
     };
   }
@@ -739,7 +739,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
-      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Assignment verified</span>' : ''}
+      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : ''}
       ${avg == null ? '' : avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -976,7 +976,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <meta name="twitter:title" content="${esc(fullTitle)}">
   <meta name="twitter:description" content="${esc(description)}">
   <meta name="twitter:image" content="${ogImage}">
-  <meta name="theme-color" content="#7a1f2b">${jsonLd}
+  <meta name="theme-color" content="#6e1a26">${jsonLd}
   ${process.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(process.env.GOOGLE_SITE_VERIFICATION)}">` : ''}
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>${esc(fullTitle)}</title>
@@ -1533,7 +1533,8 @@ app.get('/', async (req, res) => {
   const verse = dailyVerse();
   const verseHtml = `<section class="home-section verse-of-day">
     <div class="band">
-    <p class="eyebrow">Verse of the day</p>
+    <h2 class="sr-only">Verse of the day</h2>
+    <p class="eyebrow" aria-hidden="true">Verse of the day</p>
     <blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote>
     <p class="verse-ref">${esc(verse.ref)}</p>
     <div class="rule" aria-hidden="true"><span></span></div>
@@ -1619,9 +1620,9 @@ app.get('/', async (req, res) => {
   // so a first-time visitor does not have to infer them from the search
   // box alone. Static markup, no data.
   const waysHtml = `<section class="home-ways" aria-label="What you can do here">
-    <a class="way-card" href="/browse"><h3>Find a priest or parish</h3><p>Search the directory by name, parish, city, state, or ZIP. A verified current assignment is labelled verified; an older listing says so plainly.</p><span class="way-go">Search the directory &rarr;</span></a>
-    <a class="way-card" href="/browse?rated=rated&amp;sort=most"><h3>See what parishioners say</h3><p>Read anonymous reviews from the pews: the homily, how likable he is, and how long Mass really runs. Every score shows how many reviews stand behind it.</p><span class="way-go">Read the reviews &rarr;</span></a>
-    <a class="way-card" href="/browse"><h3>Rate your priest</h3><p>Find your priest, open his profile, and share your experience. Anonymous, no account needed, and every review is screened before it appears.</p><span class="way-go">Share your experience &rarr;</span></a>
+    <a class="way-card" href="/browse"><h2>Find a priest or parish</h2><p>Search the directory by name, parish, city, state, or ZIP. A verified current assignment is labelled verified; an older listing says so plainly.</p><span class="way-go">Search the directory &rarr;</span></a>
+    <a class="way-card" href="/browse?rated=rated&amp;sort=most"><h2>See what parishioners say</h2><p>Read anonymous reviews from the pews: the homily, how likable he is, and how long Mass really runs. Every score shows how many reviews stand behind it.</p><span class="way-go">Read the reviews &rarr;</span></a>
+    <a class="way-card" href="/browse"><h2>Rate your priest</h2><p>Find your priest, open his profile, and share your experience. Anonymous, no account needed, and every review is screened before it appears.</p><span class="way-go">Share your experience &rarr;</span></a>
     </section>`;
   // Discover (product upgrade, Dec 4, 2026): what a visitor can
   // actually explore, by place and by question. Every link target is a
@@ -1636,7 +1637,7 @@ app.get('/', async (req, res) => {
     <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
     </div>
     <div class="discover-grid">
-    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, published Mass times for 55 parishes, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
+    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, published Mass times for 59 parishes, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
     <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
     <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Verified current assignments</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
     </div>
@@ -3516,9 +3517,13 @@ app.get('/priest/:id', async (req, res) => {
   </section>`;
   }
   // Per-profile SEO (audit item 5): the title carries the parish and
-  // place context, the description reflects whether the priest is rated,
-  // and rated profiles carry Person + aggregateRating structured data
-  // (never for unrated profiles, and church beauty never appears in it).
+  // place context, and the description reflects whether the priest is
+  // rated. Profiles carry Person structured data only — no
+  // aggregateRating block (overhaul, Dec 5, 2026: the rating numbers
+  // live on the page itself with their counts; Person is not a type
+  // search engines attach review stars to, and embedding a
+  // self-collected aggregate invites exactly the misreading the
+  // site's trust posture exists to avoid).
   const profilePlace = [p.city, p.state].filter(Boolean).join(', ');
   const profileTitle = !p.user_added && assignmentKind(p) === 'parish' && p.parish
     ? `${p.name} — ${parishPlaceLabel(p.parish, p.city, p.state)}`
@@ -3540,11 +3545,10 @@ app.get('/priest/:id', async (req, res) => {
   // Structured data (audit item 5; Part 1 batch, Dec 1, 2026): every
   // profile carries the Person entity built only from stored facts
   // (name, city/state, and the parish as affiliation when the listing
-  // is a parish). aggregateRating is added only where approved reviews
-  // exist — never for unrated profiles, and church beauty never
-  // appears in it. Unrated profiles that the thin-profile rule keeps
-  // out of the index get no Person block. A BreadcrumbList mirroring
-  // the HTML breadcrumbs above rides along on every profile.
+  // is a parish). No aggregateRating is emitted (overhaul, Dec 5,
+  // 2026 — see the note above). Unrated profiles that the thin-profile
+  // rule keeps out of the index get no Person block. A BreadcrumbList
+  // mirroring the HTML breadcrumbs above rides along on every profile.
   const personLd = {
     '@context': 'https://schema.org', '@type': 'Person', name: p.name, jobTitle: 'Catholic priest',
     url: `${SITE_URL}/priest/${p.id}`,
@@ -3556,9 +3560,6 @@ app.get('/priest/:id', async (req, res) => {
   }
   if (assignmentKind(p) === 'parish' && p.parish) {
     personLd.affiliation = { '@type': 'Organization', name: p.parish };
-  }
-  if (st && st.n) {
-    personLd.aggregateRating = { '@type': 'AggregateRating', ratingValue: Number(overallAvg(st).toFixed(2)), reviewCount: st.n, bestRating: 5, worstRating: 1 };
   }
   const profileLdParts = [];
   if ((st && st.n) || !profileNoindex) profileLdParts.push(personLd);

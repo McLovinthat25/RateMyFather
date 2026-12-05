@@ -157,3 +157,10 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
 @media (max-width:760px){.discover-grid{grid-template-columns:1fr}}
 .dir-note ul{margin:8px 0 4px;padding-left:20px}
 .dir-note li{margin:0 0 4px}
+
+/* Overhaul, Dec 5, 2026: heading-outline correction on the homepage
+   (the three way-in titles are h2 now, sized to the card scale the h3
+   carried), and a screen-reader-only utility for section headings
+   whose visible label is a styled eyebrow (verse of the day). */
+.way-card h2{font-size:20px;line-height:28px;margin:0 0 6px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
