@@ -2390,7 +2390,15 @@ function searchNormField(col) {
   return expr;
 }
 function searchNormWord(w) {
-  const t = w.replace(/\./g, '').toLowerCase();
+  // Periods and commas are typed separators, not word characters:
+  // "St. Paul" loses its period (the field side expands the dotted
+  // abbreviation), and "Manhattan, KS" / "White, Paul" lose the comma
+  // that separates the parts. A comma left in the word made the
+  // pattern "manhattan," match nothing at all — the city field holds
+  // no comma — so the natural City, ST form returned zero results
+  // while the same query without the comma worked (perfection pass,
+  // Dec 5, 2026; the miss log's "Manhattan, ks" is the case in point).
+  const t = w.replace(/[.,]/g, '').toLowerCase();
   if (t === 'st' || t === 'ste' || t === 'sainte') return 'saint';
   if (t === 'mt') return 'mount';
   if (t === 'ft') return 'fort';

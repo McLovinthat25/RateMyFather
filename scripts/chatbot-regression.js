@@ -12,7 +12,12 @@
 // truth: Amthor (id 754) holds the directory maximum at 3 approved
 // reviews; Erie, PA is 26 listed / 3 rated with Toohey (37983) top
 // at 4.5 from 1 review and DeMartinis (8750) the most-reviewed at 2;
-// the Diocese of Erie (code E) holds 75 listings; the Diocese of
+// the Diocese of Erie (code E) holds 73 listings (pin updated
+// Dec 5, 2026: re-derived from production with the chatbot's own
+// count predicate — status='approved' AND ACTIVE_WHERE AND
+// diocese_code='E' — after the Dec 3 corrections and the Dec 4
+// bishop fix settled Erie counts at 73 listed / 3 rated; the earlier
+// 75 pin predated those corrections); the Diocese of
 // Fresno (FRS) has one rated priest, Alba-Infante (428), 5.0 from 1
 // review; Erie pace is led by McCormick (23860) and Toohey, both 4.0
 // from 1 review. Ground truth was re-derived from the live audit's
@@ -111,8 +116,8 @@ const CASES = [
     (a) => a.cards.length >= 1 && a.cards[0].id === 8750 && /erie/i.test(a.text) && !/across the whole directory|national/i.test(a.text),
     'diocese category ranking: DeMartinis leads Erie on homily (shrunk 3.88 vs 3.85)'],
   [20, 'How many priests are in the Diocese of Erie?',
-    (a) => /75 priests/i.test(a.text) && /3 of them/i.test(a.text),
-    'diocese count: 75 listings under code E, 3 rated'],
+    (a) => /73 priests/i.test(a.text) && /3 of them/i.test(a.text),
+    'diocese count: 73 listings under code E, 3 rated'],
   [21, 'Highest rated in the Diocese of Springfield',
     (a) => /more than one jurisdiction/i.test(a.text) && a.cards.length === 0,
     'ambiguous diocese (three Springfields) asks for clarification, never picks one'],
