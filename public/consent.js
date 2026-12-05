@@ -7,7 +7,8 @@
 // there at any time.
 // It also fires the site's tracked engagement events, which the server
 // marks on the page via data-ga-* attributes on <body> (review_submit,
-// search). Client-side actions (priest_save, chat_question) fire from
+// review_form_open, search, profile_view). Client-side actions
+// (priest_save, chat_question, share_click) fire from
 // their own scripts through the same gtag queue.
 (function () {
   var KEY = 'rmf_consent';

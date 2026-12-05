@@ -1524,10 +1524,12 @@ app.get('/', async (req, res) => {
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
   // Verse of the day: same verse for every visitor on a given day, a new
   // one tomorrow. Computed from the Eastern date, no database involved.
-  // Full presentation restored (Dec 1, 2026 homepage redesign): the
-  // owner found the slim one-line strip too small; the verse is a calm
-  // section of its own again, second on the page, in the exact markup
-  // it had before the simplification (its styles never left style.css).
+  // Full presentation kept (Dec 1, 2026: the owner found the slim
+  // one-line strip too small), but its position was reconsidered in the
+  // Dec 4, 2026 product upgrade: it now sits below Highest rated and
+  // the Discover section, so the directory leads the page and the verse
+  // is a calm pause before the trivia, not the second thing a visitor
+  // meets.
   const verse = dailyVerse();
   const verseHtml = `<section class="home-section verse-of-day">
     <div class="band">
@@ -1569,6 +1571,7 @@ app.get('/', async (req, res) => {
     <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with few reviews so far most scores are preliminary. Every score carries its review count.</p>
     </div>
     <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
+    <p class="section-more"><a href="/browse?rated=rated&amp;sort=top">All rated priests, highest first</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed first</a></p>
     </section>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
@@ -1578,8 +1581,8 @@ app.get('/', async (req, res) => {
   // The full presentation — display name, speed-decayed points, the
   // shared daily leaderboard in trivia_daily_scores — with every
   // element id and the window.RMF_TRIVIA payload trivia.js has always
-  // used. It sits last on the page, below Highest rated, so the page
-  // still reads hero, verse, ratings, then the round.
+  // used. It sits last on the page, below the verse, so the page reads
+  // hero, three ways in, ratings, discover, verse, then the round.
   const triviaRound = dailyTriviaQuestions();
   let triviaTop = [];
   const triviaPromise = (async () => {
@@ -1610,6 +1613,34 @@ app.get('/', async (req, res) => {
   <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
   <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
   </section>`;
+  // Three ways in (product upgrade, Dec 4, 2026): the homepage's three
+  // jobs stated as actions directly under the hero — find a priest or
+  // parish, see what parishioners think, share your own experience —
+  // so a first-time visitor does not have to infer them from the search
+  // box alone. Static markup, no data.
+  const waysHtml = `<section class="home-ways" aria-label="What you can do here">
+    <a class="way-card" href="/browse"><h3>Find a priest or parish</h3><p>Search the directory by name, parish, city, state, or ZIP. A verified current assignment is labelled verified; an older listing says so plainly.</p><span class="way-go">Search the directory &rarr;</span></a>
+    <a class="way-card" href="/browse?rated=rated&amp;sort=most"><h3>See what parishioners say</h3><p>Read anonymous reviews from the pews: the homily, how likable he is, and how long Mass really runs. Every score shows how many reviews stand behind it.</p><span class="way-go">Read the reviews &rarr;</span></a>
+    <a class="way-card" href="/browse"><h3>Rate your priest</h3><p>Find your priest, open his profile, and share your experience. Anonymous, no account needed, and every review is screened before it appears.</p><span class="way-go">Share your experience &rarr;</span></a>
+    </section>`;
+  // Discover (product upgrade, Dec 4, 2026): what a visitor can
+  // actually explore, by place and by question. Every link target is a
+  // page that exists under the standing gates (state pages clear
+  // STATE_PAGE_MIN; the Erie pages clear the content gate); the
+  // by-question links are the directory's own category and assignment
+  // views. Static markup, no new pages, no new data.
+  const discoverHtml = `<section class="home-section discover">
+    <div class="section-head">
+    <p class="eyebrow">Explore</p>
+    <h2>Discover priests and parishes</h2>
+    <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
+    </div>
+    <div class="discover-grid">
+    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, published Mass times for 55 parishes, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
+    <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
+    <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Verified current assignments</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
+    </div>
+    </section>`;
   res.send(page('Home', `
     <section class="hero">
       <div class="hero-photo">
@@ -1627,8 +1658,10 @@ app.get('/', async (req, res) => {
         </div>
       </div>
     </section>${GLASS}
-    ${verseHtml}
+    ${waysHtml}
     ${ratingsHtml}
+    ${discoverHtml}
+    ${verseHtml}
     ${triviaHtml}`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
     description: 'RateMyFather is a directory of Catholic priests rated anonymously by parishioners on pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese, and read reviews from the pews.',
@@ -2833,6 +2866,34 @@ app.get('/browse', async (req, res) => {
     return parts.length ? '/browse?' + parts.join('&') : '/browse';
   };
   if (pageNum > pageCount && totalCount > 0) return res.redirect(pageQs(pageCount));
+  // Full-directory note (product upgrade, Dec 4, 2026): browse lists
+  // only the open population (ACTIVE_WHERE), so a search for a bishop,
+  // a retired priest, or another resolved listing returns zero results
+  // even though the profile exists and opens by direct link — the
+  // December 2026 "Hebda" search that found nothing is the case in
+  // point. On a zero-result name search, check the full directory for
+  // servable (approved, non-deceased) profiles outside the browse
+  // population and name them, so the visitor reaches the profile
+  // instead of a dead end. The browse population itself is unchanged:
+  // nothing excluded is added to the results, and deceased profiles
+  // are never named (their pages 404).
+  let dirNoteHtml = '';
+  if (q && totalCount === 0 && words.length) {
+    try {
+      const conds = words.map((w, i) => `name ILIKE '%' || $${i + 1} || '%'`);
+      const { rows: dirRows } = await pool.query(
+        `SELECT id, name, city, state, life_status FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND NOT (${ACTIVE_WHERE}) AND ${conds.join(' AND ')} ORDER BY name LIMIT 5`,
+        words.map((w) => searchLikeEscape(w)));
+      if (dirRows.length) {
+        const items = dirRows.map((r) => {
+          const st = String(r.life_status || '').replace(/_/g, ' ');
+          const place = [r.city, r.state].filter(Boolean).join(', ');
+          return `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${st ? ` &mdash; ${esc(st)}` : ''}${place ? `, ${esc(place)}` : ''}</li>`;
+        }).join('');
+        dirNoteHtml = `<div class="notice dir-note"><p><strong>Not in the browse directory, but in the full directory.</strong> Browse lists priests whose listings are still open; bishops, retired priests, and other resolved listings are kept in the full directory, and their profiles still open:</p><ul>${items}</ul></div>`;
+      }
+    } catch (e) { console.error('directory note query failed', e.message); }
+  }
   // A category filter with no results means nobody has been rated yet
   // (production has no reviews), not a broken search: say so plainly.
   const emptyHtml = FILTERS[filter]
@@ -2840,7 +2901,7 @@ app.get('/browse', async (req, res) => {
     : `<div class="empty-state"><p>No priests matched that search.</p><p class="small">If the priest is not listed, you can submit them for moderation review.</p><div class="btnrow"><a class="btn" href="/add-priest">Add this priest</a> <a class="btn btn-secondary" href="/browse">Clear search and filters</a></div></div>`;
   const body = cards.length
     ? cards.map((c) => priestCard(c.p, c.st)).join('')
-    : emptyHtml;
+    : dirNoteHtml + emptyHtml;
   const firstShown = totalCount ? offset + 1 : 0;
   const lastShown = Math.min(totalCount, offset + PAGE_SIZE);
   // A one-priest page reads "Showing 3,101 of 3,101", not "3,101–3,101".
@@ -2980,10 +3041,13 @@ app.get('/browse', async (req, res) => {
     </div>
     </form>
   </details>`;
-  // The category filter select was removed from the search row to keep it one
-  // box; an active filter is kept as a hidden input so refining the text
-  // search does not silently drop it. Entry points are the home chips.
-  const filterHidden = FILTERS[filter] ? `<input type="hidden" name="filter" value="${esc(filter)}">` : '';
+  // The category filter is a visible select in the filter grid below
+  // (product upgrade, Dec 4, 2026: it used to ride along as a hidden
+  // input with entry points only on the home page, which made "best
+  // homilies in my diocese" undiscoverable from the directory itself).
+  // The select carries the filter, so no hidden input is emitted here;
+  // the place form still carries an active filter as its own hidden
+  // input so picking a place never drops it.
   const placeHidden = [
     state ? `<input type="hidden" name="state" value="${esc(state)}">` : '',
     city ? `<input type="hidden" name="city" value="${esc(city)}">` : '',
@@ -3063,10 +3127,17 @@ app.get('/browse', async (req, res) => {
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
         <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
-        ${filterHidden}${placeHidden}${dirHidden}
+        ${placeHidden}${dirHidden}
         <button type="submit">Search</button>
       </div>
       <div class="filter-grid">
+      <div class="filter-field"><label for="browse-filter">Category</label>
+      <select id="browse-filter" name="filter">
+        <option value="">All priests</option>
+        <option value="quick"${filter === 'quick' ? ' selected' : ''}>Fastest Masses</option>
+        <option value="homily"${filter === 'homily' ? ' selected' : ''}>Best homilies</option>
+        <option value="lovable"${filter === 'lovable' ? ' selected' : ''}>Most likable</option>
+      </select></div>
       ${FILTERS[filter] ? '' : `<div class="filter-field"><label for="browse-sort">Sort by</label>
       <select id="browse-sort" name="sort">
         <option value="">${words.length ? 'Best matches' : 'Name, A to Z'}</option>
@@ -3533,7 +3604,7 @@ app.get('/priest/:id', async (req, res) => {
   ${massTimesHtml(p)}
   ${rateSection}
   ${responsesHtml}
-  ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined }));
+  ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined, gaEvent: 'profile_view', gaLabel: String(p.id) }));
 });
 
 app.get('/priest/:id/review', async (req, res) => {
@@ -3951,7 +4022,7 @@ function massTimesSectionHtml(terrParishes, linkMap, heading) {
     : `<li>${esc(r.name)}</li>`;
   const groups = [...byCity.entries()].map(([place, rs]) =>
     (byCity.size > 1 ? `<h3>${esc(place)}</h3>` : '') + `<ul class="landing-list">${rs.map(item).join('')}</ul>`).join('');
-  return `<section class="home-section"><div class="section-head"><h2>${esc(heading)}</h2><p class="lede">Weekly Mass times for these parishes are gathered from diocesan and parish sources and kept current against them. Where a parish has its own page here, its times are shown there with the date they were last checked.</p></div>${groups}</section>`;
+  return `<section class="home-section"><div class="section-head"><h2>${esc(heading)}</h2><p class="lede">Weekly Mass times for these parishes are gathered from diocesan and parish sources. Where a parish has its own page here, its times are shown there with the source they came from and the date they were last checked; a schedule that has not been rechecked within a year stops being shown.</p></div>${groups}</section>`;
 }
 // The parishes section on a content-gated diocese page: every parish
 // entity of the diocese — enriched ones with the address, website,
@@ -4363,7 +4434,8 @@ app.get('/place/:state/:city', async (req, res) => {
     breadcrumbLd(cityCrumbs, cityLandingPath(state, city)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${city}, ${state}`,
-      itemListElement: list.map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+      numberOfItems: list.length,
+      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
   res.send(page(`Priests in ${city}, ${state}`, `
@@ -4434,7 +4506,7 @@ app.get('/diocese/:code', async (req, res) => {
     massHtml = massTimesSectionHtml(terrParishes, linkMap, `Mass times in the ${kindLabel}`);
     if (dioM.enriched > 0) parishesHtml = dioceseParishesHtml(terrParishes, linkMap, kindLabel);
     if (dioM.scheduled >= CONTENT_GATE.dioceseSchedules) {
-      scheduleSentence = ` Its parishes also publish their weekly Mass times here: ${dioM.scheduled} of them, kept current against diocesan and parish sources.`;
+      scheduleSentence = ` Its parishes also publish their weekly Mass times here: ${dioM.scheduled} of them, each gathered from diocesan or parish sources and shown with the date it was last checked.`;
     }
   }
   const dioceseCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: kindLabel }];
@@ -4444,7 +4516,8 @@ app.get('/diocese/:code', async (req, res) => {
     breadcrumbLd(dioceseCrumbs, dioceseLandingPath(code)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests of the ${kindLabel}`,
-      itemListElement: list.map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+      numberOfItems: list.length,
+      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
   res.send(page(`${kindLabel} priests`, `
@@ -4502,7 +4575,8 @@ app.get('/state/:state', async (req, res) => {
     breadcrumbLd(stateCrumbs, stateLandingPath(state)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${name}`,
-      itemListElement: cityRows.map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN || gate.cities.has(`${state}|${String(c.city).toUpperCase()}`) ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
+      numberOfItems: cityRows.length,
+      itemListElement: cityRows.slice(0, 100).map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN || gate.cities.has(`${state}|${String(c.city).toUpperCase()}`) ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
     },
   ];
   res.send(page(`Priests in ${name}`, `

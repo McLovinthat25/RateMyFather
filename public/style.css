@@ -140,3 +140,20 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
 .sched-row dt{flex:0 0 9.5rem;font-weight:700}
 .sched-row dd{margin:0}
 @media (max-width:639px){.sched-row{flex-direction:column;gap:0}.sched-row dt{flex:none}}
+/* Product upgrade (Dec 4, 2026): homepage three-ways strip and Discover
+   section, plus the browse full-directory note. Cards reuse the site's
+   surface, border, radius, and shadow tokens; no new palette. */
+.home-ways{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:40px}
+.way-card{display:block;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-card);padding:20px;color:var(--text);text-decoration:none}
+.way-card h3{margin:0 0 6px}
+.way-card p{margin:0;font-size:15px;color:var(--dim)}
+.way-go{display:inline-block;margin-top:12px;font-weight:700;color:var(--accent)}
+@media (hover:hover) and (pointer:fine){.way-card:hover{box-shadow:var(--shadow-lift)}}
+@media (max-width:760px){.home-ways{grid-template-columns:1fr;margin-top:32px}}
+.discover-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.discover-block{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px 20px}
+.discover-block h3{margin:0 0 6px}
+.discover-block p{margin:0;font-size:15px;color:var(--dim)}
+@media (max-width:760px){.discover-grid{grid-template-columns:1fr}}
+.dir-note ul{margin:8px 0 4px;padding-left:20px}
+.dir-note li{margin:0 0 4px}
