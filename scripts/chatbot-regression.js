@@ -26,7 +26,7 @@
 // /browse before trusting a failure.
 // Usage: BASE_URL=https://ratemyfather.com node scripts/chatbot-regression.js [--only n,n]
 // The production chat limiter allows 30 messages/hour per IP; the full
-// suite is 28 messages, so do not run it twice inside one hour —
+// suite is 31 messages, so do not run it twice inside one hour —
 // use --only to re-run a subset. Exit code 1 if any case fails.
 'use strict';
 const BASE = process.env.BASE_URL || 'https://ratemyfather.com';
@@ -142,6 +142,16 @@ const CASES = [
   [28, 'Who serves at St. Patrick Parish in the Diocese of Fresno?',
     (a) => a.cards.length >= 1 && a.cards.some((c) => c.id === 316) && a.cards.some((c) => c.id === 8630) && /diocese of fresno/i.test(a.text),
     'parish intent with a diocese scope: only Fresno\'s St. Patrick priests (Kerman, Merced), not every St. Patrick'],
+  // ---- Overhaul cases (Dec 5, 2026) ----
+  [29, 'Who has the best-rated homilies in Erie?',
+    (a) => /erie/i.test(a.text) && a.cards.length >= 1 && a.cards[0].id === 8750 && !/could not find a place/i.test(a.text),
+    'plural category + hyphenated superlative: homilies in Erie answers with DeMartinis, not a fake place refusal'],
+  [30, 'What are the highest-rated parishes in Erie?',
+    (a) => /parishes themselves are not rated/i.test(a.text) && /erie/i.test(a.text) && a.cards.length >= 1,
+    'parish-rating clarification: parishes are not rated; the place\'s priests are ranked instead'],
+  [31, 'Which priests have verified current assignments in Chicago?',
+    (a) => /verified current assignment/i.test(a.text) && /chicago/i.test(a.text) && a.cards.length >= 1 && a.cards.every((c) => c.verified) && !/could not find a matching priest/i.test(a.text),
+    'verified-current intent: answers from the badge definition (152 in Chicago at build time), never a false no-match'],
 ];
 
 (async () => {

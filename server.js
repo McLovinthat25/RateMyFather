@@ -279,8 +279,9 @@ function overallAvg(st) {
 // (per category, or the homily+likability composite for "overall"),
 // C is the global mean of that same measure across all approved
 // reviews, and m = RANK_PRIOR_WEIGHT = 3 (the prior counts as three
-// average reviews). A single 5.0 review therefore ranks at about 4.03
-// instead of 5.0, and each additional review moves a priest toward his
+// average reviews). A single 5.0 review therefore ranks at
+// (5 + 3C) / 4 — well below 5.0 while C sits near 3.9 — instead of
+// 5.0, and each additional review moves a priest toward his
 // own average. The DISPLAYED number is always the raw average with its
 // review count; shrinkage only decides the order. One shared
 // definition, applied in SQL at each ranked query and in JS here, so
@@ -298,6 +299,27 @@ async function globalMeans() {
   return globalMeansCache;
 }
 function meansOverallC(means) { return (means.homily + means.likability) / 2; }
+// Site-wide approved-review total, cached like the means. Leaderboard
+// surfaces print it so a visitor can see how young the rankings are
+// (methodology modeling, Dec 5, 2026: with 51 reviews over 48 priests
+// the prior weight is a dead lever — k = 1..5 produce identical
+// top-10s — and any minimum-review threshold is worse than the
+// disease: n>=2 leaves two priests and crowns the lowest-rated one
+// second, n>=5 empties the board. The defensible fix is labelling,
+// not a new formula: keep k = 3 and full eligibility, and say on
+// every board that these are early rankings over a small total.)
+let reviewTotalCache = { at: 0, n: 0 };
+async function approvedReviewTotal() {
+  if (reviewTotalCache.at && Date.now() - reviewTotalCache.at < 5 * 60 * 1000) return reviewTotalCache.n;
+  try {
+    const { rows } = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
+    if (rows[0]) reviewTotalCache = { at: Date.now(), n: rows[0].n };
+  } catch (e) { console.error('review total failed', e.message); }
+  return reviewTotalCache.n;
+}
+function earlyRankingLede(n) {
+  return `Ranked with small samples weighted toward the average; review counts are on every card. These are early rankings: the whole directory holds ${n} approved review${n === 1 ? '' : 's'} so far.`;
+}
 function shrunk(n, avg, C) { return (n * Number(avg) + RANK_PRIOR_WEIGHT * C) / (n + RANK_PRIOR_WEIGHT); }
 // SQL fragment for the shrunk score of an aggregate query whose groups
 // expose COUNT(r.id) and AVG(...) expressions. C is a number computed
@@ -1555,7 +1577,7 @@ app.get('/', async (req, res) => {
   try {
     const means = await globalMeans();
     // Ties at the same shrunk score are broken by most recent review
-    // (remediation, Dec 3, 2026): with 19 priests tied at one 5.0
+    // (remediation, Dec 3, 2026): with many priests tied at one 5.0
     // review, id order picked the same three names forever; recency
     // rotates the showcase across the tied priests. The rating math
     // is unchanged — same overall, same shrinkage, same prior weight.
@@ -1565,11 +1587,12 @@ app.get('/', async (req, res) => {
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, MAX(r.created_at) DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     if (rows.length) {
+      const totalReviews = await approvedReviewTotal();
       ratingsHtml = `<section class="home-section">
     <div class="section-head">
     <p class="eyebrow">From the pews</p>
     <h2>Highest rated</h2>
-    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with few reviews so far most scores are preliminary. Every score carries its review count.</p>
+    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with only ${totalReviews} approved reviews in the whole directory so far, most scores are preliminary. Every score carries its review count.</p>
     </div>
     <div class="cards">${rows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
     <p class="section-more"><a href="/browse?rated=rated&amp;sort=top">All rated priests, highest first</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed first</a></p>
@@ -4421,7 +4444,8 @@ app.get('/place/:state/:city', async (req, res) => {
   const dioLinks = dioRows.map((d) => (d.n >= DIOCESE_PAGE_MIN || gate.dioceses.has(d.diocese_code)) && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const totalReviews = await approvedReviewTotal();
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   const cityCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: `${state}`, href: stateCount >= STATE_PAGE_MIN ? stateLandingPath(state) : `/browse?state=${state}` }, { label: `${city}, ${state}` }];
   // Landing-page structured data (Part 1 batch, Dec 1, 2026): a
   // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
@@ -4497,7 +4521,8 @@ app.get('/diocese/:code', async (req, res) => {
   for (const r of list) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
   const listHtml = [...byCity.entries()].map(([place, rs]) =>
     `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(r.parish)}` : ''} &middot; <a href="/priest/${r.id}/review">Rate him</a></li>`).join('')}</ul>`).join('');
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const totalReviews = await approvedReviewTotal();
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   // The two content sections render only where the territory carries
   // the content (enriched parishes, live schedules — today only the
   // Diocese of Erie, via the pilot); everywhere else the page is
@@ -4575,7 +4600,8 @@ app.get('/state/:state', async (req, res) => {
   const dioLinks = dioRows.map((d) => (d.n >= DIOCESE_PAGE_MIN || gate.dioceses.has(d.diocese_code)) && !SECTION_CODE_LABELS[d.diocese_code]
     ? `<li><a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`
     : `<li><a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`).join('');
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(name)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const totalReviews = await approvedReviewTotal();
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(name)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   const stateCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: name }];
   // Same structured-data pair as the other landing pages: a
   // BreadcrumbList, and an ItemList of what the page actually lists —
@@ -4678,7 +4704,8 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
       itemListElement: priests.map((q, i) => ({ '@type': 'ListItem', position: i + 1, name: q.name, url: `${SITE_URL}/priest/${q.id}` })),
     },
   ];
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(parish)}</h2><p class="lede">Ranked with small samples weighted toward the average; review counts are on every card.</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const totalReviews = await approvedReviewTotal();
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(parish)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
     <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
@@ -5026,7 +5053,16 @@ const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom',
   // phrase "erie"; diocese words are stripped because a diocese
   // qualifier is parsed separately, below, and must never leak into
   // a city phrase.)
-  'quickest', 'fastest', 'slowest', 'shortest', 'longest', 'greatest', 'most', 'quicker', 'slower', 'masses', 'reviewed', 'diocese', 'archdiocese', 'eparchy']);
+  'quickest', 'fastest', 'slowest', 'shortest', 'longest', 'greatest', 'most', 'quicker', 'slower', 'masses', 'reviewed', 'diocese', 'archdiocese', 'eparchy',
+  // Plural category and hyphenated superlative forms (overhaul,
+  // Dec 5, 2026): "best-rated homilies in Erie" kept "best-rated" and
+  // "homilies" as candidate place words, built the fake place phrase
+  // "best-rated homilies erie", and refused a place that exists; the
+  // plural filter word is in filterMap as well. 'parishes' and
+  // 'churches' are stripped for the same reason — the parish-rating
+  // clarification intent below reads them from the raw text before
+  // this set is applied to place phrases.
+  'homilies', 'parishes', 'churches', 'best-rated', 'highest-rated', 'top-rated']);
 
 app.post('/api/chat', chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
@@ -5036,7 +5072,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   // build a query with thousands of ILIKE conditions.
   const msg = String(req.body.message || '').trim().slice(0, 500);
   const lower = msg.toLowerCase();
-  const filterMap = [['quick', 'quick'], ['quick mass', 'quick'], ['great homily', 'homily'], ['homily', 'homily'], ['lovable', 'lovable'], ['likable', 'lovable'], ['likeable', 'lovable']];
+  const filterMap = [['quick', 'quick'], ['quick mass', 'quick'], ['great homily', 'homily'], ['homily', 'homily'], ['homilies', 'homily'], ['lovable', 'lovable'], ['likable', 'lovable'], ['likeable', 'lovable']];
   let filter = null;
   for (const [phrase, f] of filterMap) if (lower.includes(phrase)) { filter = f; break; }
   const col = filter ? FILTERS[filter] : null;
@@ -5117,7 +5153,7 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     const top = rows[0];
     const scope = label ? ` in ${label}` : ' in the directory';
     let text = `${top.p.name} has the most approved reviews${scope}: ${top.st.n} review${top.st.n === 1 ? '' : 's'} (${reviewVolumeLabel(top.st.n)}), averaging ${fmtAvg(overallAvg(top.st))} out of 5 overall.`;
-    if (rows[1] && rows[1].st.n === top.st.n) text += ` ${rows[1].p.name} is tied at ${top.st.n} reviews.`;
+    if (rows[1] && rows[1].st.n === top.st.n) text += ` ${rows[1].p.name} is tied at ${top.st.n} review${top.st.n === 1 ? '' : 's'}.`;
     text += ` With at most ${top.st.n} approved review${top.st.n === 1 ? '' : 's'} per priest${label ? ' here' : ' in the directory'}, every priest's feedback is still a small sample.`;
     return { text, cards: toCards(rows) };
   }
@@ -5208,6 +5244,95 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
     }
     return res.json(mostReviewedAnswer(null, await mostReviewedData('TRUE', [])));
     } catch (e) { console.error('chat most-reviews intent failed', e.message); }
+  }
+
+  // Parish-rating clarification (overhaul, Dec 5, 2026): "what are
+  // the highest-rated parishes in Erie?" — parishes are not rated
+  // here; parishioners rate priests. Say so plainly, then answer the
+  // question the visitor can act on, the place's highest rated
+  // priests, instead of refusing a place that exists (the words
+  // "highest-rated parishes" used to become a fake place phrase).
+  const parishRatingAsk = /\b(parishes|churches)\b/.test(norm) && /\b(highest|best|top|rated|rating|ratings)\b/.test(norm);
+  if (parishRatingAsk && !atMatch) {
+    try {
+      const clarify = 'Parishes themselves are not rated on RateMyFather — parishioners rate the priests who serve them.';
+      let ans = null;
+      if (dioceseHit) {
+        ans = placeAnswer(dioceseChatLabel(dioceseHit), await placeData('p.diocese_code = $1', [dioceseHit.code]), false);
+      } else if (zipHit && areaForZip(zipHit)) {
+        const area = areaForZip(zipHit);
+        ans = placeAnswer(`${area.city}, ${area.state}`, await placeData('p.city ILIKE $1 AND p.state = $2', [area.city, area.state]), false);
+      } else if (candPhrase) {
+        const resolved = await chatResolveCity(candPhrase);
+        if (resolved && !resolved.ambiguous) {
+          ans = placeAnswer(`${resolved.city}, ${resolved.state}`, await placeData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]), false);
+        }
+      } else if (stateHit) {
+        ans = placeAnswer(stateHit.name, await placeData('p.state = $1', [stateHit.code]), false);
+      }
+      if (ans) return res.json({ text: `${clarify} ${ans.text}`, cards: ans.cards });
+      return res.json({ text: `${clarify} Ask for the highest rated priests in a city or diocese — for example, "highest rated priests in Erie" — and I will rank them from approved reviews.`, cards: [] });
+    } catch (e) { console.error('chat parish-rating intent failed', e.message); }
+  }
+
+  // Verified-current intent (overhaul, Dec 5, 2026): "which priests
+  // have verified current assignments in Chicago?" had no intent and
+  // fell through to name search, which answered that no matching
+  // priest exists — a false denial on the site's core trust claim,
+  // while Browse with the same scope lists them by the hundred.
+  // Answer from the same definition the badges use
+  // (isVerifiedCurrent), scoped to the stated place when one is
+  // stated. An unresolved place phrase falls through to the normal
+  // flow rather than silently answering nationally.
+  const verifiedAsk = /\bverified\b/.test(norm) && /\b(current|assignments?|serving|serves?)\b/.test(norm);
+  if (verifiedAsk && !atMatch && !parishMarker) {
+    try {
+      let scopeWhere = 'TRUE';
+      let scopeParams = [];
+      let label = 'the directory';
+      let scoped = false;
+      let placeStated = false;
+      if (dioceseHit) {
+        scopeWhere = 'p.diocese_code = $1'; scopeParams = [dioceseHit.code];
+        label = dioceseChatLabel(dioceseHit); scoped = true;
+      } else if (candPhrase) {
+        // The intent's own framing words ride along in candPhrase
+        // ("verified current assignments chicago"); strip them before
+        // resolving the place or resolution fails on the framing.
+        const placePhrase = candWords.filter((w) => !['verified', 'current', 'assignment', 'assignments', 'serving', 'serve', 'serves'].includes(w)).map(searchNormWord).join(' ').trim();
+        if (placePhrase) {
+          placeStated = true;
+          const resolved = await chatResolveCity(placePhrase);
+          if (resolved && resolved.ambiguous) {
+            return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state and I will answer for that one.`, cards: [] });
+          }
+          if (resolved) {
+            scopeWhere = 'p.city ILIKE $1 AND p.state = $2'; scopeParams = [resolved.city, resolved.state];
+            label = `${resolved.city}, ${resolved.state}`; scoped = true;
+          }
+        }
+      } else if (stateHit) {
+        scopeWhere = 'p.state = $1'; scopeParams = [stateHit.code];
+        label = stateHit.name; scoped = true;
+      }
+      // A stated place that cannot be resolved falls through to the
+      // normal flow (placeStated && !scoped) rather than answering
+      // nationally or denying that anyone matches.
+      if (scoped || !placeStated) {
+        const rows = (await pool.query(
+          `SELECT p.* FROM priests p WHERE p.status='approved' AND p.vf_assignment_current AND ${scopeWhere} ORDER BY p.name LIMIT 1000`, scopeParams)).rows
+          .filter((p) => isVerifiedCurrent(p));
+        if (!rows.length) {
+          return res.json({ text: `No priest in ${label} has a verified current assignment yet. Verified means the assignment was confirmed against a current source; most listings are still the 2017 directory listing. Browse shows the verified ones under Assignment: Verified current.`, cards: [] });
+        }
+        const first = rows.slice(0, 5);
+        const stats = await statsFor(first.map((p) => p.id));
+        return res.json({
+          text: `${rows.length} priest${rows.length === 1 ? ' has' : 's have'} a verified current assignment in ${label} — confirmed against a current source, not just the 2017 listing.${rows.length > 5 ? ' Here are the first five by name; Browse shows the full list under Assignment: Verified current.' : ''}`,
+          cards: toCards(first.map((p) => ({ p, st: stats[p.id] }))),
+        });
+      }
+    } catch (e) { console.error('chat verified-current intent failed', e.message); }
   }
 
   try {
