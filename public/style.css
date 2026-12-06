@@ -195,3 +195,45 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
   .card-lift{transition:none}
   .card-lift:hover{transform:none}
 }
+
+/* ==== Arcade cosmetics pass (Dec 6, 2026) ====
+   One visual language across the arcade. Every stage overlay now
+   opens on the same parchment card the Parish Bowl pioneered
+   (.ov-card): before this pass most games laid bare white text on
+   the dark scrim while their difficulty labels, keyboard hints and
+   parish notes were styled in dark tan for a light card and simply
+   vanished. Shelf cards carry a drawn scene per game (.card-art),
+   the card-game stats bars are finished as HUD pills, and the small
+   shared pieces (D-pad, board chips, press feedback) match. The
+   burgundy/amber identity is untouched. */
+.ov-card{background:var(--surface);border:2px solid var(--accent);border-radius:16px;box-shadow:0 18px 44px -12px rgb(10 5 3 / .55),inset 0 0 0 1px rgb(178 138 46 / .45);color:var(--ink);width:100%;max-width:440px;margin:auto;padding:22px 22px 18px;text-align:center;animation:rmf-card-in .22s ease-out}
+@keyframes rmf-card-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+.ov-card h3{color:var(--ink)}
+.ov-card h3::after{content:"";display:block;width:56px;height:3px;background:var(--gold);border-radius:2px;margin:9px auto 3px}
+.ov-card p{color:var(--text);margin-left:auto;margin-right:auto}
+.ov-card .parish-note{color:var(--dim)}
+.ov-card .linklike{color:var(--accent)}
+.ov-card .diff-row{justify-content:center}
+.ov-card .diff-row>div:first-child{flex-basis:100%;text-align:center}
+.ov-card .big-btn{display:block;margin-left:auto;margin-right:auto}
+.ov-card .big-btn+p{margin-left:auto;margin-right:auto}
+.game-overlay{backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.game-hud{font-variant-numeric:tabular-nums}
+.dpad button{transition:transform .08s ease,background .15s ease}
+.dpad button:active{background:var(--accent-soft);transform:translateY(1px)}
+.game-stage .press:active,.game-card .press:active,.arcade-tools .press:active{transform:translateY(1px)}
+.pastor-stats,.pilgrim-stats{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-card);padding:9px 14px;max-width:560px;margin-left:auto;margin-right:auto}
+.pastor-stats .small,.pilgrim-stats .small{flex-basis:100%;text-align:center}
+.best-line{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b5636;margin:10px 0 0}
+.card-art{height:88px;border-radius:10px;overflow:hidden;position:relative;margin-bottom:10px;background:#241a10}
+.card-art svg{display:block;width:100%;height:100%}
+.card-art::after{content:"";position:absolute;inset:0;border-radius:10px;box-shadow:inset 0 0 0 1px rgb(51 38 26 / .20),inset 0 -16px 20px -16px rgb(20 12 8 / .35)}
+.today-game .card-art{height:76px;max-width:480px;margin-left:auto;margin-right:auto}
+.game-card .meta{-webkit-line-clamp:3}
+.game-card .chip[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.board-list .board-row{padding:7px 10px;margin:0;border-radius:8px}
+.board-list .board-row:nth-child(even){background:var(--surface-alt)}
+@media (prefers-reduced-motion: reduce){
+  .ov-card{animation:none}
+  .dpad button{transition:none}
+}

@@ -267,7 +267,7 @@
     var api = {
       stage: stage, canvas: canvas, ctx: canvas.getContext('2d'), overlay: overlay,
       hud: hud, banner: banner, actions: actions, pauseBtn: pauseBtn, _bannerT: null,
-      showOverlay: function (html) { overlay.innerHTML = html; overlay.style.display = 'flex'; fitOverlay(); },
+      showOverlay: function (html) { overlay.innerHTML = '<div class="ov-card">' + html + '</div>'; overlay.style.display = 'flex'; fitOverlay(); },
       hideOverlay: function () { overlay.style.display = 'none'; overlay.innerHTML = ''; wrap.style.minHeight = ''; focusPlayArea(stage); },
       setHud: function (html) { if (html !== api._lastHud) { api._lastHud = html; hud.innerHTML = html; } },
       showBanner: function (text, ms) {
@@ -464,6 +464,27 @@
     { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', tier: 'Medium', cat: 'puzzle', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
     { id: 'ember', title: 'Ember Guard', blurb: 'Embers are drifting over the parish rooftops. Quench them with the fonts before the roofs catch.', verdict: 'Best for cool heads.', tier: 'Medium', cat: 'action', how: 'Click where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', howTouch: 'Tap where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', mount: mountEmber },
   ];
+
+  // ---- shelf card art (cosmetics pass, Dec 6, 2026) ----
+  // One small drawn scene per game, in the game's own palette, so the
+  // shelf reads as twelve places rather than twelve identical text
+  // cards. Pure SVG shapes, no assets, no gradients (ids would collide
+  // across cards); each is decorative and aria-hidden.
+  var GAME_ART = {
+    rungun: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#21543a"/><rect y="18" width="240" height="18" fill="#ffffff" opacity=".05"/><rect y="54" width="240" height="18" fill="#000000" opacity=".07"/><rect width="34" height="92" fill="#6e1a26"/><rect x="34" width="3" height="92" fill="#d9b45a"/><g stroke="#ffffff" opacity=".45"><line x1="92" y1="0" x2="92" y2="92"/><line x1="142" y1="0" x2="142" y2="92"/><line x1="192" y1="0" x2="192" y2="92"/></g><ellipse cx="122" cy="46" rx="12" ry="7.5" fill="#8a5a2b" transform="rotate(-24 122 46)"/><path d="M117 42 l9 9 M126 42 l-9 9" stroke="#fffdf7" stroke-width="1.4" opacity=".85"/></svg>',
+    stack: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#241a10"/><rect x="84" y="6" width="72" height="80" fill="#fffdf7" stroke="#b28a2e" stroke-width="2"/><g stroke="#33261a" stroke-width="1" opacity=".35"><line x1="102" y1="6" x2="102" y2="86"/><line x1="120" y1="6" x2="120" y2="86"/><line x1="138" y1="6" x2="138" y2="86"/><line x1="84" y1="26" x2="156" y2="26"/><line x1="84" y1="46" x2="156" y2="46"/><line x1="84" y1="66" x2="156" y2="66"/></g><rect x="87" y="69" width="15" height="15" fill="#6e1a26"/><rect x="105" y="69" width="15" height="15" fill="#3f9e57"/><rect x="123" y="69" width="15" height="15" fill="#31456e"/><rect x="105" y="51" width="15" height="15" fill="#b28a2e"/><rect x="123" y="51" width="15" height="15" fill="#7a4a8c"/><rect x="87" y="51" width="15" height="15" fill="#31456e"/><rect x="105" y="15" width="15" height="15" fill="#35a3b8"/><rect x="105" y="15" width="15" height="4" fill="#ffffff" opacity=".45"/></svg>',
+    maze: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#1d1712"/><g fill="#4a3a28"><rect x="14" y="12" width="64" height="12"/><rect x="98" y="12" width="44" height="12"/><rect x="162" y="12" width="64" height="12"/><rect x="14" y="40" width="12" height="40"/><rect x="46" y="40" width="52" height="12"/><rect x="122" y="40" width="52" height="12"/><rect x="214" y="40" width="12" height="40"/><rect x="46" y="68" width="64" height="12"/><rect x="142" y="68" width="52" height="12"/></g><g fill="#e8b64c"><circle cx="40" cy="33" r="2.6"/><circle cx="66" cy="33" r="2.6"/><circle cx="92" cy="33" r="2.6"/><circle cx="118" cy="33" r="2.6"/><circle cx="144" cy="33" r="2.6"/><circle cx="170" cy="33" r="2.6"/><circle cx="196" cy="33" r="2.6"/><circle cx="86" cy="60" r="2.6"/><circle cx="112" cy="60" r="2.6"/><circle cx="138" cy="60" r="2.6"/><circle cx="164" cy="60" r="2.6"/></g><circle cx="33" cy="60" r="7" fill="#6e1a26" stroke="#b28a2e" stroke-width="2"/><circle cx="205" cy="60" r="5" fill="#7fb3d5"/></svg>',
+    steeple: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#f7ecd7"/><circle cx="204" cy="18" r="10" fill="#e8b64c" opacity=".85"/><g fill="#ffffff" opacity=".75"><ellipse cx="52" cy="20" rx="20" ry="6"/><ellipse cx="66" cy="16" rx="13" ry="5"/><ellipse cx="150" cy="30" rx="16" ry="5"/></g><rect y="80" width="240" height="12" fill="#2e5e4e"/><rect x="88" y="68" width="64" height="12" fill="#6e1a26"/><rect x="92" y="56" width="56" height="12" fill="#b28a2e"/><rect x="96" y="44" width="48" height="12" fill="#2e5e4e"/><rect x="100" y="32" width="40" height="12" fill="#3a6ea5"/><rect x="118" y="14" width="4" height="14" fill="#b28a2e"/><rect x="114" y="18" width="12" height="4" fill="#b28a2e"/></svg>',
+    dash: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#f7ecd7"/><g fill="none" stroke="#8a6d3b" stroke-width="3" opacity=".55"><path d="M52 80 V36 Q74 10 96 36 V80"/><path d="M144 80 V36 Q166 10 188 36 V80"/></g><rect y="80" width="240" height="12" fill="#33261a"/><rect y="80" width="240" height="2" fill="#b28a2e"/><rect x="30" y="64" width="15" height="15" fill="#b28a2e" stroke="#6e1a26" stroke-width="2"/><ellipse cx="128" cy="52" rx="9" ry="4.5" fill="none" stroke="#b28a2e" stroke-width="2.5"/></svg>',
+    cross: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="26" fill="#6e1a26"/><g fill="#33261a"><rect x="34" y="8" width="14" height="18"/><rect x="113" y="8" width="14" height="18"/><rect x="192" y="8" width="14" height="18"/></g><rect x="118" y="2" width="4" height="7" fill="#d9b45a"/><rect y="30" width="240" height="16" fill="#3a6ea5"/><path d="M0 38 H240" stroke="#ffffff" stroke-width="2" stroke-dasharray="12 16" opacity=".4"/><rect x="86" y="34" width="52" height="8" rx="3" fill="#8a6d3b"/><rect y="50" width="240" height="26" fill="#33261a"/><path d="M0 63 H240" stroke="#fbf7ef" stroke-width="2" stroke-dasharray="12 12" opacity=".5"/><rect y="80" width="240" height="12" fill="#2e5e4e"/></svg>',
+    pastor: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#fffdf7"/><rect x="22" y="34" width="46" height="36" fill="#efe3c2"/><path d="M16 34 L45 14 L74 34 Z" fill="#6e1a26"/><rect x="43" y="4" width="4" height="12" fill="#b28a2e"/><rect x="39" y="8" width="12" height="4" fill="#b28a2e"/><rect x="38" y="50" width="14" height="20" fill="#33261a"/><g><rect x="96" y="24" width="118" height="7" fill="#e0d3bc"/><rect x="96" y="24" width="92" height="7" fill="#6e1a26"/><rect x="96" y="42" width="118" height="7" fill="#e0d3bc"/><rect x="96" y="42" width="74" height="7" fill="#b28a2e"/><rect x="96" y="60" width="118" height="7" fill="#e0d3bc"/><rect x="96" y="60" width="102" height="7" fill="#2e5e4e"/></g></svg>',
+    defence: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#7d8f57"/><path d="M0 26 H138 V60 H58" fill="none" stroke="#b8a88f" stroke-width="15"/><path d="M0 26 H138 V60 H58" fill="none" stroke="#fffaf0" stroke-width="6" opacity=".25"/><rect x="198" y="46" width="28" height="32" fill="#f7ecd4"/><path d="M192 46 L212 28 L232 46 Z" fill="#6e1a26"/><rect x="210" y="18" width="4" height="12" fill="#b28a2e"/><rect x="206" y="22" width="12" height="4" fill="#b28a2e"/><circle cx="52" cy="66" r="9" fill="#b28a2e" stroke="#33261a" stroke-width="1.5"/><circle cx="104" cy="14" r="9" fill="#7d2230" stroke="#33261a" stroke-width="1.5"/><circle cx="168" cy="70" r="9" fill="#31456e" stroke="#33261a" stroke-width="1.5"/></svg>',
+    pilgrim: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#f1e8d8"/><circle cx="34" cy="18" r="9" fill="#e8b64c"/><path d="M0 92 V58 Q60 40 120 56 T240 50 V92 Z" fill="#b9c4a0"/><path d="M0 92 V70 Q80 56 160 66 T240 62 V92 Z" fill="#8aa05c"/><path d="M6 84 Q90 62 168 58 T234 34" fill="none" stroke="#b28a2e" stroke-width="3" stroke-dasharray="7 6"/><rect x="200" y="16" width="24" height="20" fill="#fffdf7"/><path d="M196 16 L212 4 L228 16 Z" fill="#6e1a26"/><rect x="210" y="-2" width="4" height="9" fill="#b28a2e"/><circle cx="66" cy="70" r="5" fill="#6e1a26" stroke="#b28a2e" stroke-width="1.5"/></svg>',
+    procession: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#241d18"/><g><circle cx="28" cy="64" r="5.5" fill="#6e1a26"/><circle cx="54" cy="70" r="5.5" fill="#7d2230"/><circle cx="80" cy="62" r="5.5" fill="#6e1a26"/><circle cx="104" cy="50" r="5.5" fill="#7d2230"/><circle cx="128" cy="54" r="5.5" fill="#6e1a26"/><circle cx="152" cy="42" r="6" fill="#d9b45a"/></g><ellipse cx="152" cy="30" rx="2.6" ry="4.4" fill="#ffb84d"/><g fill="#e8b64c"><circle cx="196" cy="66" r="2.6"/><circle cx="216" cy="56" r="2.6"/><circle cx="206" cy="78" r="2.6"/></g></svg>',
+    rose: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#1d1a24"/><circle cx="120" cy="44" r="35" fill="none" stroke="#b28a2e" stroke-width="3"/><g><circle cx="120" cy="22" r="8" fill="#6e1a26"/><circle cx="136" cy="30" r="8" fill="#31456e"/><circle cx="136" cy="52" r="8" fill="#2e5e4e"/><circle cx="120" cy="60" r="8" fill="#7a4a8c"/><circle cx="104" cy="52" r="8" fill="#b28a2e"/><circle cx="104" cy="30" r="8" fill="#3f9e57"/></g><circle cx="120" cy="41" r="8.5" fill="#7d2230" stroke="#d9b45a" stroke-width="2"/><rect x="88" y="85" width="64" height="5" fill="#d9b45a"/><circle cx="152" cy="72" r="4" fill="#f7ecd4" stroke="#b28a2e" stroke-width="1.5"/></svg>',
+    ember: '<svg viewBox="0 0 240 92" preserveAspectRatio="xMidYMid slice"><rect width="240" height="92" fill="#1c1626"/><g fill="#f7ecd4"><rect x="26" y="12" width="2" height="2"/><rect x="70" y="26" width="2" height="2"/><rect x="120" y="8" width="2" height="2"/><rect x="168" y="20" width="2" height="2"/><rect x="44" y="34" width="2" height="2"/></g><circle cx="216" cy="15" r="8" fill="#f7ecd4"/><circle cx="212" cy="12" r="7" fill="#1c1626"/><g><rect x="8" y="58" width="52" height="34" fill="#14100c"/><path d="M4 58 L34 42 L64 58 Z" fill="#4a1620"/><rect x="26" y="70" width="7" height="9" fill="#ffd98a"/><rect x="96" y="64" width="44" height="28" fill="#14100c"/><path d="M92 64 L118 50 L144 64 Z" fill="#4a1620"/><rect x="112" y="74" width="7" height="9" fill="#ffd98a"/><rect x="176" y="60" width="52" height="32" fill="#14100c"/><path d="M172 60 L202 45 L232 60 Z" fill="#4a1620"/><rect x="196" y="72" width="7" height="9" fill="#ffd98a"/></g><g><circle cx="66" cy="22" r="3.4" fill="#e8762a"/><circle cx="66" cy="22" r="1.5" fill="#ffd24d"/><circle cx="150" cy="14" r="3.4" fill="#e8762a"/><circle cx="150" cy="14" r="1.5" fill="#ffd24d"/><circle cx="196" cy="34" r="3.4" fill="#e8762a"/><circle cx="196" cy="34" r="1.5" fill="#ffd24d"/></g></svg>'
+  };
+  function cardArtHtml(id) { return GAME_ART[id] || ''; }
 
   // ---- arcade shelf ----
   var currentCleanup = null;
@@ -685,6 +706,8 @@
         if (currentFilter === 'trophies' && best <= 0) return;
         anyShown = true;
         var card = el('article', 'game-card card-lift');
+        var art = el('div', 'card-art'); art.innerHTML = cardArtHtml(g.id); art.setAttribute('aria-hidden', 'true');
+        card.appendChild(art);
         card.appendChild(el('h3', '', esc(g.title)));
         card.appendChild(el('p', 'blurb', esc(g.blurb)));
         // Play sits right under the blurb, before the verdict/how-to paragraph,
@@ -702,7 +725,14 @@
         play.addEventListener('click', function () { openGame(g.id); });
         row.appendChild(play);
         card.appendChild(row);
-        card.appendChild(el('p', 'meta', '<strong>' + esc(g.verdict) + '</strong> ' + esc(hasKeyboard() ? g.how : (g.howTouch || g.how))));
+        // The card carries the verdict and the first sentence of the
+        // how-to only (cosmetics pass): the full text lives on the
+        // game's start screen, and the clamped paragraph used to cut
+        // mid-word on the shelf, which read as unfinished.
+        var howFull = hasKeyboard() ? g.how : (g.howTouch || g.how);
+        var howShort = howFull.split('. ')[0];
+        if (howShort && howShort[howShort.length - 1] !== '.') howShort += '.';
+        card.appendChild(el('p', 'meta', '<strong>' + esc(g.verdict) + '</strong> ' + esc(howShort)));
         shelf.appendChild(card);
       });
       if (shelf.children.length) {
@@ -732,6 +762,8 @@
     var g = gameOfTheDay();
     var card = el('div', 'game-card today-game');
     card.style.marginBottom = '14px';
+    var tArt = el('div', 'card-art'); tArt.innerHTML = cardArtHtml(g.id); tArt.setAttribute('aria-hidden', 'true');
+    card.appendChild(tArt);
     card.appendChild(el('h3', '', 'Today\u2019s game: ' + esc(g.title)));
     card.appendChild(el('p', 'blurb', esc(g.blurb)));
     var row = el('div', 'play-row');
@@ -1634,7 +1666,11 @@
       // Slim is the start card only (Nov 25, Mikey: the start screen
       // scrolled internally and cut the button off): tighter padding,
       // title and rule spacing so the whole card fits on one page.
-      return '<div style="background:' + BOWL_PARCHMENT + ';border:3px solid ' + BOWL_BURGUNDY + ';border-radius:16px;padding:' + (slim ? '15px 16px 12px' : '24px 22px 20px') + ';max-width:430px;margin:0 auto;text-align:center;box-shadow:0 14px 34px rgba(20,8,6,.45);color:' + BOWL_INK + ';font-family:Georgia,serif;">' +
+      // The shared stage now wraps every overlay in the .ov-card shell
+      // (cosmetics pass, Dec 6, 2026), so the Bowl card no longer draws
+      // its own parchment box — it keeps only its typography (eyebrow,
+      // title, gold rule) and lets the shared shell carry the surface.
+      return '<div style="text-align:center;color:' + BOWL_INK + ';font-family:Georgia,serif;">' +
         '<div style="font-size:' + (slim ? '10px' : '11px') + ';font-weight:700;letter-spacing:.34em;text-transform:uppercase;color:' + BOWL_BURGUNDY_BRIGHT + '">' + eyebrow + '</div>' +
         '<div style="font-size:' + (slim ? '25px' : '32px') + ';font-weight:700;line-height:1.05;margin:' + (slim ? '6px 0 1px' : '10px 0 2px') + ';letter-spacing:.01em;">' + title + '</div>' +
         '<div style="width:64px;height:3px;background:' + BOWL_GOLD + ';margin:' + (slim ? '7px auto' : '12px auto') + ';"></div>' +
@@ -2568,11 +2604,19 @@
         api.ctx.fillStyle = 'rgba(255,253,247,0.28)';
         api.ctx.fillRect(px + 3, py + 3, CELL - 6, 4);
         api.ctx.fillRect(px + 3, py + 3, 4, CELL - 6);
+        // A diagonal sheen across the pane, the way light crosses
+        // real glass (cosmetics pass).
+        api.ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        api.ctx.beginPath();
+        api.ctx.moveTo(px + 4, py + CELL - 5); api.ctx.lineTo(px + CELL - 5, py + 4);
+        api.ctx.lineTo(px + CELL - 5, py + 11); api.ctx.lineTo(px + 11, py + CELL - 5);
+        api.ctx.closePath(); api.ctx.fill();
       }
       api.ctx.strokeStyle = 'rgba(56,41,26,0.6)';
       api.ctx.strokeRect(px + 1, py + 1, CELL - 2, CELL - 2);
     }
     var stackBg = null;
+    var stackWell = null;
     function draw() {
       var ctx = api.ctx;
       // Warm backdrop with a soft glow behind the window, built once per
@@ -2589,7 +2633,20 @@
       // white slab, so the window sits in the chapel wall like the rest
       // of the site's surfaces.
       ctx.fillStyle = '#e9dcbc'; ctx.fillRect(OX - 4, OY - 4, COLS * CELL + 8, ROWS * CELL + 8);
-      ctx.fillStyle = '#fffdf7'; ctx.fillRect(OX, OY, COLS * CELL, ROWS * CELL);
+      // The empty window is unglazed leadwork, not a blank slab: a
+      // gentle top-to-bottom warmth and the faint lead grid showing
+      // through, so empty cells read as panes waiting for glass
+      // (cosmetics pass).
+      if (!stackWell) {
+        stackWell = ctx.createLinearGradient(0, OY, 0, OY + ROWS * CELL);
+        stackWell.addColorStop(0, '#fffdf7'); stackWell.addColorStop(1, '#f1e5c9');
+      }
+      ctx.fillStyle = stackWell; ctx.fillRect(OX, OY, COLS * CELL, ROWS * CELL);
+      ctx.strokeStyle = 'rgba(51,38,26,0.08)'; ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (var gx2 = 1; gx2 < COLS; gx2++) { ctx.moveTo(OX + gx2 * CELL + 0.5, OY); ctx.lineTo(OX + gx2 * CELL + 0.5, OY + ROWS * CELL); }
+      for (var gy2 = 1; gy2 < ROWS; gy2++) { ctx.moveTo(OX, OY + gy2 * CELL + 0.5); ctx.lineTo(OX + COLS * CELL, OY + gy2 * CELL + 0.5); }
+      ctx.stroke();
       ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1;
       ctx.strokeRect(OX - 1.5, OY - 1.5, COLS * CELL + 3, ROWS * CELL + 3);
       ctx.strokeStyle = '#33261a'; ctx.lineWidth = 2;
@@ -3063,6 +3120,20 @@
       ctx.fillRect(107, horizonY - 34, 8, 12);
       ctx.fillRect(110, horizonY - 40, 2, 6); ctx.fillRect(107.5, horizonY - 37.5, 7, 2);
       ctx.beginPath(); ctx.moveTo(92, horizonY - 22); ctx.lineTo(111, horizonY - 31); ctx.lineTo(130, horizonY - 22); ctx.closePath(); ctx.fill();
+      // A low sun and slow clouds, so the sky has weather in it
+      // (cosmetics pass). The clouds drift on wall-clock time and
+      // cost three ellipses each.
+      ctx.fillStyle = 'rgba(232,182,76,0.13)';
+      ctx.beginPath(); ctx.arc(GAME_W - 66, 42, 27, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(232,182,76,0.16)';
+      ctx.beginPath(); ctx.arc(GAME_W - 66, 42, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,253,247,0.55)';
+      var cloudT = performance.now() / 1400;
+      [[0.5, 40, 15], [0.23, 66, 11], [0.78, 88, 9]].forEach(function (cl) {
+        var clx = ((cloudT * 6 + cl[0] * (GAME_W + 180)) % (GAME_W + 180)) - 90;
+        ctx.beginPath(); ctx.ellipse(clx, cl[1], 26 * cl[2] / 12, cl[2] * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(clx + 16, cl[1] + 2, 17 * cl[2] / 12, cl[2] * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+      });
       ctx.fillStyle = '#2e5e4e'; ctx.fillRect(0, GAME_H - 14 + camOff, GAME_W, 14);
       ctx.fillStyle = '#6e1a26';
       ctx.fillRect((GAME_W - BASE_W) / 2, BASE_Y + camOff, BASE_W, 14);
@@ -3340,12 +3411,21 @@
       // one of them is the only tell. The right door used to be gold, which
       // gave the answer away and made the moth pointless.
       ctx.fillStyle = '#6e1a26'; ctx.fillRect(0, 0, GAME_W, RIVER_TOP - 8);
+      // A gold trim line under the church band and a small cross over
+      // the middle door, so the facade reads as a church front and
+      // not a red slab (cosmetics pass).
+      ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, RIVER_TOP - 10, GAME_W, 2);
       DOOR_X.forEach(function (x, i) {
         ctx.fillStyle = '#33261a';
         ctx.fillRect(x - 16, 10, 32, 26);
+        // An arched head on each door.
+        ctx.beginPath(); ctx.arc(x, 14, 13, Math.PI, 0); ctx.fill();
         ctx.fillStyle = '#fffdf7'; ctx.font = '10px Georgia'; ctx.textAlign = 'center';
         ctx.fillText('' + (i + 1), x, 28); ctx.textAlign = 'left';
       });
+      // A small gold cross in the gable between the middle doors.
+      ctx.fillStyle = '#b28a2e';
+      ctx.fillRect(191, 2, 2, 7); ctx.fillRect(188.5, 4, 7, 2);
       // The moth's orbit ring: shown only for the first four seconds
       // of a level, as a starting hint, then gone — after that the
       // moth itself is the only tell (arcade overhaul, Dec 6, 2026).
@@ -3422,6 +3502,13 @@
       cars.forEach(function (c) {
         ctx.fillStyle = c.dir > 0 ? '#b8452a' : '#b28a2e';
         ctx.fillRect(c.x - c.w / 2, c.y - 9, c.w, 18);
+        // A pale cabin and two dark wheels, so the bar reads as a car
+        // (cosmetics pass).
+        ctx.fillStyle = 'rgba(255,253,247,0.80)';
+        ctx.fillRect(c.x - c.w / 4, c.y - 6, c.w / 2, 5);
+        ctx.fillStyle = '#14100c';
+        ctx.beginPath(); ctx.arc(c.x - c.w / 3, c.y + 9, 3.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(c.x + c.w / 3, c.y + 9, 3.5, 0, Math.PI * 2); ctx.fill();
         // Headlights at the front, red tail lights at the back, so the
         // traffic reads as cars with a direction instead of flat bars.
         var fx = c.x + c.dir * (c.w / 2);
@@ -4148,7 +4235,11 @@
           return x.toFixed(1) + ',' + y.toFixed(1);
         }).join(' ');
       };
-      trend.innerHTML = '<svg viewBox="0 0 300 60" width="100%" height="60" role="img" aria-label="Season trend: congregation and happiness by week">' +
+      // With fewer than two weeks there is no line to draw yet; an
+      // empty axis and caption read as a stray divider on the start
+      // card, so the block stays blank until the season has a shape
+      // (cosmetics pass).
+      trend.innerHTML = n < 2 ? '' : '<svg viewBox="0 0 300 60" width="100%" height="60" role="img" aria-label="Season trend: congregation and happiness by week">' +
         '<line x1="0" y1="52" x2="300" y2="52" stroke="#d8cdb8" stroke-width="1"/>' +
         '<polyline points="' + pts(histCong, 250) + '" fill="none" stroke="#6e1a26" stroke-width="2"/>' +
         '<polyline points="' + pts(histHappy, 100) + '" fill="none" stroke="#b28a2e" stroke-width="2"/>' +
@@ -4337,7 +4428,7 @@
       ledger.innerHTML = '';
       showWeek();
     }
-    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd ' + esc(parishName() === 'Your Parish' ? 'your parish' : parishName()) + ' for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Some decisions stay with the parish — hire help, start something, rent something — and help or cost you every week that follows, so think past this Sunday. Keep the pews full, the books out of the red, and the people glad. Your season score counts the people most: congregation &times; 1.5, plus happiness, plus funds &divide; 25 — a full parish outscores a full bank account. Contentment fades a little each week, so a parish cannot be cheered once and left. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + gameMark('pastor') + '</p>' +
+    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd ' + esc(parishName() === 'Your Parish' ? 'your parish' : parishName()) + ' for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Some decisions stay with the parish — hire help, start something, rent something — and help or cost you every week that follows, so think past this Sunday. Keep the pews full, the books out of the red, and the people glad. Your season score counts the people most: congregation &times; 1.5, plus happiness, plus funds &divide; 25 — a full parish outscores a full bank account. Contentment fades a little each week, so a parish cannot be cheered once and left. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + '</p><p class="best-line">' + gameMark('pastor') + '</p>' +
       diffPickerHtml('pastor', diff) +
       '<button type="button" class="big-btn press" id="pastor-start">Begin the season</button>' +
       kbdHint('Keyboard: Space or Enter begins the season · 1, 2 or 3 picks a choice.');
@@ -4709,6 +4800,7 @@
       dyingT = 1.1;
     }
     var wallLayer = null, wallTried = false;
+    var candleGlow = null; // pre-rendered halo sprite for the candles
     function renderWallLayer() {
       // The cloister walls never change, so they are painted once onto
       // an offscreen canvas and blitted each frame instead of redrawing
@@ -4728,8 +4820,15 @@
         if (ch === '#') {
           c2.fillStyle = '#33261a'; c2.fillRect(px, py, MAZE_CELL, MAZE_CELL);
           c2.fillStyle = '#4a3a28'; c2.fillRect(px + 1, py + 1, MAZE_CELL - 2, MAZE_CELL - 2);
+          // Bevelled stone: a lit top edge and a shaded base, painted
+          // once into the layer (cosmetics pass).
+          c2.fillStyle = 'rgba(255,240,200,0.14)'; c2.fillRect(px + 1, py + 1, MAZE_CELL - 2, 2);
+          c2.fillStyle = 'rgba(0,0,0,0.28)'; c2.fillRect(px + 1, py + MAZE_CELL - 3, MAZE_CELL - 2, 2);
         } else if (ch === 'H') {
           c2.fillStyle = '#2a211a'; c2.fillRect(px, py, MAZE_CELL, MAZE_CELL);
+        } else if ((r + c) % 2 === 0) {
+          // A whisper of checkerboard in the floor stone.
+          c2.fillStyle = 'rgba(255,246,220,0.025)'; c2.fillRect(px, py, MAZE_CELL, MAZE_CELL);
         }
       }
       wallLayer = cv;
@@ -4748,8 +4847,12 @@
           if (ch === '#') {
             ctx.fillStyle = '#33261a'; ctx.fillRect(px, py, MAZE_CELL, MAZE_CELL);
             ctx.fillStyle = '#4a3a28'; ctx.fillRect(px + 1, py + 1, MAZE_CELL - 2, MAZE_CELL - 2);
+            ctx.fillStyle = 'rgba(255,240,200,0.14)'; ctx.fillRect(px + 1, py + 1, MAZE_CELL - 2, 2);
+            ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(px + 1, py + MAZE_CELL - 3, MAZE_CELL - 2, 2);
           } else if (ch === 'H') {
             ctx.fillStyle = '#2a211a'; ctx.fillRect(px, py, MAZE_CELL, MAZE_CELL);
+          } else if ((r + c) % 2 === 0) {
+            ctx.fillStyle = 'rgba(255,246,220,0.025)'; ctx.fillRect(px, py, MAZE_CELL, MAZE_CELL);
           }
         }
       }
@@ -4758,11 +4861,29 @@
       // board, which can never fall to 10 before the vigil ends at
       // the target — the warning could never fire.
       var pulse = (vigilTarget - candlesEaten) <= 10 ? (0.5 + 0.5 * Math.sin(performance.now() / 200)) : 1;
+      // The candles are flames, not beads: each gets a soft halo from
+      // a sprite painted once per mount, then its gold body and a
+      // bright heart (cosmetics pass). 155 drawImages of a 24px
+      // sprite is cheap; 155 radial gradients per frame would not be.
+      if (!candleGlow) {
+        try {
+          var gc = document.createElement('canvas'); gc.width = gc.height = 24;
+          var g2 = gc.getContext('2d');
+          var rg = g2.createRadialGradient(12, 12, 1, 12, 12, 12);
+          rg.addColorStop(0, 'rgba(255,206,92,0.50)'); rg.addColorStop(1, 'rgba(255,206,92,0)');
+          g2.fillStyle = rg; g2.fillRect(0, 0, 24, 24);
+          candleGlow = gc;
+        } catch (e) { candleGlow = null; }
+      }
       ctx.globalAlpha = pulse;
-      ctx.fillStyle = '#b28a2e';
       Object.keys(candles).forEach(function (k) {
         var parts = k.split(',');
-        ctx.beginPath(); ctx.arc(tileX(+parts[0]), tileY(+parts[1]), 3, 0, Math.PI * 2); ctx.fill();
+        var ccx = tileX(+parts[0]), ccy = tileY(+parts[1]);
+        if (candleGlow) ctx.drawImage(candleGlow, ccx - 12, ccy - 12);
+        ctx.fillStyle = '#b28a2e';
+        ctx.beginPath(); ctx.arc(ccx, ccy, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#ffe9a8';
+        ctx.beginPath(); ctx.arc(ccx, ccy - 0.5, 1.3, 0, Math.PI * 2); ctx.fill();
       });
       ctx.globalAlpha = 1;
       ctx.fillStyle = '#7fb3d5';
@@ -5477,12 +5598,27 @@
         var ax = 60 - archOff + ai * 340;
         ctx.beginPath(); ctx.moveTo(ax, DASH_FLOOR); ctx.lineTo(ax, 90);
         ctx.quadraticCurveTo(ax + 45, 30, ax + 90, 90); ctx.lineTo(ax + 90, DASH_FLOOR); ctx.stroke();
+        // A second, inner line so each arch reads as a moulded frame
+        // rather than a single wire (cosmetics pass).
+        ctx.save();
+        ctx.strokeStyle = 'rgba(138,109,59,0.16)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(ax + 11, DASH_FLOOR); ctx.lineTo(ax + 11, 97);
+        ctx.quadraticCurveTo(ax + 45, 44, ax + 79, 97); ctx.lineTo(ax + 79, DASH_FLOOR); ctx.stroke();
+        ctx.restore();
       }
       // Nave: floor and ceiling. A gold hairline caps the floor, so
       // the running surface reads as an edge, not a smudge.
       ctx.fillStyle = '#33261a'; ctx.fillRect(0, DASH_FLOOR, GAME_W, GAME_H - DASH_FLOOR);
       ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, DASH_FLOOR, GAME_W, 2);
-      ctx.fillStyle = '#6e1a26'; ctx.fillRect(0, 0, GAME_W, 14);
+      // Floorboards: faint seams drifting with the run, so the floor
+      // itself carries the sense of speed (cosmetics pass).
+      ctx.fillStyle = 'rgba(247,236,212,0.07)';
+      var tickOff = dist % 46;
+      for (var tx2 = -tickOff; tx2 < GAME_W; tx2 += 46) ctx.fillRect(tx2, DASH_FLOOR + 7, 2, GAME_H - DASH_FLOOR - 14);
+      // Ceiling beam: dark wood with a gold trim line, matching the
+      // floor, instead of the old flat burgundy band (cosmetics pass).
+      ctx.fillStyle = '#33261a'; ctx.fillRect(0, 0, GAME_W, 14);
+      ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, 14, GAME_W, 2);
       // Best-depth gold line
       if (!practice && bestDepth > 0) {
         var bx = screenX((bestDepth / 100) * DASH_COURSE);
@@ -5529,6 +5665,10 @@
         ctx.fillStyle = '#8a6d3b';
         ctx.fillRect(sx, DASH_FLOOR - p.h, p.w, p.h);
         ctx.fillStyle = '#33261a'; ctx.fillRect(sx, DASH_FLOOR - p.h, p.w, 6);
+        // A lit top rail and a shaded end panel, so a pew reads as
+        // joinery instead of a brown slab (cosmetics pass).
+        ctx.fillStyle = 'rgba(255,244,200,0.28)'; ctx.fillRect(sx, DASH_FLOOR - p.h, p.w, 2);
+        ctx.fillStyle = 'rgba(51,38,26,0.45)'; ctx.fillRect(sx + p.w - 5, DASH_FLOOR - p.h + 6, 3, p.h - 8);
       });
       // Cloud pads
       layout.clouds.forEach(function (c) {
@@ -6293,6 +6433,12 @@
       for (var mb = 0; mb < 8; mb += 2) ctx.fillRect(mb * 60, 26, 60, GAME_H - 26);
       ctx.fillStyle = 'rgba(20,30,10,0.05)';
       for (var mb2 = 1; mb2 < 8; mb2 += 2) ctx.fillRect(mb2 * 60, 26, 60, GAME_H - 26);
+      // Soft light patches across the lawn, so the green breathes
+      // instead of lying in flat bands (cosmetics pass).
+      ctx.fillStyle = 'rgba(255,255,230,0.045)';
+      [[70, 90, 64], [330, 130, 80], [180, 250, 70], [420, 290, 56]].forEach(function (lp) {
+        ctx.beginPath(); ctx.ellipse(lp[0], lp[1], lp[2], lp[2] * 0.55, 0, 0, Math.PI * 2); ctx.fill();
+      });
       ctx.fillStyle = '#efe3c2'; ctx.fillRect(0, 0, GAME_W, 26);
       ctx.fillStyle = '#2b1d12'; ctx.font = 'bold 12px Georgia'; ctx.textAlign = 'center';
       ctx.fillText(phase === 'wave' ? 'Wave ' + wave + ' is marching' : 'Place your towers, then begin wave ' + (wave + 1), GAME_W / 2, 17);
@@ -6330,6 +6476,12 @@
         ctx.fillStyle = occupied ? '#8aa05c' : 'rgba(247,236,212,0.35)';
         ctx.beginPath(); ctx.arc(pl[0], pl[1], 17, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(43,29,18,0.4)'; ctx.lineWidth = 1.5; ctx.stroke();
+        // A dashed inner ring, like a rope laid round the plot
+        // (cosmetics pass).
+        ctx.strokeStyle = 'rgba(43,29,18,0.22)'; ctx.lineWidth = 1;
+        ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.arc(pl[0], pl[1], 12.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.setLineDash([]);
       });
       if (selected >= 0 && towers[selected]) {
         var spl = DEF_PLOTS[towers[selected].plot];
@@ -6353,6 +6505,10 @@
       sins.forEach(function (s) {
         var d = DEF_SINS[s.type], p = posAt(s.dist);
         var r = s.type === 'imp' ? 8 : s.type === 'gluttony' ? 14 : 11;
+        // A soft shadow under each sin, grounding it on the lawn
+        // (cosmetics pass).
+        ctx.fillStyle = 'rgba(20,30,10,0.22)';
+        ctx.beginPath(); ctx.ellipse(p.x, p.y + r - 1, r * 0.9, 3.5, 0, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = d.color;
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
         // Hit flash: a struck sin blinks white for a beat, so every hit
@@ -6959,7 +7115,7 @@
       ledgerEntry('<b>Day 1:</b> The road begins. Walk it, mind the pack, and arrive before the feast \u2014 in good shape, if he can.');
       showDay();
     }
-    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One pilgrim, one long road: five stages from the village road to the shrine steps, and a feast day that will not wait for him. Each day, spend his energy walking, praying, and working the stage he is in, and buy bread where the road has a market. Each night he eats from the pack and sleeps rough or at an inn. Food, coins, faith and health all pull against each other, and the mountain pass in the fourth stage is where the road collects its debts. The road remembers, too: a kindness done early \u2014 a widow helped, a ferryman befriended, a stranger fed \u2014 has a way of walking back to meet him where help is dearest. At the end, the journey is graded whole: when he arrived, in what shape, how deep his faith ran, and how open his hand was. ' + gameMark('pilgrim') + '</p>' +
+    card.innerHTML = '<h3>The Pilgrim Path</h3><p>One pilgrim, one long road: five stages from the village road to the shrine steps, and a feast day that will not wait for him. Each day, spend his energy walking, praying, and working the stage he is in, and buy bread where the road has a market. Each night he eats from the pack and sleeps rough or at an inn. Food, coins, faith and health all pull against each other, and the mountain pass in the fourth stage is where the road collects its debts. The road remembers, too: a kindness done early \u2014 a widow helped, a ferryman befriended, a stranger fed \u2014 has a way of walking back to meet him where help is dearest. At the end, the journey is graded whole: when he arrived, in what shape, how deep his faith ran, and how open his hand was.</p><p class="best-line">' + gameMark('pilgrim') + '</p>' +
       diffPickerHtml('pilgrim', diff) +
       '<button type="button" class="big-btn press" id="pilgrim-start">Begin the road</button>' +
       kbdHint('Keyboard: Space or Enter begins the road \u00b7 1 to 3 chooses the day\u2019s work.');
@@ -7159,6 +7315,13 @@
       }
       // The line: the bearer first, gold with his flame, then the
       // followers in burgundy, each a touch smaller down the line.
+      // The bearer's candle throws a pool of light around him, and
+      // every follower carries a flame of his own (cosmetics pass).
+      if (line.length) {
+        var hx = line[0].x * PROC_CELL + PROC_CELL / 2, hy = line[0].y * PROC_CELL + PROC_CELL / 2;
+        ctx.beginPath(); ctx.arc(hx, hy, 17 + Math.sin(flick * 5) * 1.5, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,184,77,0.10)'; ctx.fill();
+      }
       for (var i = line.length - 1; i >= 0; i--) {
         var s = line[i], cx = s.x * PROC_CELL + PROC_CELL / 2, cy = s.y * PROC_CELL + PROC_CELL / 2;
         var r = i === 0 ? 8.5 : Math.max(4.5, 8 - i * 0.18);
@@ -7167,6 +7330,9 @@
         if (i === 0) {
           ctx.beginPath(); ctx.ellipse(cx, cy - 11, 2.2, 3.6 + Math.sin(flick * 9) * 0.6, 0, 0, Math.PI * 2);
           ctx.fillStyle = '#ffb84d'; ctx.fill();
+        } else {
+          ctx.beginPath(); ctx.ellipse(cx, cy - r - 2.2, 1.3, 2.2 + Math.sin(flick * 9 + i * 1.7) * 0.4, 0, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(255,184,77,0.9)'; ctx.fill();
         }
       }
       popups.forEach(function (p) {
@@ -7500,9 +7666,19 @@
       ctx.fillStyle = '#8a6f3c'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 9);
       ctx.fillStyle = '#d9b45a'; ctx.fillRect(paddle.x - paddle.w / 2, py, paddle.w, 3);
       if (state === 'playing' || state === 'ready') {
+        // A short trail of ghosts behind the ball, drawn from its own
+        // velocity, so its flight reads as motion (cosmetics pass).
+        var bgx = ball.x || paddle.x, bgy = ball.y || GAME_H - 34;
+        if (!ball.stuck && (ball.vx || ball.vy)) {
+          [[0.055, 0.10, 4.6], [0.11, 0.05, 3.4]].forEach(function (gh) {
+            ctx.globalAlpha = gh[1];
+            ctx.fillStyle = '#f7ecd4';
+            ctx.beginPath(); ctx.arc(bgx - ball.vx * gh[0], bgy - ball.vy * gh[0], gh[2], 0, Math.PI * 2); ctx.fill();
+          });
+          ctx.globalAlpha = 1;
+        }
         // A small halo of light around the ball, so it can be tracked
         // against the dark nave at speed.
-        var bgx = ball.x || paddle.x, bgy = ball.y || GAME_H - 34;
         var bGlow = ctx.createRadialGradient(bgx, bgy, 2, bgx, bgy, 15);
         bGlow.addColorStop(0, 'rgba(255,236,180,0.35)'); bGlow.addColorStop(1, 'rgba(255,236,180,0)');
         ctx.fillStyle = bGlow;
@@ -7708,6 +7884,17 @@
         var sx = (si * 173) % GAME_W, sy = (si * 89) % 120;
         ctx.fillRect(sx, sy, si % 3 === 0 ? 2 : 1, si % 3 === 0 ? 2 : 1);
       }
+      // A quiet moon in the top corner, with a soft halo (cosmetics
+      // pass): the guard keeps his watch by moonlight.
+      var moonGlow = ctx.createRadialGradient(GAME_W - 40, 30, 4, GAME_W - 40, 30, 26);
+      moonGlow.addColorStop(0, 'rgba(243,234,210,0.20)'); moonGlow.addColorStop(1, 'rgba(243,234,210,0)');
+      ctx.fillStyle = moonGlow;
+      ctx.beginPath(); ctx.arc(GAME_W - 40, 30, 26, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f3ead2';
+      ctx.beginPath(); ctx.arc(GAME_W - 40, 30, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(120,100,70,0.18)';
+      ctx.beginPath(); ctx.arc(GAME_W - 43, 27, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(GAME_W - 37, 33, 1.5, 0, Math.PI * 2); ctx.fill();
       // Ground.
       ctx.fillStyle = '#1d150d'; ctx.fillRect(0, 288, GAME_W, GAME_H - 288);
       ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, 288, GAME_W, 2);
@@ -7773,6 +7960,11 @@
       });
       // Embers, with their trails.
       embers.forEach(function (e) {
+        // A halo of heat around each ember (cosmetics pass).
+        var eGlow = ctx.createRadialGradient(e.x, e.y, 1, e.x, e.y, 11);
+        eGlow.addColorStop(0, 'rgba(255,150,50,0.30)'); eGlow.addColorStop(1, 'rgba(255,150,50,0)');
+        ctx.fillStyle = eGlow;
+        ctx.beginPath(); ctx.arc(e.x, e.y, 11, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(232,120,40,0.55)'; ctx.lineWidth = 2;
         ctx.beginPath(); ctx.moveTo(e.x - e.vx * 0.14, e.y - e.vy * 0.14); ctx.lineTo(e.x, e.y); ctx.stroke();
         ctx.fillStyle = '#e8762a';
