@@ -18,10 +18,10 @@ const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
 const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions } = require('./lib/trivia');
 const { currentSeason } = require('./lib/liturgical');
-// Arcade trivia game pools: 30 questions per difficulty (Easy, Medium,
-// Hard). Embedded on the games page as window.RMF_TRIVIA_ARCADE, the
-// same pattern as the homepage daily trivia.
-const TRIVIA_ARCADE_QUESTIONS = require('./lib/trivia-arcade');
+// (The arcade's old practice-trivia game was removed in the Dec 6, 2026
+// arcade overhaul: it had no shelf entry and could never be opened, yet
+// its question payload shipped on every /games load. The scored daily
+// round on the homepage is a separate feature and is untouched.)
 // Verse-of-the-day pool expansion: 218 more Old Testament verses and
 // 185 more New Testament verses and saint quotes, taking the pool from
 // 164 to 567 entries, so a daily visitor goes over a year without a
@@ -2044,7 +2044,20 @@ app.get('/api/search/suggest', async (req, res) => {
 // is collected or stored: the parish name, city, state and the score are
 // all that is kept. A player who never sets a home parish plays exactly
 // as before, and scores are never submitted.
-const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'cross', 'pastor', 'defence', 'pilgrim', 'procession', 'rose', 'ember', 'trivia'];
+const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'cross', 'pastor', 'defence', 'pilgrim', 'procession', 'rose', 'ember'];
+// Per-game plausible maximums (arcade overhaul, Dec 6, 2026): each cap is
+// roughly 2-3x a great real game in that title, derived from the game's
+// own scoring rules, so no honest score is ever rejected while a forged
+// one cannot convert straight into a full day's parish cap. Before this,
+// the single 100,000 bound let one forged POST bank the entire 5,000
+// daily allowance for a parish in games whose real ceiling is a few
+// hundred points. The endless games keep the daily cap as their binding
+// control; their maximums here are outer sanity bounds.
+const ARCADE_GAME_MAX = {
+  rungun: 3000, stack: 50000, maze: 60000, steeple: 1000, dash: 2000,
+  cross: 10000, pastor: 2500, defence: 10000, pilgrim: 2500,
+  procession: 8000, rose: 15000, ember: 15000,
+};
 function parishKey(parish, city, state) {
   return [parish, city, state].map((s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()).join('|');
 }
@@ -2124,8 +2137,23 @@ app.get('/api/parishes/search', async (req, res) => {
          AND (${matchParts.join(' AND ')})
        GROUP BY parish, city, state
        ORDER BY (${relParts.join(' + ')}) DESC, n DESC, parish ASC
-       LIMIT 20`, params);
-    res.json(rows);
+       LIMIT 40`, params);
+    // The directory carries a handful of parishes under two raw
+    // spellings (case variants like "St. Anthony Of Padua" / "St.
+    // Anthony of Padua"). They are one parish — the leaderboard key
+    // already merges them — so the picker shows one entry per parish:
+    // the most common spelling, with the priest counts combined.
+    const byKey = new Map();
+    for (const r of rows) {
+      const k = parishKey(r.parish, r.city, r.state);
+      const prev = byKey.get(k);
+      // First row per key wins the display spelling (rows arrive ranked
+      // by relevance, then priest count); later spellings only add
+      // their priests to the combined count.
+      if (!prev) byKey.set(k, { parish: r.parish, city: r.city, state: r.state, n: r.n });
+      else prev.n += r.n;
+    }
+    res.json([...byKey.values()].slice(0, 20));
   } catch (e) { res.json([]); }
 });
 // Top parishes for one game. ?parish=<key> also returns the caller's
@@ -2148,7 +2176,9 @@ app.get('/api/leaderboard/:game', async (req, res) => {
     if (key) {
       const { rows: yRows } = await pool.query(
         `SELECT parish, city, state, total_score, games_played, best_score,
-          (SELECT COUNT(*)::int + 1 FROM parish_scores WHERE game=$1 AND total_score > s.total_score) AS rank
+          (SELECT COUNT(*)::int + 1 FROM parish_scores WHERE game=$1
+             AND (total_score > s.total_score
+               OR (total_score = s.total_score AND games_played < s.games_played))) AS rank
          FROM parish_scores s WHERE game=$1 AND parish_key=$2`, [game, key]);
       if (yRows.length) yours = yRows[0];
     }
@@ -2180,8 +2210,13 @@ app.post('/api/leaderboard/score', async (req, res) => {
   const parish = String(req.body.parish || '').trim().slice(0, 120);
   const city = String(req.body.city || '').trim().slice(0, 80);
   const state = String(req.body.state || '').trim().slice(0, 80);
-  const score = Number(req.body.score);
-  if (!ARCADE_GAME_IDS.includes(game) || !parish || !Number.isInteger(score) || score <= 0 || score > 100000) {
+  // The score must arrive as an actual JSON number: a string "7" used
+  // to be coerced and accepted, which no honest client needs.
+  if (typeof req.body.score !== 'number') {
+    return res.status(400).json({ error: 'bad submission' });
+  }
+  const score = req.body.score;
+  if (!ARCADE_GAME_IDS.includes(game) || !parish || !Number.isInteger(score) || score <= 0 || score > (ARCADE_GAME_MAX[game] || 100000)) {
     return res.status(400).json({ error: 'bad submission' });
   }
   // F-11 (Iteration 2): the parish must exist in the directory — exact
@@ -2316,9 +2351,7 @@ app.post('/api/trivia/score', async (req, res) => {
 app.get('/games', async (req, res) => {
   // This page is just the games (Dec 1, 2026): the scored daily trivia
   // round moved back to the homepage at the owner's direction, because
-  // it sat in the way of the arcade here. The arcade's own trivia game
-  // is a separate practice pool (RMF_TRIVIA_ARCADE) and is not the
-  // daily round.
+  // it sat in the way of the arcade here.
   // The closing section is the games-to-directory cross link (growth
   // pass B, Dec 2, 2026): this page previously gave a games visitor
   // no path into the directory beyond the nav, even though games
@@ -2331,14 +2364,8 @@ app.get('/games', async (req, res) => {
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
   <section class="home-section">
-  <div class="section-head">
-  <p class="eyebrow">The arcade</p>
-  <h2>Twelve games for the Twelve Apostles</h2>
-  <p class="lede">Twelve games on the shelf, one for each of the Twelve, with a leaderboard for every game. No apostles were consulted on the scoring. The scored daily round lives on the home page.</p>
-  </div>
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
-  <script${cspNonceAttr()}>window.RMF_TRIVIA_ARCADE = ${JSON.stringify(TRIVIA_ARCADE_QUESTIONS).replace(/</g, '\\u003c')};</script>
   <script src="/arcade.js?v=${ARCADE_VERSION}"></script>
   <script${cspNonceAttr()}>(function () {
     // If the games shelf never renders (script blocked or failed), say so

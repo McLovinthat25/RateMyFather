@@ -82,20 +82,87 @@
   // one finished game; each game's start function clears it for the
   // next game.
   var parishSubmitted = {};
+
+  // ---- honours (local achievements) ----
+  // A modest, local-only set of honours: they live in this browser,
+  // need no account, and are never sent anywhere. Thresholds are the
+  // strong score bands from the December 2026 play-testing, so an
+  // honour means a genuinely strong game, not attendance.
+  var HONOURS_KEY = 'rmf-honours';
+  var HONOUR_STRONG = { rungun: 2000, stack: 10000, maze: 4000, steeple: 600, dash: 700, cross: 2000, pastor: 480, defence: 1400, pilgrim: 700, procession: 250, rose: 2500, ember: 3500 };
+  var HONOUR_GAME_NAMES = { procession: 'Candle Keeper', steeple: 'Master Builder', defence: 'Cathedral Defender', pilgrim: 'Pilgrim of the Road', rungun: 'Derby Day Hero', stack: 'Master Glazier', maze: 'Keeper of the Vigil', dash: 'Sanctuary Runner', cross: 'River Crosser', pastor: 'Faithful Shepherd', rose: 'Rose Glazier', ember: 'Ember Warden' };
+  function readHonours() {
+    try { var v = JSON.parse(storeGet(HONOURS_KEY) || 'null'); if (v && v.earned && v.finished) return v; } catch (e) {}
+    return { earned: {}, finished: [] };
+  }
+  function writeHonours(h) { try { storeSet(HONOURS_KEY, JSON.stringify(h)); } catch (e) {} }
+  // Called once per finished game (from submitParishScore, which every
+  // game calls exactly once at game over). Returns the names of any
+  // honours earned by this game.
+  function recordHonours(gameId, score) {
+    var h = readHonours();
+    var fresh = [];
+    function earn(id, name) { if (!h.earned[id]) { h.earned[id] = Date.now(); fresh.push(name); } }
+    if (h.finished.indexOf(gameId) < 0) h.finished.push(gameId);
+    earn('first-finish', 'First Finish');
+    if (score >= (HONOUR_STRONG[gameId] || Infinity)) earn('strong-' + gameId, HONOUR_GAME_NAMES[gameId] || 'Strong Game');
+    if (h.finished.length >= 12) earn('the-twelve', 'The Twelve — a finished game in all twelve');
+    writeHonours(h);
+    return fresh;
+  }
+  function honourSummary() {
+    var h = readHonours();
+    var names = [];
+    if (h.earned['first-finish']) names.push('First Finish');
+    Object.keys(HONOUR_GAME_NAMES).forEach(function (g) { if (h.earned['strong-' + g]) names.push(HONOUR_GAME_NAMES[g]); });
+    if (h.earned['the-twelve']) names.push('The Twelve');
+    return { names: names, finishedCount: h.finished.length };
+  }
+
+  // ---- parish note on the game-over screen ----
+  // Every game's game-over overlay carries a .parish-note slot. The
+  // submission result (and any new honour) is written into it, so the
+  // player learns on the screen they are looking at whether their
+  // score counted toward their parish, hit the daily cap, or was not
+  // sent at all — 12 of 13 submission sites used to fire and forget,
+  // so a capped or failed score looked exactly like a counted one.
+  var parishNotes = {};
+  function parishNoteSlot(gameId) { return '<p class="parish-note" data-game="' + gameId + '">' + (parishNotes[gameId] || '') + '</p>'; }
+  function setParishNote(gameId, html) {
+    parishNotes[gameId] = html;
+    var els = document.querySelectorAll('.parish-note[data-game="' + gameId + '"]');
+    for (var i = 0; i < els.length; i++) els[i].innerHTML = html;
+  }
   function submitParishScore(gameId, score, onResult) {
+    var fresh = recordHonours(gameId, score);
+    var honourLine = fresh.length ? ' New honour' + (fresh.length > 1 ? 's' : '') + ' earned: ' + fresh.map(esc).join(', ') + '.' : '';
     var hp = readHomeParish();
-    if (!hp || !hp.parish || !(score > 0)) return;
+    if (!hp || !hp.parish || !(score > 0)) {
+      setParishNote(gameId, esc(score > 0
+        ? 'That score counts toward your personal best, kept in this browser. Set a home parish on the arcade shelf and finished games count toward it on the parish leaderboard too.'
+        : 'Set a home parish on the arcade shelf and finished games count toward it on the parish leaderboard.') + honourLine);
+      return;
+    }
     if (parishSubmitted[gameId]) return;
     parishSubmitted[gameId] = true;
-    if (typeof fetch !== 'function') return;
+    if (typeof fetch !== 'function') { setParishNote(gameId, 'No connection, so nothing was sent — your personal best is saved in this browser.' + honourLine); return; }
     try {
       fetch('/api/leaderboard/score', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ game: gameId, parish: hp.parish, city: hp.city || '', state: hp.state || '', score: Math.round(score) }),
       }).then(function (r) { return r.json(); }).then(function (data) {
+        var line;
+        if (data && data.added > 0) line = '+' + Number(data.added).toLocaleString() + ' counted toward ' + homeParishLabel(hp) + ' today (' + Number(data.dailyTotal || data.added).toLocaleString() + ' of ' + Number(data.dailyCap || 5000).toLocaleString() + ').';
+        else if (data && data.capped) line = 'Today\u2019s parish limit for this game is already reached, so this score was not added — your personal best still counts.';
+        else line = 'This score was not added to your parish — your personal best still counts.';
+        setParishNote(gameId, esc(line) + honourLine);
         if (typeof onResult === 'function') { try { onResult(data); } catch (e) {} }
-      }).catch(function () {});
-    } catch (e) {}
+      }).catch(function () {
+        setParishNote(gameId, 'The parish score could not be sent — your personal best is saved in this browser.' + honourLine);
+      });
+    } catch (e) {
+      setParishNote(gameId, 'The parish score could not be sent — your personal best is saved in this browser.' + honourLine);
+    }
   }
 
   // Canvas point: converts a pointer event on a game canvas to canvas
@@ -106,9 +173,18 @@
   // a replacement.
   function canvasPoint(canvas, e) {
     var r = canvas.getBoundingClientRect();
+    // Logical game coordinates, NOT backing pixels (arcade overhaul,
+    // Dec 6, 2026). The stage backs the canvas at devicePixelRatio
+    // (up to 2x) for retina crispness, and this helper used to scale
+    // by canvas.width — the backing size — so on any DPR >= 2 screen
+    // (most phones, modern laptops) every pointer position arrived
+    // multiplied by the DPR: the Rose Window ledge sat at twice the
+    // pointer's x, the Blocks drag slid panes twice as far as the
+    // finger, Ember shots bloomed off-target. Every game consumes
+    // logical 480x320 coordinates; scale by the logical size instead.
     return {
-      x: (e.clientX - r.left) * (canvas.width / r.width),
-      y: (e.clientY - r.top) * (canvas.height / r.height),
+      x: (e.clientX - r.left) * (GAME_W / r.width),
+      y: (e.clientY - r.top) * (GAME_H / r.height),
     };
   }
 
@@ -129,6 +205,10 @@
   }
 
   // ---- shared stage ----
+  var stageTeardowns = [];
+  function drainStageTeardowns() {
+    while (stageTeardowns.length) { try { stageTeardowns.pop()(); } catch (e) {} }
+  }
   function createStage(parent, opts) {
     var stage = el('div', 'game-stage');
     var head = el('div', 'stage-head');
@@ -143,8 +223,8 @@
     // pre-scaled to match, so every game keeps drawing in the same
     // 480x320 space while its lines and text land on physical pixels
     // instead of smearing across them on a retina screen. Pointer
-    // math (canvasPoint) divides by the real backing size, so touch
-    // coordinates stay exact at any ratio.
+    // math (canvasPoint) converts into the logical 480x320 space, so
+    // touch coordinates stay exact at any ratio.
     var dpr = Math.min(2, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
     canvas.width = Math.round(GAME_W * dpr); canvas.height = Math.round(GAME_H * dpr);
     canvas.getContext('2d').scale(dpr, dpr);
@@ -178,6 +258,12 @@
       if (overlay.style.display !== 'none') fitOverlay();
     }
     window.addEventListener('resize', onResize);
+    // Teardown registry (arcade overhaul): the resize listener used to
+    // remove itself only if a LATER resize happened after the stage
+    // was detached, so listeners accumulated across game opens on a
+    // quiet screen. openGame/renderShelf now drain this registry
+    // explicitly whenever a stage is torn down.
+    stageTeardowns.push(function () { window.removeEventListener('resize', onResize); });
     var api = {
       stage: stage, canvas: canvas, ctx: canvas.getContext('2d'), overlay: overlay,
       hud: hud, banner: banner, actions: actions, pauseBtn: pauseBtn, _bannerT: null,
@@ -266,19 +352,6 @@
     return b;
   }
 
-  // Hold-state button: onDown while the finger is down, onUp on release.
-  // For charge/fire and for held movement keys.
-  function makeHoldButton(label, onDown, onUp, opts) {
-    var b = el('button', 'press touch-btn' + (opts && opts.wide ? ' wide' : '') + (opts && opts.cls ? ' ' + opts.cls : ''), label);
-    b.type = 'button';
-    b.addEventListener('pointerdown', function (e) { e.preventDefault(); b.classList.add('held'); onDown(); });
-    ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
-      b.addEventListener(ev, function (e) { e.preventDefault(); b.classList.remove('held'); onUp(); });
-    });
-    b.addEventListener('contextmenu', function (e) { e.preventDefault(); });
-    return b;
-  }
-
   // Touch control row, placed directly under the canvas (before the HUD).
   function makeTouchRow(api) {
     var row = el('div', 'touch-row');
@@ -337,6 +410,17 @@
     }
     return _hasKeyboard;
   }
+  // Reduced motion: the stylesheet already calms its animations under
+  // the preference; game code checks it for motion CSS cannot reach
+  // (the Dash cube's spin is the current user).
+  var _reducedMotion = null;
+  function reducedMotion() {
+    if (_reducedMotion === null) {
+      try { _reducedMotion = (typeof matchMedia === 'function') ? matchMedia('(prefers-reduced-motion: reduce)').matches : false; }
+      catch (e) { _reducedMotion = false; }
+    }
+    return _reducedMotion;
+  }
   // One line of instructions with a desktop version (keyboard + touch)
   // and a touch-only version. Phones and tablets see only the touch
   // controls; computers see the full line.
@@ -367,18 +451,18 @@
 
   // ---- game registry ----
   var ARCADE_GAMES = [
-    { id: 'rungun', title: 'The Parish Bowl', blurb: 'Father carries the ball for Your Parish against St Swithin\u2019s. Run or pass your way down the field.', verdict: 'Best for a quick kickabout.', how: 'Arrows or WASD to move, or touch and drag on the field. R runs, T throws, Space kicks off. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', howTouch: 'Touch and drag on the field to move. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', mount: mountBowl },
-    { id: 'stack', title: 'Stained-Glass Blocks', blurb: 'Fit the falling panes into the window before it fills up.', verdict: 'Best for puzzle lovers.', how: 'Left and right to move, Up to turn a pane, Down to drop it faster. On a phone, drag on the window to slide a pane, tap to turn it, or use the buttons below.', howTouch: 'Drag on the window to slide a pane, tap to turn it, or use the buttons below.', mount: mountStack },
-    { id: 'maze', title: 'Candle Maze', blurb: 'Light 110 candles to complete the vigil while four sins hunt you. Holy water turns the tables.', verdict: 'Best for steady nerves.', how: 'Arrows or WASD to steer, or swipe and drag on the field. Father walks on his own. Once per life, grace shields you from a catch.', howTouch: 'Swipe and drag on the field to steer. Father walks on his own. Once per life, grace shields you from a catch.', mount: mountMaze },
-    { id: 'steeple', title: 'Steeple Stack', blurb: 'Stack the stones into the tallest steeple. Mind the wind after stone fifteen.', verdict: 'Best for patient builders.', how: 'Tap or press Space to drop a stone on the tower. Once per run the buttress catches a clean miss.', howTouch: 'Tap to drop a stone on the tower. Once per run the buttress catches a clean miss.', mount: mountSteeple },
-    { id: 'dash', title: 'Sanctuary Dash', blurb: 'The golden cube never stops. Jump the thorns, ride the pews, and reach the sanctuary 9,200px down the nave.', verdict: 'Best for quick reflexes.', how: 'Space, Up, W, click or tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', howTouch: 'Tap to jump. Hold to keep hopping. Once per run, grace forgives a fall.', mount: mountDash },
-    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
-    { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
-    { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
-    { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'Walk the long road to the shrine before the feast day. Mind his food, his strength and his purse, and answer the road\u2019s choices as they come.', verdict: 'Best for a long walk.', how: 'Press 1 to 3 to choose each day\u2019s work, or click: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Space camps for the night. The road remembers what he did early, and the mountain pass is where it settles its accounts.', howTouch: 'Tap each day\u2019s work: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Camp or take an inn at night. The road remembers what he did early.', mount: mountPilgrim },
-    { id: 'procession', title: 'The Long Procession', blurb: 'Lead the candle-bearer through the dark nave and gather the candles. Every one lit adds a follower to the line, and the line itself is the danger.', verdict: 'Best for route planners.', how: 'Arrows or WASD to steer, or swipe the field. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows. Never cross your own line.', howTouch: 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. Never cross your own line.', mount: mountProcession },
-    { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
-    { id: 'ember', title: 'Ember Guard', blurb: 'Embers are drifting over the parish rooftops. Quench them with the fonts before the roofs catch.', verdict: 'Best for cool heads.', how: 'Click where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', howTouch: 'Tap where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', mount: mountEmber },
+    { id: 'rungun', title: 'The Parish Bowl', blurb: 'Father carries the ball for Your Parish against St Swithin\u2019s. Run or pass your way down the field.', verdict: 'Best for a quick kickabout.', tier: 'Easy', cat: 'action', how: 'Arrows or WASD to move, or touch and drag on the field. R runs, T throws, Space kicks off. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', howTouch: 'Touch and drag on the field to move. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', mount: mountBowl },
+    { id: 'stack', title: 'Stained-Glass Blocks', blurb: 'Fit the falling panes into the window before it fills up.', verdict: 'Best for puzzle lovers.', tier: 'Hard', cat: 'puzzle', how: 'Left and right to move, Up to turn a pane, Down to drop it faster. On a phone, drag on the window to slide a pane, tap to turn it, or use the buttons below.', howTouch: 'Drag on the window to slide a pane, tap to turn it, or use the buttons below.', mount: mountStack },
+    { id: 'maze', title: 'Candle Maze', blurb: 'Light 110 candles to complete the vigil while four sins hunt you. Holy water turns the tables.', verdict: 'Best for steady nerves.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to steer, or swipe and drag on the field. Father walks on his own. Once per life, grace shields you from a catch.', howTouch: 'Swipe and drag on the field to steer. Father walks on his own. Once per life, grace shields you from a catch.', mount: mountMaze },
+    { id: 'steeple', title: 'Steeple Stack', blurb: 'Stack the stones into the tallest steeple. Mind the wind after stone fifteen.', verdict: 'Best for patient builders.', tier: 'Medium', cat: 'puzzle', how: 'Tap or press Space to drop a stone on the tower. Once per run the buttress catches a clean miss.', howTouch: 'Tap to drop a stone on the tower. Once per run the buttress catches a clean miss.', mount: mountSteeple },
+    { id: 'dash', title: 'Sanctuary Dash', blurb: 'The golden cube never stops. Jump the thorns, ride the pews, and reach the sanctuary 9,200px down the nave.', verdict: 'Best for quick reflexes.', tier: 'Hard', cat: 'action', how: 'Space, Up, W, click or tap to jump — one press, one jump. In dove flight, hold to rise. Once per run, grace forgives a fall.', howTouch: 'Tap to jump — one tap, one jump. In dove flight, hold to rise. Once per run, grace forgives a fall.', mount: mountDash },
+    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
+    { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', tier: 'Easy', cat: 'strategy', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
+    { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', tier: 'Medium', cat: 'strategy', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
+    { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'Walk the long road to the shrine before the feast day. Mind his food, his strength and his purse, and answer the road\u2019s choices as they come.', verdict: 'Best for a long walk.', tier: 'Easy', cat: 'strategy', how: 'Press 1 to 3 to choose each day\u2019s work, or click: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Space camps for the night. The road remembers what he did early, and the mountain pass is where it settles its accounts.', howTouch: 'Tap each day\u2019s work: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Camp or take an inn at night. The road remembers what he did early.', mount: mountPilgrim },
+    { id: 'procession', title: 'The Long Procession', blurb: 'Lead the candle-bearer through the dark nave and gather the candles. Every one lit adds a follower to the line, and the line itself is the danger.', verdict: 'Best for route planners.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to steer, or swipe the field. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows. Never cross your own line.', howTouch: 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. Never cross your own line.', mount: mountProcession },
+    { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', tier: 'Medium', cat: 'puzzle', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
+    { id: 'ember', title: 'Ember Guard', blurb: 'Embers are drifting over the parish rooftops. Quench them with the fonts before the roofs catch.', verdict: 'Best for cool heads.', tier: 'Medium', cat: 'action', how: 'Click where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', howTouch: 'Tap where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', mount: mountEmber },
   ];
 
   // ---- arcade shelf ----
@@ -402,7 +486,7 @@
     panel.style.marginBottom = '14px';
     panel.appendChild(el('h3', '', 'Your home parish'));
     if (hp) {
-      var line = el('p', 'blurb', 'Playing for <strong>' + esc(homeParishLabel(hp)) + '</strong>. Your scores count toward your parish on the leaderboard below.');
+      var line = el('p', 'blurb', 'Playing for <strong>' + esc(homeParishLabel(hp)) + '</strong>. When you finish a game, its score and your parish\u2019s name, city and state are sent and added to your parish\u2019s public total on the leaderboard below — your individual scores are never shown. Each game can add up to 5,000 points a day. The choice lives only in this browser: no account, nothing else collected, and you can change or clear it any time.');
       panel.appendChild(line);
       var row = el('div', 'play-row');
       var change = el('button', 'press', 'Change'); change.type = 'button';
@@ -412,7 +496,7 @@
       row.appendChild(change); row.appendChild(clear);
       panel.appendChild(row);
     } else {
-      panel.appendChild(el('p', 'blurb', 'Optional: pick your home parish and your scores count toward it on the country leaderboard. Nothing is set until you pick one.'));
+      panel.appendChild(el('p', 'blurb', 'Optional: pick your home parish and your finished games count toward it on the country leaderboard. It is stored only in this browser, you can change or clear it any time, and the only things ever sent are the parish name, city, state and your score. Nothing is set until you pick one.'));
       showParishSearch(panel, false);
     }
     return panel;
@@ -467,23 +551,36 @@
   // Top parishes across the country, per game. The player's home parish
   // row is marked when it is on the board.
   var currentBoardGame = 'rungun';
-  var BOARD_GAME_LABELS = { rungun: 'Parish Bowl', stack: 'Blocks', maze: 'Candle Maze', steeple: 'Steeple Stack', dash: 'Sanctuary Dash', cross: 'Crossing', pastor: 'Parish Pastor', defence: 'Defence', pilgrim: 'Pilgrim', procession: 'Procession', rose: 'Rose Window', ember: 'Ember Guard', trivia: 'Trivia' };
   function leaderboardPanel() {
     var panel = el('div', 'game-card');
     panel.style.marginTop = '14px';
     panel.appendChild(el('h3', '', 'Parish leaderboard'));
-    panel.appendChild(el('p', 'blurb', 'Top parishes across the country, by game. Set a home parish above and your scores count toward it.'));
+    panel.appendChild(el('p', 'blurb', 'Top parishes across the country, by game. Set a home parish above and your scores count toward it. These are parish totals — your own best scores stay on the game cards above, and only yours.'));
     var chips = el('div', 'chip-row');
     chips.style.marginTop = '4px';
+    var list = el('div', 'board-list');
+    list.style.marginTop = '10px';
     ARCADE_GAMES.forEach(function (g) {
-      var chip = el('button', 'chip', BOARD_GAME_LABELS[g.id] || g.title); chip.type = 'button';
+      // Full game titles on every chip (arcade overhaul): shortened
+      // labels ("Crossing", "Pilgrim") made the board read as a
+      // different set of games from the shelf above it.
+      var chip = el('button', 'chip', g.title); chip.type = 'button';
       chip.setAttribute('aria-pressed', currentBoardGame === g.id ? 'true' : 'false');
-      chip.addEventListener('click', function () { currentBoardGame = g.id; renderShelf(); });
+      chip.addEventListener('click', function () {
+        if (currentBoardGame === g.id) return;
+        currentBoardGame = g.id;
+        // Refresh this panel only (arcade overhaul): switching games
+        // used to re-render the whole shelf, scrolling the player
+        // back to the top of the page and losing their place.
+        var all = chips.querySelectorAll('.chip');
+        ARCADE_GAMES.forEach(function (g2, i) { if (all[i]) all[i].setAttribute('aria-pressed', currentBoardGame === g2.id ? 'true' : 'false'); });
+        list.innerHTML = '';
+        list.appendChild(el('p', 'small', 'Loading the board…'));
+        loadBoard(list);
+      });
       chips.appendChild(chip);
     });
     panel.appendChild(chips);
-    var list = el('div', 'board-list');
-    list.style.marginTop = '10px';
     list.appendChild(el('p', 'small', 'Loading the board…'));
     panel.appendChild(list);
     loadBoard(list);
@@ -530,11 +627,22 @@
           ' — <strong>' + Number(y.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + y.games_played + ' game' + (y.games_played === 1 ? '' : 's') + ' · best ' + Number(y.best_score).toLocaleString() + '</span> <span class="small" style="color:#6e1a26;font-weight:700;">Your parish</span>';
         list.appendChild(yours);
       }
-    }).catch(function () { list.innerHTML = '<p class="small">The board did not load. Try again.</p>'; });
+    }).catch(function () {
+      list.innerHTML = '';
+      list.appendChild(el('p', 'small', 'The board did not load.'));
+      var retry = el('button', 'press', 'Try again'); retry.type = 'button';
+      retry.addEventListener('click', function () {
+        list.innerHTML = '';
+        list.appendChild(el('p', 'small', 'Loading the board…'));
+        loadBoard(list);
+      });
+      list.appendChild(retry);
+    });
   }
 
   function renderShelf() {
     if (currentCleanup) { currentCleanup(); currentCleanup = null; }
+    drainStageTeardowns();
     setChatVisible(true);
     window.scrollTo(0, 0);
     root.innerHTML = '';
@@ -555,35 +663,103 @@
       chip.addEventListener('click', function () { currentFilter = entry[0]; renderShelf(); });
       tools.appendChild(chip);
     });
-    var shelf = el('div', 'arcade-shelf');
-    ARCADE_GAMES.forEach(function (g) {
-      var best = readBest(g.id);
-      if (currentFilter === 'unplayed' && best > 0) return;
-      if (currentFilter === 'trophies' && best <= 0) return;
-      var card = el('article', 'game-card card-lift');
-      card.appendChild(el('h3', '', esc(g.title)));
-      card.appendChild(el('p', 'blurb', esc(g.blurb)));
-      // Play sits right under the blurb, before the verdict/how-to paragraph,
-      // so it is reachable on a phone without scrolling past a long paragraph.
-      var row = el('div', 'play-row');
-      row.appendChild(el('span', 'best', gameMark(g.id)));
-      // The card names the difficulty the game will open at, so every
-      // card carries the same three facts: name, description, level.
-      row.appendChild(el('span', 'diff-tag', DIFF_LABEL[readDiff(g.id)]));
-      var play = el('button', 'press', 'Play'); play.type = 'button';
-      play.addEventListener('click', function () { openGame(g.id); });
-      row.appendChild(play);
-      card.appendChild(row);
-      card.appendChild(el('p', 'meta', '<strong>' + esc(g.verdict) + '</strong> ' + esc(hasKeyboard() ? g.how : (g.howTouch || g.how))));
-      shelf.appendChild(card);
-    });
-    if (!shelf.children.length) {
-      shelf.appendChild(el('p', 'small', currentFilter === 'trophies' ? 'No trophies yet. Play a game to earn your first best score.' : 'You have played them all.'));
-    }
     root.appendChild(head); root.appendChild(tools);
     root.appendChild(homeParishPanel());
-    root.appendChild(shelf);
+    if (currentFilter === 'all') root.appendChild(todayGameCard());
+    // The shelf is grouped by kind (arcade overhaul, Dec 6, 2026):
+    // action, puzzles and precision, strategy and management. The
+    // filters still apply inside each group, and a group with nothing
+    // to show under the current filter hides its heading too.
+    var ARCADE_CATS = [
+      ['action', 'Arcade action'],
+      ['puzzle', 'Puzzles and precision'],
+      ['strategy', 'Strategy and management'],
+    ];
+    var anyShown = false;
+    ARCADE_CATS.forEach(function (catDef) {
+      var shelf = el('div', 'arcade-shelf');
+      ARCADE_GAMES.forEach(function (g) {
+        if (g.cat !== catDef[0]) return;
+        var best = readBest(g.id);
+        if (currentFilter === 'unplayed' && best > 0) return;
+        if (currentFilter === 'trophies' && best <= 0) return;
+        anyShown = true;
+        var card = el('article', 'game-card card-lift');
+        card.appendChild(el('h3', '', esc(g.title)));
+        card.appendChild(el('p', 'blurb', esc(g.blurb)));
+        // Play sits right under the blurb, before the verdict/how-to paragraph,
+        // so it is reachable on a phone without scrolling past a long paragraph.
+        var row = el('div', 'play-row');
+        row.appendChild(el('span', 'best', gameMark(g.id)));
+        // The tag names the game's own difficulty, measured in
+        // play-testing (arcade overhaul) — it used to echo the
+        // player's saved setting, which defaults to Medium for
+        // everyone and so labelled all twelve games the same. The
+        // player's own Easy/Medium/Hard choice still lives on each
+        // game's start screen.
+        row.appendChild(el('span', 'diff-tag', g.tier));
+        var play = el('button', 'press', 'Play'); play.type = 'button';
+        play.addEventListener('click', function () { openGame(g.id); });
+        row.appendChild(play);
+        card.appendChild(row);
+        card.appendChild(el('p', 'meta', '<strong>' + esc(g.verdict) + '</strong> ' + esc(hasKeyboard() ? g.how : (g.howTouch || g.how))));
+        shelf.appendChild(card);
+      });
+      if (shelf.children.length) {
+        root.appendChild(el('h3', 'arcade-cat-head', catDef[1]));
+        root.appendChild(shelf);
+      }
+    });
+    if (!anyShown) {
+      root.appendChild(el('p', 'small', currentFilter === 'trophies' ? 'No trophies yet. Play a game to earn your first best score.' : 'You have played them all.'));
+    }
+    if (currentFilter === 'all') root.appendChild(honoursPanel());
     root.appendChild(leaderboardPanel());
+  }
+
+  // Today's game: a daily rotation through all twelve, chosen by the
+  // Eastern date so everyone sees the same game on the same day. It is
+  // a rotation, not an endorsement — the card says "Today's game" and
+  // nothing stronger.
+  function gameOfTheDay() {
+    var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+    var o = {};
+    parts.forEach(function (p) { o[p.type] = p.value; });
+    var dayNum = Math.floor(Date.UTC(+o.year, +o.month - 1, +o.day) / 86400000);
+    return ARCADE_GAMES[((dayNum % ARCADE_GAMES.length) + ARCADE_GAMES.length) % ARCADE_GAMES.length];
+  }
+  function todayGameCard() {
+    var g = gameOfTheDay();
+    var card = el('div', 'game-card today-game');
+    card.style.marginBottom = '14px';
+    card.appendChild(el('h3', '', 'Today\u2019s game: ' + esc(g.title)));
+    card.appendChild(el('p', 'blurb', esc(g.blurb)));
+    var row = el('div', 'play-row');
+    row.appendChild(el('span', 'best', gameMark(g.id)));
+    row.appendChild(el('span', 'diff-tag', g.tier));
+    var play = el('button', 'press', 'Play'); play.type = 'button';
+    play.addEventListener('click', function () { openGame(g.id); });
+    row.appendChild(play);
+    card.appendChild(row);
+    return card;
+  }
+  // Honours: the local achievement shelf. Earned honours are named;
+  // the road to the rest is stated plainly (a strong score in a game,
+  // from the play-tested bands, or a finish in all twelve).
+  function honoursPanel() {
+    var sum = honourSummary();
+    var panel = el('div', 'game-card honours-panel');
+    panel.style.marginTop = '14px';
+    panel.appendChild(el('h3', '', 'Your honours'));
+    if (!sum.names.length) {
+      panel.appendChild(el('p', 'blurb', 'None yet. Finish any game for your first honour; a strong score in a game earns its own, and a finish in all twelve earns The Twelve. Honours live only in this browser — no account, nothing sent anywhere.'));
+    } else {
+      var row = el('div', 'chip-row');
+      sum.names.forEach(function (n) { row.appendChild(el('span', 'chip honour-chip', esc(n))); });
+      panel.appendChild(row);
+      panel.appendChild(el('p', 'blurb', 'Finished games: ' + sum.finishedCount + ' of 12. Honours live only in this browser — no account, nothing sent anywhere.'));
+    }
+    return panel;
   }
 
   function openGame(id) {
@@ -591,6 +767,7 @@
     ARCADE_GAMES.forEach(function (g) { if (g.id === id) def = g; });
     if (!def) return;
     if (currentCleanup) { currentCleanup(); currentCleanup = null; }
+    drainStageTeardowns();
     root.innerHTML = '';
     currentCleanup = def.mount(root, function () { renderShelf(); }) || null;
     setChatVisible(false);
@@ -831,9 +1008,18 @@
     var paused = false;
     var quarter = 1, clock = RUNGUN_QUARTER_SECONDS;
     var score = 0, best = readBest('rungun'), tds = 0, oppTds = 0, totalYards = 0;
-    var bestPlay = 0, drivePlays = 0; // best single-play gain; plays in the current drive
+    var bestPlay = 0, drivePlays = 0; // best single-play gain (or best scoring drive, flagged); plays in the current drive
+    var bestPlayWasDrive = false;
     var h1Runs = 0, h1Passes = 0, adjMode = null; // first-half tendency and St Swithin's half-time answer to it (Dec 2026)
     var driveYards = 0, qTurnover = false, qScored = false; // yards in the current drive; whether this quarter ended in a turnover or a score, for the opponent's field position
+    var driveFirstDowns = 0; // first downs this drive: sustained drives
+    // meet fresh legs faster (see the wave trigger in tick).
+    var drivePI = 0; // pass-interference awards this drive: the penalty
+    // is fair once (it protects an honest receiver), but unlimited it
+    // was farmable — steer into a lane-holding lineman before the catch
+    // for +10 yards, an automatic first down and the +10 bonus, every
+    // play. Once per drive; a second pre-catch tackle in the same drive
+    // is booked as a plain tackle at the spot (arcade overhaul).
     var down = 1, seriesStart = 80, seriesGain = 0; // four downs, ten yards for a first
     var px = GAME_W / 2, py = RUNGUN_START_Y;
     var camY = RUNGUN_WORLD_H - GAME_H; // camera: follows the runner down the world
@@ -1034,6 +1220,7 @@
         d.breakDelay = rand(0, 0.05);
         d.heading = Math.atan2(py - d.y, px - d.x);
         d.lane = d.x; // assigned lane: the defender's zone to hold on a pass
+        d.waveMan = bracket === 'wave'; // fresh legs: named in tackle feedback
         defenders.push(d);
       }
     }
@@ -1271,10 +1458,13 @@
       flags = flags || {};
       gained = Math.max(0, Math.round(gained));
       score += gained;
-      // Best single play, in yards (a touchdown counts its yardage, not
-      // the bonus), and the drive's play count, for the full-time summary.
+      // Best single play, in yards, and the drive's play count, for the
+      // full-time summary. A touchdown counts the whole scoring drive:
+      // it used to count only the final play's yards to go, so an
+      // eight-touchdown game could report "Best play: +11 yards".
       var playYards = flags.touchdown ? playStartYards : gained;
-      if (playYards > bestPlay) bestPlay = playYards;
+      var bestPlayYards = flags.touchdown ? driveYards + playStartYards : gained;
+      if (bestPlayYards > bestPlay) { bestPlay = bestPlayYards; bestPlayWasDrive = !!flags.touchdown; }
       totalYards += playYards; // true yards gained, for the summaries (the score also carries bonuses)
       drivePlays += 1;
       // Floating "+N yards" above the runner when the play ends, so the
@@ -1287,7 +1477,7 @@
         tds += 1;
         py = RUNGUN_START_Y; px = GAME_W / 2;
         down = 1; seriesStart = 80; seriesGain = 0;
-        drivePlays = 0; driveYards = 0; qScored = true;
+        drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0; qScored = true;
       } else if (flags.incomplete) {
         py = playStartPy;
         down += 1;
@@ -1296,7 +1486,7 @@
           turnoverOnDowns = true;
           py = RUNGUN_START_Y; px = GAME_W / 2;
           down = 1; seriesStart = 80; seriesGain = 0;
-          drivePlays = 0; driveYards = 0; qTurnover = true;
+          drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0; qTurnover = true;
         }
       } else {
         seriesGain += gained;
@@ -1305,6 +1495,7 @@
           // A first down pays +10: a sustained drive is worth more than
           // the same yards scattered across turnovers. Pass interference
           // is an automatic first down, whatever the yardage.
+          driveFirstDowns += 1;
           score += 10;
           note = flags.pi ? ' Automatic first down!' : ' First down! +10';
           down = 1; seriesStart = yardsToGo(); seriesGain = 0;
@@ -1315,7 +1506,7 @@
             turnoverOnDowns = true;
             py = RUNGUN_START_Y; px = GAME_W / 2;
             down = 1; seriesStart = 80; seriesGain = 0;
-            drivePlays = 0; driveYards = 0; qTurnover = true;
+            drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0; qTurnover = true;
           }
         }
       }
@@ -1365,7 +1556,7 @@
       quarter += 1; clock = RUNGUN_QUARTER_SECONDS; timeGoneShown = false;
       py = RUNGUN_START_Y; px = GAME_W / 2;
       down = 1; seriesStart = 80; seriesGain = 0;
-      drivePlays = 0; driveYards = 0;
+      drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0;
       var matchLine = 'Match ' + (tds * 7) + '–' + (oppTds * 7) + '.';
       var oppLine = oppScored
         ? 'St Swithin\u2019s drove down and scored.'
@@ -1393,8 +1584,8 @@
         coachLine = 'Monsignor Coach: Second half — St Swithin\u2019s have tightened up. Your ball.';
         api.showOverlay(bowlCard('Half time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
           '<p style="margin:0 0 4px;font-size:15px;">' + oppLine + ' ' + matchLine + '</p>' +
-          '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + halfYards + ' yards gained · ' + score + ' points.</p>' +
-          (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">Best play: +' + bestPlay + ' yards.</p>' : '') +
+          '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + halfYards + ' yards gained · ' + score + ' game points.</p>' +
+          (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
           '<p style="margin:0 0 16px;font-size:14px;line-height:1.45;">Second half: St Swithin\u2019s have made their adjustments. ' + adjText + '</p>',
           bowlBtn('bowl-second-half', 'Second half') + keyHint('Keyboard: Space or Enter starts the second half.')));
         var sh = document.getElementById('bowl-second-half');
@@ -1414,9 +1605,9 @@
       best = finalBest;
       var yardsGained = totalYards;
       api.showOverlay(bowlCard('Full time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
-        '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + yardsGained + ' yards gained · ' + score + ' points.</p>' +
-        (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">Best play: +' + bestPlay + ' yards.</p>' : '') +
-        '<p style="margin:0 0 16px;font-size:14px;">Best: ' + finalBest + '</p>',
+        '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + yardsGained + ' yards gained · ' + score + ' game points.</p>' +
+        (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
+        '<p style="margin:0 0 16px;font-size:14px;">Best: ' + finalBest + '</p>' + parishNoteSlot('rungun'),
         '<button type="button" class="big-btn press" id="bowl-again" style="background:' + BOWL_BURGUNDY + ';color:' + BOWL_PARCHMENT + ';letter-spacing:.14em;text-transform:uppercase;">Play again</button>' +
         '<button type="button" class="linklike" id="bowl-back">Back to arcade</button>' +
         keyHint('Keyboard: Space or Enter plays again.')));
@@ -1429,7 +1620,7 @@
     function resetGame() {
       parishSubmitted['rungun'] = false;
       quarter = 1; clock = RUNGUN_QUARTER_SECONDS; score = 0; tds = 0; oppTds = 0; totalYards = 0;
-      bestPlay = 0; drivePlays = 0; driveYards = 0; popYards = 0; popT = 0;
+      bestPlay = 0; bestPlayWasDrive = false; drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0; popYards = 0; popT = 0;
       h1Runs = 0; h1Passes = 0; adjMode = null;
       qTurnover = false; qScored = false;
       px = GAME_W / 2; py = RUNGUN_START_Y; timeGoneShown = false;
@@ -1543,7 +1734,7 @@
         '<span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase">' + yardsToGo() + ' to go</span>' +
         (state === 'pass' && !caught && passRoute ? '<span style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">' + passRoute.kind + ' ' + passRoute.dir + ' · ' + passRoute.yards + ' yds</span>' : '') +
         (state === 'pass' && !caught && !reachedX ? '<span style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:' + (passTimeLeft <= 1 ? '#ff8a7a' : BOWL_GOLD_BRIGHT) + '">Catch ' + Math.max(0, passTimeLeft).toFixed(1) + 's</span>' : '') +
-        '<span style="margin-left:auto;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase">' + esc(parishName) + ' <b style="font-size:22px;color:' + BOWL_GOLD_BRIGHT + '">' + score + '</b></span>' +
+        '<span style="margin-left:auto;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase">' + esc(parishName) + ' <b style="font-size:22px;color:' + BOWL_GOLD_BRIGHT + '">' + score + '</b> <span style="font-size:10px;color:' + BOWL_GOLD_PALE + '">game points</span></span>' +
         '<span style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">Match ' + (tds * 7) + '–' + (oppTds * 7) + '</span>' +
         (diff !== 'medium' ? '<span style="font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">' + DIFF_LABEL[diff] + '</span>' : '') +
         '<span style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">Best ' + best + '</span>' +
@@ -1692,13 +1883,23 @@
         d.y += Math.sin(d.heading) * sp * dt;
       });
     }
+    var lastTackler = null; // who made the tackle, for the result line
     function checkTackle() {
       for (var i = 0; i < defenders.length; i++) {
         var d = defenders[i];
         if (d.blockedT > 0) continue; // tied up: cannot tackle
-        if (Math.hypot(d.x - px, d.y - py) < BOWL_TACKLE_RADIUS) return true;
+        if (Math.hypot(d.x - px, d.y - py) < BOWL_TACKLE_RADIUS) { lastTackler = d; return true; }
       }
       return false;
+    }
+    // Why the play ended, in one clause — run plays get the same
+    // teaching the pass game already had (its three distinct
+    // incomplete messages), so run play-calling improves with play.
+    function tackleCause(caughtIt) {
+      if (caughtIt) return ' The coverage was with him all the way.';
+      if (lastTackler && lastTackler.waveMan) return ' The fresh legs got you.';
+      if (yardsToGo() <= 20) return ' The line held inside the 20.';
+      return ' The lane closed before you could turn it up.';
     }
     function moveBlockers(dt) {
       // Blockers run at their assigned defender and tie him up on contact.
@@ -1760,7 +1961,14 @@
         // once the runner has the ball — no reinforcements dropping on the
         // receiver while a pass is in the air.
         waveT += dt;
-        if (state === 'run' && (waveT >= waveSecs || (yardsAtWave - yardsToGo()) >= 12)) {
+        // The wave answers sustained success, not just time (arcade
+        // overhaul, Dec 6, 2026): the yard trigger tightened 12 -> 9,
+        // and once a drive has strung together 3+ first downs the
+        // fresh legs arrive at least every ~2.4s. Baseline testing had
+        // a blind run-only driver scoring drive after drive because a
+        // converting runner never met fresh legs fast enough.
+        var waveSecsNow = driveFirstDowns >= 3 ? Math.min(waveSecs, 2.4) : waveSecs;
+        if (state === 'run' && (waveT >= waveSecsNow || (yardsAtWave - yardsToGo()) >= 9)) {
           waveT = 0; yardsAtWave = yardsToGo();
           // Wave reinforcements (Nov 10, Mikey: the second line always
           // came in at the same spot, always the same two men): the count
@@ -1831,7 +2039,7 @@
           return;
         }
         if (checkTackle()) {
-          if (state === 'pass' && !caught) {
+          if (state === 'pass' && !caught && drivePI === 0) {
             // Pass interference (Nov 10, Mikey: the defence may not tackle
             // the receiver before the catch). The offence is awarded yards
             // and the drive continues — a few free yards and a first down,
@@ -1843,13 +2051,14 @@
             if (playStartYards > 1) piGained = Math.min(piGained, playStartYards - 1);
             else piGained = 0;
             py = clamp(playStartPy - piGained * PX_PER_YARD, RUNGUN_END_Y, RUNGUN_START_Y);
+            drivePI += 1;
             api.showBanner('Pass interference! +' + piGained + ' yards', 2000);
             endPlay(piGained, 'Pass interference!', '+' + piGained + ' yards — the defence tackled the receiver before the catch.', { pi: true });
           } else {
             var spotYards = Math.max(1, yardsToGo() - (caught ? RUNGUN_PASS_BONUS_YARDS : 0));
             var g = Math.max(0, playStartYards - spotYards);
             py = RUNGUN_END_Y + spotYards * PX_PER_YARD;
-            endPlay(g, caught ? 'Caught!' : 'Tackled.', '+' + g + ' yards.', {});
+            endPlay(g, caught ? 'Caught!' : 'Tackled.', '+' + g + ' yards.' + tackleCause(caught), {});
           }
           return;
         }
@@ -2194,7 +2403,11 @@
     S: [[0, 1, 1], [1, 1, 0]], Z: [[1, 1, 0], [0, 1, 1]],
     J: [[1, 0, 0], [1, 1, 1]], L: [[0, 0, 1], [1, 1, 1]],
   };
-  var STACK_COLORS = { I: '#3a6ea5', O: '#b28a2e', T: '#5b2a4a', S: '#2e5e4e', Z: '#b8452a', J: '#2f7f8f', L: '#8a6d3b' };
+  // J pushed toward cyan and S toward a brighter green (arcade
+  // overhaul, Dec 6, 2026): I (blue), J (teal) and S (dark green) sat
+  // close in hue and value, and at 15px cells in peripheral vision
+  // they were the three easiest panes to confuse.
+  var STACK_COLORS = { I: '#3a6ea5', O: '#b28a2e', T: '#5b2a4a', S: '#3f9e57', Z: '#b8452a', J: '#35a3b8', L: '#8a6d3b' };
   var STACK_POINTS = [0, 100, 300, 500, 800];
   function mountStack(parent, onBack) {
     var api = createStage(parent, { title: 'Stained-Glass Blocks', onBack: onBack });
@@ -2274,15 +2487,15 @@
       if (cleared) {
         var oldLevel = level;
         combo += 1;
-        // Back-to-back Tetrises (Dec 2026): a four-line clear pays half
-        // again when the last clear before it was also a Tetris, with
+        // Back-to-back full windows (Dec 2026): a four-line clear pays half
+        // again when the last clear before it was also a full window, with
         // only non-clearing panes in between. It gives the strong player
         // a reason to build for the big clear instead of skimming
         // singles, and it costs the casual player nothing.
-        var isTetris = cleared === 4;
+        var isFullWindow = cleared === 4;
         var linePts = STACK_POINTS[cleared] * level;
-        var b2bBonus = (isTetris && b2b) ? Math.round(linePts * 0.5) : 0;
-        if (isTetris) b2b = true; else b2b = false;
+        var b2bBonus = (isFullWindow && b2b) ? Math.round(linePts * 0.5) : 0;
+        if (isFullWindow) b2b = true; else b2b = false;
         score += linePts + b2bBonus;
         if (combo > 1) score += (combo - 1) * 50 * level;
         lines += cleared;
@@ -2290,8 +2503,11 @@
         // Say what happened: a clear used to vanish silently. The banner
         // names the clear and its points, and a level rise gets its own
         // callout so the quickening pace is never a surprise.
-        var clearName = ['', 'Single', 'Double', 'Triple', 'Tetris'][cleared];
-        api.showBanner(clearName + '! +' + (linePts + b2bBonus + (combo > 1 ? (combo - 1) * 50 * oldLevel : 0)) + (b2bBonus ? ' \u00b7 Back-to-back!' : (isTetris ? ' \u00b7 Back-to-back armed' : '')) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
+        var clearName = ['', 'Single', 'Double', 'Triple', 'Full window'][cleared];
+        // The banner must quote the same level the score code used:
+        // it used to price the combo at oldLevel while the score
+        // credited the new one, under-reporting on a level-up clear.
+        api.showBanner(clearName + '! +' + (linePts + b2bBonus + (combo > 1 ? (combo - 1) * 50 * level : 0)) + (b2bBonus ? ' \u00b7 Back-to-back!' : (isFullWindow ? ' \u00b7 Back-to-back armed' : '')) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
         if (level > oldLevel) { var runAtClear = stackRun; setTimeout(function () { if (runAtClear === stackRun && state === 'playing') api.showBanner('Level ' + level + ' — the panes fall faster', 1500); }, 1300); }
         updateHud();
         // The cleared rows flash amber-gold for a beat before they
@@ -2319,7 +2535,7 @@
       state = 'over';
       var fb = writeBest('stack', score); best = fb;
       submitParishScore('stack', score);
-      api.showOverlay('<h3>The window is full</h3><p>Score: ' + score + ' &middot; Lines: ' + lines + '<br>Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>The window is full</h3><p>Score: ' + score + ' &middot; Lines: ' + lines + '<br>Best: ' + fb + '</p>' + parishNoteSlot('stack') +
         '<button type="button" class="big-btn press" id="stack-again">Play again</button>' +
         kbdHint('Keyboard: Space or Enter plays again.') +
         '<button type="button" class="linklike" id="stack-back">Back to arcade</button>');
@@ -2478,12 +2694,16 @@
       // over instead of being thrown away each step.
       if (collides(cur.shape, cur.x, cur.y + 1)) {
         lockT += dt;
-        if (lockT >= LOCK_DELAY) lock();
+        if (lockT >= lockDelayNow()) lock();
         return;
       }
       lockT = 0; lockResets = 0;
       dropT += dt;
-      var interval = Math.max(0.08, dropBase - (level - 1) * dropStep);
+      // The ramp used to flatten at level ~12, when the interval hit
+      // its 0.08 floor and nothing else changed: the floor is lower
+      // now (0.05) and the lock delay also tightens past level 10
+      // (see lockDelayNow), so strong players get a real endgame.
+      var interval = Math.max(0.05, dropBase - (level - 1) * dropStep);
       if (dropT >= interval) {
         dropT -= interval;
         cur.y++;
@@ -2503,11 +2723,20 @@
     // A nudge or turn restarts the lock wait (capped), so a grounded pane
     // can be worked into place instead of locking mid-adjustment.
     function bumpLock() { if (lockT > 0 && lockResets < MAX_LOCK_RESETS) { lockT = 0; lockResets++; } }
+    // The lock delay in force: 0.45s early, tightening by 0.02s per
+    // level past 10 down to a 0.30s floor, so the endgame keeps asking
+    // for quicker decisions instead of plateauing.
+    function lockDelayNow() { return Math.max(0.30, LOCK_DELAY - Math.max(0, level - 10) * 0.02); }
     function moveLeft() { if (state === 'playing' && !paused && cur && !collides(cur.shape, cur.x - 1, cur.y)) { cur.x--; bumpLock(); } }
     function moveRight() { if (state === 'playing' && !paused && cur && !collides(cur.shape, cur.x + 1, cur.y)) { cur.x++; bumpLock(); } }
     function rotateCur() {
       if (state !== 'playing' || paused || !cur) return;
       var r = rotate(cur.shape);
+      // The square pane's rotation is a no-op: it used to still spend a
+      // lock-delay reset, so spinning it was free thinking time. A
+      // rotation that changes nothing now changes nothing at all.
+      var same = r.length === cur.shape.length && r.every(function (row, ri) { return row.every(function (v, ci) { return v === cur.shape[ri][ci]; }); });
+      if (same) return;
       // Wall kicks: a turn against the wall or a stack tries a nudge left,
       // right, then further out, then up a row, before refusing — so turning
       // never silently does nothing when there is room beside or above the pane.
@@ -2516,7 +2745,15 @@
         if (!collides(r, cur.x + kicks[i][0], cur.y + kicks[i][1])) { cur.x += kicks[i][0]; cur.y += kicks[i][1]; cur.shape = r; bumpLock(); return; }
       }
     }
-    function softDrop() { if (state !== 'playing' || paused || !cur) return; if (!collides(cur.shape, cur.x, cur.y + 1)) { cur.y++; score += 1; updateHud(); } else lock(); }
+    function softDrop() {
+      if (state !== 'playing' || paused || !cur) return;
+      if (!collides(cur.shape, cur.x, cur.y + 1)) { cur.y++; score += 1; updateHud(); }
+      // Grounded: soft drop used to lock instantly, bypassing the lock
+      // delay the game advertises — a player tapping Down to descend
+      // fast got a surprise lock on touchdown. Now it advances the
+      // lock timer instead, so the delay is a promise, not a trap.
+      else { lockT += 0.2; if (lockT >= lockDelayNow()) lock(); }
+    }
     function slam() { if (state !== 'playing' || paused || !cur) return; var y0 = cur.y; while (!collides(cur.shape, cur.x, cur.y + 1)) cur.y++; score += (cur.y - y0) * 2; lock(); }
     document.addEventListener('keydown', onKey);
     // Keyboard play for the whole loop: Space or Enter starts and plays
@@ -2579,7 +2816,7 @@
     touchRow.appendChild(makeTouchButton('Hold', holdCur, { repeat: false }));
     touchRow.appendChild(makeTouchButton('Slam', slam, { repeat: false, wide: true }));
     api.actions.appendChild(el('p', 'game-note', gameNote('Space or Enter starts and plays again. Left and right to move, Up to turn, Down to drop faster, Space to slam it down, C to hold a pane for later. On touch, drag on the window to slide a pane, tap to turn it, or use the buttons below.', 'Drag on the window to slide a pane, tap to turn it, or use the buttons below.')));
-    api.showOverlay('<h3>Stained-Glass Blocks</h3><p>Fit the falling panes into the window. Complete rows to clear them. Clear four at once — a Tetris — and the next Tetris with no smaller clear in between pays half again: back-to-back. ' + gameMark('stack') + '</p>' +
+    api.showOverlay('<h3>Stained-Glass Blocks</h3><p>Fit the falling panes into the window. Complete rows to clear them. Clear four rows at once — a full window — and the next full window with no smaller clear in between pays half again: back-to-back. ' + gameMark('stack') + '</p>' +
       diffPickerHtml('stack', diff) +
       '<button type="button" class="big-btn press" id="stack-start">Start stacking</button>' +
       kbdHint('Keyboard: Space or Enter starts stacking.'));
@@ -2620,13 +2857,17 @@
     var lastPerfectBonus = 0; // points the last perfect drop paid, for the flash text
     var steepleButtressUsed = false; // the one buttress save per run (feature, flagged)
     var debris = []; // trimmed slivers, falling away after a cut drop
-    // Perfect means essentially nothing was trimmed: at most PERFECT_TOL px
-    // of the moving stone may hang over the tower edge. The stone moves
-    // ~2-3px per frame at full swing, so 2px is less than one frame of
-    // travel — a drop timed to within a frame of square. Any real sliver
-    // (3px or more cut off) is not perfect, and it stays cut off: the
-    // stone is placed exactly where it landed, never snapped square.
+    // Perfect means essentially nothing was trimmed. The tolerance is
+    // not a flat 2px (arcade overhaul, Dec 6, 2026): the stone travels
+    // 2px a frame at the opening pace and 4-7px a frame from stone 25
+    // up, so a flat tolerance made late perfects partly frame-phase
+    // luck. perfectTolNow() scales with the stone's speed — about one
+    // frame of travel, floored at 2px — so a perfect measures timing
+    // at every height. The landing guide's green state uses the same
+    // value, so what the guide promises is what the drop pays.
     var PERFECT_TOL = 2;
+    function perfectTolNow() { return Math.max(PERFECT_TOL, (moving ? moving.speed : stoneBase) * 0.012); }
+    var missesUsed = 0; // forgiven misses this run (the grace budget)
     // Perfect streaks grow the tower: every PERFECT_STREAK_GROW-th
     // consecutive perfect (3rd, 6th, 9th, ...) grows the stone just placed
     // by PERFECT_GROW_PX, up to PERFECT_MAX_W wide. The wider stone is the
@@ -2641,7 +2882,11 @@
       // wind, less forgiveness. Medium is the current game.
       if (diff === 'easy') { stoneBase = 90; stonePer = 4; windFrom = 20; windMag = 20; graceTopple = 5; }
       else if (diff === 'hard') { stoneBase = 140; stonePer = 8; windFrom = 10; windMag = 60; graceTopple = 2; }
-      else { stoneBase = 115; stonePer = 6; windFrom = 15; windMag = 40; graceTopple = 3; }
+      // Medium wind 40 -> 56 (arcade overhaul): at 40 the gusts were
+      // ±20px/s at most against stone speeds past 400px/s — decoration,
+      // not a decision. graceTopple is now a budget of forgiven MISSES
+      // (see drop()), not a tower height.
+      else { stoneBase = 115; stonePer = 6; windFrom = 15; windMag = 56; graceTopple = 3; }
     }
     applySteepleDiff();
     function newStone() {
@@ -2661,6 +2906,7 @@
       parishSubmitted['steeple'] = false;
       tower = []; score = 0; wind = 0; windNext = (Math.random() - 0.5) * windMag; camOff = 0; state = 'playing';
       perfectStreak = 0; perfectT = 0; lastPerfectBonus = 0; // a fresh run starts with no streak carried over
+      missesUsed = 0;
       steepleButtressUsed = false; debris = [];
       api.hideOverlay(); newStone(); updateHud();
     }
@@ -2673,21 +2919,30 @@
       if (overlap < 6) {
         // Too thin to hold: a landing that keeps less than 6px of stone
         // crumbles away instead of balancing the tower on a sliver the
-        // player can neither see nor build on. It counts as a miss for
-        // the grace stones and the buttress, and the falling stone shows
+        // player can neither see nor build on. The falling stone shows
         // why the run ended.
         var crumbled = overlap > 0;
         if (crumbled) debris.push({ x: moving.x, w: moving.w, y: top.y - 18, vy: 0, life: 0.9 });
-        // Early grace: the first three stones are for learning the swing.
-        // A clean miss that early just drops the stone and lets the player
-        // try again instead of ending the run before it has begun.
-        if (tower.length < graceTopple) { api.showBanner(crumbled ? 'Too thin \u2014 the sliver crumbles' : 'Missed \u2014 try again', 1400); newStone(); return; }
-        // The buttress (feature, flagged): once per run, a clean miss past
-        // the grace stones is caught and placed as one narrow foothold
-        // centred on the tower top, instead of ending the run. The next
-        // stone is only as wide as the foothold, so the save costs the
-        // tower's width and the run stays on a knife edge.
-        if (STEEPLE_FEATURE_BUTTRESS && !steepleButtressUsed && tower.length) {
+        // Grace is a budget of forgiven misses (arcade overhaul, Dec 6,
+        // 2026), not a tower height: it used to forgive any miss while
+        // the tower stood under 3 stones, so a player at 0-2 stones
+        // could miss forever — no game over existed. Now the first
+        // graceTopple misses of the run are forgiven, wherever they
+        // happen, and after that a miss topples (buttress excepted).
+        if (missesUsed < graceTopple) {
+          missesUsed++;
+          api.showBanner((crumbled ? 'Too thin \u2014 the sliver crumbles' : 'Missed \u2014 try again') + ' (' + (graceTopple - missesUsed) + (graceTopple - missesUsed === 1 ? ' free miss' : ' free misses') + ' left)', 1400);
+          newStone(); return;
+        }
+        // The buttress (feature, flagged): once per run, a CLEAN miss
+        // (no overlap at all) past the grace budget is caught and
+        // placed as one narrow foothold centred on the tower top,
+        // instead of ending the run. A crumbled sliver no longer spends
+        // the save — a 5px landing is an error of inches, and spending
+        // the run's one rescue on it felt unjust. The next stone is
+        // only as wide as the foothold, so the save costs the tower's
+        // width and the run stays on a knife edge.
+        if (!crumbled && STEEPLE_FEATURE_BUTTRESS && !steepleButtressUsed && tower.length) {
           steepleButtressUsed = true;
           var fw = Math.min(14, top.w);
           var fstone = { x: clamp(top.x + (top.w - fw) / 2, 0, GAME_W - fw), w: fw, y: top.y - 18 };
@@ -2714,7 +2969,7 @@
       // means the drop was not perfect, however small the sliver. The stone
       // is placed exactly where it landed — the overhang is cut, the stone
       // is never snapped square onto the tower below.
-      var perfect = overlap > 0 && trimmed <= PERFECT_TOL;
+      var perfect = overlap > 0 && trimmed <= perfectTolNow();
       var stone = { x: left, w: overlap, y: top.y - 18 };
       tower.push(stone);
       score += 1;
@@ -2733,7 +2988,10 @@
       // by 10px (up to 150px wide), so the tower gets easier to build on.
       if (perfect) {
         perfectStreak += 1;
-        lastPerfectBonus = 10 + 5 * (perfectStreak - 1);
+        // The streak bonus stops growing at the 8th perfect (was
+        // uncapped): streaks still pay, but a streaky run no longer
+        // snowballs away from a steady one on bonus growth alone.
+        lastPerfectBonus = 10 + 5 * (Math.min(perfectStreak, 8) - 1);
         score += lastPerfectBonus; perfectT = 1.2;
         if (perfectStreak % PERFECT_STREAK_GROW === 0) {
           var grow = Math.min(PERFECT_GROW_PX, PERFECT_MAX_W - stone.w);
@@ -2754,7 +3012,7 @@
       state = 'over';
       var fb = writeBest('steeple', score); best = fb;
       submitParishScore('steeple', score);
-      api.showOverlay('<h3>The steeple toppled</h3><p>Height: ' + tower.length + (tower.length === 1 ? ' stone' : ' stones') + ' &middot; Score: ' + score + '<br>Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>The steeple toppled</h3><p>Height: ' + tower.length + (tower.length === 1 ? ' stone' : ' stones') + ' &middot; Score: ' + score + '<br>Best: ' + fb + '</p>' + parishNoteSlot('steeple') +
         '<button type="button" class="big-btn press" id="steeple-again">Build again</button>' +
         kbdHint('Keyboard: Space or Enter builds again.') +
         '<button type="button" class="linklike" id="steeple-back">Back to arcade</button>');
@@ -2830,7 +3088,7 @@
         var topX = tower.length ? tower[tower.length - 1].x : (GAME_W - BASE_W) / 2;
         var topW = tower.length ? tower[tower.length - 1].w : BASE_W;
         var gLeft = Math.max(moving.x, topX), gRight = Math.min(moving.x + moving.w, topX + topW);
-        var gPerfect = (gRight - gLeft) > 0 && (moving.w - (gRight - gLeft)) <= PERFECT_TOL;
+        var gPerfect = (gRight - gLeft) > 0 && (moving.w - (gRight - gLeft)) <= perfectTolNow();
         ctx.strokeStyle = gPerfect ? 'rgba(46,125,50,0.9)' : 'rgba(178,138,46,0.55)'; ctx.lineWidth = 1.5;
         ctx.setLineDash([5, 4]);
         ctx.strokeRect(moving.x, topY - 18, moving.w, 18);
@@ -2850,15 +3108,20 @@
       // so the push on the stone is visible, not just a number in the HUD.
       if (tower.length >= windFrom) {
         var wNow = performance.now();
+        // Streak length and speed scale with the gust's size (arcade
+        // overhaul): the visual channel used to carry only direction,
+        // leaving the HUD number to do all the real work.
+        var wMag = Math.min(1, Math.abs(wind) / 28);
+        var wLen = 14 + wMag * 30;
         ctx.strokeStyle = 'rgba(178,138,46,0.5)'; ctx.lineWidth = 1.5;
         for (var wi = 0; wi < 4; wi++) {
-          var wPhase = (wNow / 18 + wi * 137) % (GAME_W + 80);
+          var wPhase = (wNow / (26 - wMag * 12) + wi * 137) % (GAME_W + 80);
           var wx = wind >= 0 ? wPhase - 40 : (GAME_W + 40) - wPhase;
           var wy = 64 + wi * 20;
-          ctx.beginPath(); ctx.moveTo(wx, wy); ctx.lineTo(wx + (wind >= 0 ? 26 : -26), wy); ctx.stroke();
-          ctx.beginPath(); ctx.moveTo(wx + (wind >= 0 ? 26 : -26), wy);
-          ctx.lineTo(wx + (wind >= 0 ? 20 : -20), wy - 4); ctx.moveTo(wx + (wind >= 0 ? 26 : -26), wy);
-          ctx.lineTo(wx + (wind >= 0 ? 20 : -20), wy + 4); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(wx, wy); ctx.lineTo(wx + (wind >= 0 ? wLen : -wLen), wy); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(wx + (wind >= 0 ? wLen : -wLen), wy);
+          ctx.lineTo(wx + (wind >= 0 ? wLen - 6 : -(wLen - 6)), wy - 4); ctx.moveTo(wx + (wind >= 0 ? wLen : -wLen), wy);
+          ctx.lineTo(wx + (wind >= 0 ? wLen - 6 : -(wLen - 6)), wy + 4); ctx.stroke();
         }
       }
       if (paused) {
@@ -2915,27 +3178,40 @@
     };
   }
 
+  // ================= Father's Crossing =================
+  // Cross the road and the river to reach the church doors before the
+  // bell. The moth circles the right door; a neighbour's door banks
+  // half. One golden candle waits on the road each level (+50, +8s).
+  var CROSS_GOLDEN_CANDLE = true; // Feature (flagged): the golden candle
+  // on the road. Referenced by buildLevel and the start overlay; the
+  // constant was lost in a cleanup pass and its absence broke the game
+  // outright (ReferenceError on mount), so it lives here, defined before
+  // any use, in the same flagged style as the other games' features.
   function mountCross(parent, onBack) {
     var api = createStage(parent, { title: 'Father\u2019s Crossing', onBack: onBack });
     var LANE_Y = [258, 226, 194, 162, 130];
     var RIVER_TOP = 44, RIVER_BOT = 118;
     var DOOR_X = [48, 144, 240, 336, 432];
     var px = GAME_W / 2, py = GAME_H - 18, lives = 3, score = 0, level = 1, best = readBest('cross'), bestPy = GAME_H - 18;
-    var cars = [], floats = [], mothDoor = 0, bellT = 60;
+    var cars = [], floats = [], mothDoor = 0, bellT = 45;
     var candle = null, bellWarned = false, doorWarned = false; // golden candle, low-bell warning, door-lineup warning
     var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
     var keys = makeKeys();
     var dpadVec = { x: 0, y: 0 };
     var moveCd = 0;
     var diff = readDiff('cross'); // Easy / Medium / Hard; Medium is the tuned default
-    var carMult = 1, floatMult = 1, livesStart = 3, bellStart = 60, carBase = 3;
+    var carMult = 1, floatMult = 1, livesStart = 3, bellStart = 45, carBase = 3;
     function applyCrossDiff() {
       // Easy: slower traffic, fewer cars, an extra life and a longer
       // bell. Hard: faster traffic, more cars, one life fewer and a
       // shorter bell. Medium is the current game.
       if (diff === 'easy') { carMult = 0.75; floatMult = 0.8; livesStart = 4; bellStart = 75; carBase = 2; }
-      else if (diff === 'hard') { carMult = 1.25; floatMult = 1.2; livesStart = 2; bellStart = 50; carBase = 4; }
-      else { carMult = 1; floatMult = 1; livesStart = 3; bellStart = 60; carBase = 3; }
+      else if (diff === 'hard') { carMult = 1.25; floatMult = 1.2; livesStart = 2; bellStart = 40; carBase = 4; }
+      // Medium bell 60s -> 45s (arcade overhaul, Dec 6, 2026): at 60s
+      // the bell bonus dwarfed the neighbour-door penalty and the
+      // settle-or-push choice at the doors never bit. 45s keeps a
+      // first crossing comfortable and makes the candle's +8s matter.
+      else { carMult = 1; floatMult = 1; livesStart = 3; bellStart = 45; carBase = 3; }
     }
     applyCrossDiff();
     var riverT = 0; // grace in the water: a mistimed step is recoverable for 0.6s
@@ -2998,7 +3274,13 @@
       }
       buildLevel(); state = 'playing'; api.hideOverlay(); updateHud();
     }
-    function resetSpot() { px = GAME_W / 2; py = GAME_H - 18; bestPy = GAME_H - 18; moveCd = 0; riverT = 0; doorWarned = false; }
+    // resetSpot deliberately does NOT reset bestPy (arcade overhaul,
+    // Dec 6, 2026): forward progress pays +10 per new highest row, and
+    // resetting the gate on a life loss let a player re-earn the same
+    // rows on the next life — up to ~220 free points a game for dying
+    // late. bestPy resets only where a fresh climb genuinely begins:
+    // startGame and reachDoor.
+    function resetSpot() { px = GAME_W / 2; py = GAME_H - 18; moveCd = 0; riverT = 0; doorWarned = false; }
     function loseLife(why) {
       lives -= 1; updateHud();
       if (lives <= 0) { gameOver(why); return; }
@@ -3009,7 +3291,7 @@
       state = 'over';
       var fb = writeBest('cross', score); best = fb;
       submitParishScore('cross', score);
-      api.showOverlay('<h3>' + esc(why) + '</h3><p>Score: ' + score + ' &middot; Level: ' + level + '<br>Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>' + esc(why) + '</h3><p>Score: ' + score + ' &middot; Level: ' + level + '<br>Best: ' + fb + '</p>' + parishNoteSlot('cross') +
         '<button type="button" class="big-btn press" id="cross-again">Cross again</button>' +
         kbdHint('Keyboard: Space or Enter crosses again.') +
         '<button type="button" class="linklike" id="cross-back">Back to arcade</button>');
@@ -3038,7 +3320,7 @@
         score += half;
         api.showBanner('A neighbour\u2019s door: +' + half + ' — shelter, but not home', 1600);
       }
-      level += 1; bellT = bellStart; buildLevel(); resetSpot(); updateHud();
+      level += 1; bellT = bellStart; buildLevel(); resetSpot(); bestPy = GAME_H - 18; updateHud();
     }
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Lives: ' + '♥'.repeat(Math.max(0, lives)) + '</span>' +
@@ -3064,11 +3346,15 @@
         ctx.fillStyle = '#fffdf7'; ctx.font = '10px Georgia'; ctx.textAlign = 'center';
         ctx.fillText('' + (i + 1), x, 28); ctx.textAlign = 'left';
       });
-      // The moth's orbit, drawn as a faint gold ring around the right door,
-      // so the tell is readable at a glance without giving the answer away
-      // in the way a gold door used to.
-      ctx.strokeStyle = 'rgba(178,138,46,0.85)'; ctx.lineWidth = 2.5;
-      ctx.beginPath(); ctx.ellipse(DOOR_X[mothDoor], 52, 26, 14, 0, 0, Math.PI * 2); ctx.stroke();
+      // The moth's orbit ring: shown only for the first four seconds
+      // of a level, as a starting hint, then gone — after that the
+      // moth itself is the only tell (arcade overhaul, Dec 6, 2026).
+      // A permanent ring was readable from the start bank at a glance
+      // and made following the moth pointless.
+      if (bellT > bellStart - 4) {
+        ctx.strokeStyle = 'rgba(178,138,46,0.85)'; ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.ellipse(DOOR_X[mothDoor], 52, 26, 14, 0, 0, Math.PI * 2); ctx.stroke();
+      }
       // Moth circling the right door
       var mt = performance.now() / 300;
       var mx = DOOR_X[mothDoor] + Math.cos(mt) * 18, my = 52 + Math.sin(mt * 1.3) * 8;
@@ -3191,7 +3477,11 @@
         else if (crossTouch.y - py < -12) dy = -1;
       }
       if (moveCd <= 0 && (dx !== 0 || dy !== 0)) {
-        moveCd = 0.16;
+        // A diagonal step covers ~34px in the time a straight step
+        // covers 24, so its cooldown stretches by the same factor —
+        // diagonal-only play no longer outruns the traffic model
+        // (arcade overhaul, Dec 6, 2026).
+        moveCd = (dx !== 0 && dy !== 0) ? 0.16 * 1.41 : 0.16;
         px = clamp(px + dx * 24, 14, GAME_W - 14);
         py = clamp(py + dy * 24, 18, GAME_H - 14);
       }
@@ -3790,6 +4080,13 @@
       return text.replace(/St Mary'?s/g, name);
     }
     function money(n) { return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString(); }
+    // The season score (arcade overhaul rebalance, Dec 6, 2026):
+    // congregation x1.5 + happiness + funds / 25. Funds used to pay
+    // /10, so the score rewarded hoarding — in baseline play a kind,
+    // living parish (congregation 201, happiness 95) scored LESS than
+    // blind button-pressing that banked cash. People are the point of
+    // the game; the money now counts for a quarter of what it did.
+    function pastorScore() { return Math.max(0, Math.round(cong * 1.5 + happy + Math.max(0, funds) / 25)); }
     // The parish mood, in one line under the numbers: the season reads as
     // a place with a feeling, not three dials.
     function parishMood() {
@@ -3833,9 +4130,9 @@
           if (s.c) bits.push((s.c > 0 ? '+' : '') + s.c + ' families/wk');
           return esc(s.label) + (bits.length ? ' (' + bits.join(', ') + ')' : '');
         }).join(' &middot; ') + '</span>' : '') +
-        // The season score, live: congregation + happiness + funds / 10, so
-        // the player can see the number they are playing for as it moves.
-        '<span>Score: <b>' + Math.max(0, Math.round(cong + happy + Math.max(0, funds) / 10)) + '</b></span>' +
+        // The season score, live, so the player can see the number
+        // they are playing for as it moves.
+        '<span>Score: <b>' + pastorScore() + '</b></span>' +
         '<span>' + parishMood() + '</span>' +
         (warns.length ? '<span style="color:#b8452a;font-weight:700;">' + esc(warns.join('. ')) + '.</span>' : '') +
         (diff !== 'medium' ? '<span>Difficulty: ' + DIFF_LABEL[diff] + '</span>' : '') +
@@ -3866,18 +4163,19 @@
     }
     function endSeason(reason) {
       over = true;
-      var score = Math.max(0, Math.round(cong + happy + Math.max(0, funds) / 10));
+      var score = pastorScore();
       var fb = writeBest('pastor', score); best = fb;
       submitParishScore('pastor', score);
       // A verdict for the season, so the ending lands and the player has a
       // title to chase next season.
-      var verdict = score >= 700 ? 'A flourishing parish — the pews are full and the books balance.' :
-        score >= 550 ? 'A steady parish — holding together, with room to grow.' :
-        score >= 400 ? 'A parish holding on — the work is not finished.' :
+      // Verdict bands rescaled to the rebalanced score (Dec 6, 2026).
+      var verdict = score >= 620 ? 'A flourishing parish — the pews are full and the books balance.' :
+        score >= 480 ? 'A steady parish — holding together, with room to grow.' :
+        score >= 340 ? 'A parish holding on — the work is not finished.' :
         'A parish in need — the next season will ask more of you.';
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
         '<p>Final congregation: ' + cong + ' &middot; Funds: ' + money(funds) + ' &middot; Happiness: ' + happy + '<br>' +
-        'Season score: <b>' + score + '</b> &middot; Best: ' + fb + '<br>' + esc(verdict) + '</p>' +
+        'Season score: <b>' + score + '</b> &middot; Best: ' + fb + '<br>' + esc(verdict) + '</p>' + parishNoteSlot('pastor') +
         '<button type="button" class="big-btn press" id="pastor-again">New season</button> ' +
         kbdHint('Keyboard: Space or Enter starts a new season.') +
         '<button type="button" class="linklike" id="pastor-back2">Back to arcade</button>';
@@ -3899,7 +4197,16 @@
       var choices = ev.slice(2);
       var html = '<h3>Week ' + (week + 1) + ' — ' + esc(ev[0]) + '</h3><div class="pastor-scene">' + pastorSceneSvg(ev[0]) + '</div><p>' + esc(personalise(ev[1])) + '</p><div class="pastor-choices">';
       choices.forEach(function (ch, i) {
-        html += '<button type="button" class="pastor-choice press" data-i="' + i + '">' + esc(ch[0]) + kbdChip(String(i + 1)) + '</button>';
+        // A choice that names its own price shows it (arcade overhaul):
+        // a stated cost in the label ("Stock it from the parish
+        // funds") is knowable before choosing, so the button says
+        // what it will cost — hidden deltas stay hidden, stated ones
+        // stop being a memory test. A standing effect is knowable
+        // too, and says so.
+        var costNote = '';
+        if (ch[3] < 0 && /\$|funds|subsidy|rent|pay|buy|cost/i.test(ch[0])) costNote = ' <span class="small">(costs ' + money(-ch[3]) + ')</span>';
+        if (ch[5]) costNote += ' <span class="small">(and it stays: ' + esc(ch[5].label) + ')</span>';
+        html += '<button type="button" class="pastor-choice press" data-i="' + i + '">' + esc(ch[0]) + costNote + kbdChip(String(i + 1)) + '</button>';
       });
       html += '</div>' + kbdHint('Keyboard: 1, 2 or 3 picks a choice.' + ((PASTOR_UNDO_FEATURE && undoAvailable && week > 0) ? ' U takes back last week.' : ''));
       // Second chance, once per season: take back last week and choose
@@ -3942,6 +4249,15 @@
       // ends on happy <= 0 just below.
       if (happy > 100) happy = 100;
       if (happy < 0) happy = 0;
+      // Contentment fades (arcade overhaul, Dec 6, 2026): above 55,
+      // happiness settles 2 points a week whether the pastor acts or
+      // not. Baseline simulation found per-event greedy play was the
+      // whole game and random play almost never died — there was no
+      // recurring tension. Now a parish left comfortable drifts back
+      // toward ordinary, and keeping spirits up is a standing part of
+      // the job, not a problem solved once in week 3.
+      var faded = 0;
+      if (happy > 55) { happy -= 2; faded = 2; }
       histCong.push(cong); histHappy.push(happy);
       var collection = Math.round(cong * (happy / 100) * collMult);
       var costs = costBase + Math.round(cong * costPer);
@@ -3965,6 +4281,7 @@
         (newStanding ? '<br><i>And it stays: ' + esc(newStanding.label) + '.</i>' : '') +
         '<br><span class="pastor-nums">Choice: congregation ' + fmtDelta(ch[2]) + ' &middot; funds ' + fmtDelta(ch[3], true) + ' &middot; happiness ' + fmtDelta(ch[4]) +
         ((drift.f || drift.c) ? '<br>Standing: funds ' + fmtDelta(drift.f, true) + ' &middot; congregation ' + fmtDelta(drift.c) : '') +
+        (faded ? '<br>Contentment fades: happiness -2' : '') +
         '<br>Collection +' + money(collection) + ' &middot; Costs -' + money(costs) +
         ' &middot; Congregation ' + cong + ' &middot; Funds ' + money(funds) + ' &middot; Happiness ' + happy + '</span>');
       if (funds < 0 && fundsBefore >= 0 && !overdraftWarned) {
@@ -4020,7 +4337,7 @@
       ledger.innerHTML = '';
       showWeek();
     }
-    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd your parish for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Some decisions stay with the parish — hire help, start something, rent something — and help or cost you every week that follows, so think past this Sunday. Keep the pews full, the books out of the red, and the people glad. Your season score is congregation + happiness + funds &divide; 10. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + gameMark('pastor') + '</p>' +
+    card.innerHTML = '<h3>Parish Pastor</h3><p>Shepherd ' + esc(parishName() === 'Your Parish' ? 'your parish' : parishName()) + ' for 16 weeks. Every decision moves the congregation, the funds, and the happiness of the parish. Some decisions stay with the parish — hire help, start something, rent something — and help or cost you every week that follows, so think past this Sunday. Keep the pews full, the books out of the red, and the people glad. Your season score counts the people most: congregation &times; 1.5, plus happiness, plus funds &divide; 25 — a full parish outscores a full bank account. Contentment fades a little each week, so a parish cannot be cheered once and left. ' + (PASTOR_UNDO_FEATURE ? 'Once per season you may take back a week and choose again. ' : '') + gameMark('pastor') + '</p>' +
       diffPickerHtml('pastor', diff) +
       '<button type="button" class="big-btn press" id="pastor-start">Begin the season</button>' +
       kbdHint('Keyboard: Space or Enter begins the season · 1, 2 or 3 picks a choice.');
@@ -4051,143 +4368,11 @@
     };
   }
 
-  // ================= Catholic Trivia =================
-  // Ten questions a round, drawn from the difficulty's pool of 60
-  // (180 questions in all). 100 points per right answer, plus a streak
-  // bonus: each right answer in a row adds 10 more than the last, up
-  // to +50, so a perfect round pays 1,350 and a broken streak is felt.
-  // Every question shows the correct answer and a one-line explanation
-  // after the player answers, so it teaches as well as tests.
-  // Keyboard: 1-4 or A-D to answer, Enter for next.
-  // The questions come from window.RMF_TRIVIA_ARCADE, embedded by
-  // the server on the games page.
-  var TRIVIA_ROUND = 10, TRIVIA_POINTS = 100;
-  function mountTrivia(parent, onBack) {
-    var wrap = el('div', 'pastor-wrap');
-    var head = el('div', 'game-head');
-    var backBtn = el('button', 'back-btn press', '\u2190 Back to arcade'); backBtn.type = 'button';
-    backBtn.addEventListener('click', function () { onBack(); });
-    head.appendChild(backBtn);
-    head.appendChild(el('h2', 'font-display', 'Catholic Trivia'));
-    wrap.appendChild(head);
-    var card = el('div', 'pastor-card');
-    wrap.appendChild(card);
-    parent.appendChild(wrap);
-    var diff = readDiff('trivia');
-    var best = readBest('trivia');
-    var pools = (typeof window !== 'undefined' && window.RMF_TRIVIA_ARCADE) || null;
-    var round = [], qi = 0, correct = 0, answered = false, over = false;
-    var streak = 0, bestStreak = 0, scoreNow = 0; // the streak bonus makes a run of right answers worth more than the same answers scattered
-    function shuffle(arr) {
-      var a = arr.slice();
-      for (var i = a.length - 1; i > 0; i--) { var j = randInt(0, i); var t = a[i]; a[i] = a[j]; a[j] = t; }
-      return a;
-    }
-    function startRound() {
-      over = false; qi = 0; correct = 0; answered = false;
-      streak = 0; bestStreak = 0; scoreNow = 0;
-      var pool = pools && pools[diff] ? pools[diff] : [];
-      round = shuffle(pool).slice(0, TRIVIA_ROUND).map(function (q) {
-        var order = shuffle([0, 1, 2, 3]);
-        return { topic: q.topic, q: q.q, answers: order.map(function (i) { return q.answers[i]; }), correct: order.indexOf(q.correct), why: q.why };
-      });
-      if (!round.length) { card.innerHTML = '<p class="notice">No questions for this difficulty yet.</p>'; return; }
-      showQuestion();
-    }
-    function showQuestion() {
-      answered = false;
-      var q = round[qi];
-      if (!q) { showFinal(); return; }
-      card.innerHTML =
-        diffPickerHtml('trivia', diff) +
-        '<p class="small" style="margin:0 0 4px;">Question ' + (qi + 1) + ' of ' + round.length + ' &middot; ' + esc(q.topic) + ' &middot; Score ' + scoreNow + (streak >= 2 ? ' &middot; Streak ' + streak : '') + ' &middot; Best ' + best + '</p>' +
-        '<h3 style="margin:6px 0 14px;">' + esc(q.q) + '</h3>' +
-        '<div class="trivia-answers">' +
-        q.answers.map(function (a, i) {
-          return '<button type="button" class="press trivia-answer" data-i="' + i + '"><span class="trivia-key">' + 'ABCD'[i] + '</span> ' + esc(a) + '</button>';
-        }).join('') + '</div>' +
-        '<div class="trivia-feedback"></div>' +
-        (hasKeyboard() ? '<p class="small">Press 1 to 4 or A to D to answer.</p>' : '');
-      wireDiffButtons(card, 'trivia', function () { return diff; }, function (d) { diff = d; writeDiff('trivia', d); startRound(); });
-      var btns = card.querySelectorAll('.trivia-answer');
-      btns.forEach(function (b) {
-        b.addEventListener('click', function () { answer(Number(b.getAttribute('data-i'))); });
-      });
-    }
-    function answer(i) {
-      if (answered || over) return;
-      answered = true;
-      var q = round[qi];
-      var right = i === q.correct;
-      var pay = 0, bonus = 0;
-      if (right) {
-        correct += 1;
-        streak += 1;
-        if (streak > bestStreak) bestStreak = streak;
-        bonus = Math.min(50, (streak - 1) * 10);
-        pay = TRIVIA_POINTS + bonus;
-        scoreNow += pay;
-      } else {
-        streak = 0;
-      }
-      var btns = card.querySelectorAll('.trivia-answer');
-      btns.forEach(function (b) {
-        var bi = Number(b.getAttribute('data-i'));
-        b.disabled = true;
-        if (bi === q.correct) b.classList.add('is-correct');
-        else if (bi === i) b.classList.add('is-wrong');
-      });
-      var fb = card.querySelector('.trivia-feedback');
-      fb.innerHTML = '<p style="margin:12px 0 4px;font-weight:700;">' + (right ? 'Right! +' + pay + (bonus ? ' (streak of ' + streak + ')' : '') : 'Not quite. The answer is ' + esc(q.answers[q.correct]) + '.') + '</p>' +
-        '<p class="small" style="margin:0 0 10px;">' + esc(q.why) + '</p>' +
-        '<button type="button" class="press trivia-next">' + (qi + 1 >= round.length ? 'See your score' : 'Next question') + '</button>';
-      var next = fb.querySelector('.trivia-next');
-      next.addEventListener('click', function () { qi += 1; showQuestion(); });
-      next.focus();
-    }
-    function showFinal() {
-      over = true;
-      var score = scoreNow;
-      best = writeBest('trivia', score);
-      card.innerHTML =
-        diffPickerHtml('trivia', diff) +
-        '<h3 style="margin:6px 0;">' + (correct === round.length ? 'A perfect round!' : correct >= 7 ? 'Well played.' : 'Good effort.') + '</h3>' +
-        '<p style="font-size:20px;margin:6px 0;"><strong>' + score + ' points</strong> &middot; ' + correct + ' of ' + round.length + ' right</p>' +
-        '<p class="small">Best: ' + best + ' &middot; ' + DIFF_LABEL[diff] + ' &middot; 100 points per right answer, plus a streak bonus up to +50' + (bestStreak >= 3 ? ' &middot; Longest streak: ' + bestStreak : '') + '.</p>' +
-        '<p class="trivia-cap-note small"></p>' +
-        '<button type="button" class="press trivia-again">Play again</button>';
-      wireDiffButtons(card, 'trivia', function () { return diff; }, function (d) { diff = d; writeDiff('trivia', d); startRound(); });
-      var again = card.querySelector('.trivia-again');
-      again.addEventListener('click', function () { startRound(); });
-      again.focus();
-      submitParishScore('trivia', score, function (data) {
-        if (!data) return;
-        var note = card.querySelector('.trivia-cap-note');
-        if (!note) return;
-        if (data.capped) {
-          note.textContent = 'Today\u2019s parish limit is reached for this game (' + Number(data.dailyTotal || 0).toLocaleString() + ' of ' + Number(data.dailyCap || 5000).toLocaleString() + ' points). It resets tomorrow.';
-        } else if (data.added > 0) {
-          note.textContent = 'Added ' + Number(data.added).toLocaleString() + ' points to your parish today (' + Number(data.dailyTotal || 0).toLocaleString() + ' of ' + Number(data.dailyCap || 5000).toLocaleString() + ').';
-        }
-      });
-    }
-    function onKey(e) {
-      if (over) { if (e.key === 'Enter') { e.preventDefault(); startRound(); } return; }
-      if (answered) { if (e.key === 'Enter') { e.preventDefault(); qi += 1; showQuestion(); } return; }
-      var map = { '1': 0, '2': 1, '3': 2, '4': 3, a: 0, b: 1, c: 2, d: 3, A: 0, B: 1, C: 2, D: 3 };
-      if (e.key in map) { e.preventDefault(); answer(map[e.key]); }
-    }
-    document.addEventListener('keydown', onKey);
-    if (!pools || !pools[diff] || !pools[diff].length) {
-      card.innerHTML = '<p class="notice">The trivia questions did not load. Check your connection and try again.</p>';
-    } else {
-      startRound();
-    }
-    return function cleanup() {
-      document.removeEventListener('keydown', onKey);
-      if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
-    };
-  }
+  // (The arcade trivia mount that used to live here was removed in
+  // the December 2026 arcade overhaul: it was unreachable — no shelf
+  // entry ever mounted it — yet the server shipped its 180-question
+  // payload on every /games load and accepted its scores. The daily
+  // trivia on the homepage is a separate feature and is untouched.)
 
   // ================= Candle Maze =================
   // 19x16 cloister maze, cell 20px. Father walks on his own; the player
@@ -4195,7 +4380,7 @@
   // Candles +10, 4 vials +50, frightened sins pay 200/400/800/1600 a chain,
   // chalice +300 (+100/level) at 70 and 120 candles, close call +15,
   // flawless vigil +500, extra lives at 10,000 and 30,000 grace.
-  // Fright lasts 6.5s on level 1, -0.8s per level, 2s minimum.
+  // Fright lasts 6.5s on level 1, -0.5s per level, 3s minimum.
   // Scatter/chase: 7s scatter, 20s chase, 7s scatter, 20s chase, 5s scatter,
   // then chase forever; sins reverse at each switch.
   // Speeds: player 111+3/level (cap 126); sins 94+4/level (cap 112);
@@ -4250,6 +4435,8 @@
     var frightT = 0, frightMax = 0, frightChain = 0, modeIdx = 0, modeT = 7;
     var shieldUp = true, mercyT = 0; // grace shield: one forgiven catch per life, then a mercy window
     var elapsed = 0, dyingT = 0, flawless = true, closeCd = 0;
+    var closeCallsLife = 0, lastCloseTile = ''; // close-call gating: the
+    // +15 pays only for proximity the player created — see tick().
     var chaliceSpawned = 0, chaliceActive = false, chaliceT = 0;
     var called25 = false, called10 = false;
     var extraGiven = { 10000: false, 30000: false };
@@ -4300,13 +4487,14 @@
         return { name: d.name, color: d.color, release: sinRelease[i], corner: d.corner,
           c: d.spawn[0], r: d.spawn[1], tc: d.spawn[0], tr: d.spawn[1],
           x: tileX(d.spawn[0]), y: tileY(d.spawn[1]), dx: 0, dy: 0,
-          active: d.release === 0, leaving: true, state: 'normal', eyesPhase: 0, waitT: 0 };
+          active: d.release === 0, leaving: true, state: 'normal', eyesPhase: 0, waitT: 0, warned: false };
       });
       // Wrath leaves through the house door, not through the wall above
       // the house: first step sideways to the door column, then up.
       sins[0].dx = -1; sins[0].dy = 0; sins[0].tc = 8; sins[0].tr = 7;
       modeIdx = 0; modeT = 7; frightT = 0; frightChain = 0; elapsed = 0;
       dyingT = 0; mercyT = 0; shieldUp = true; // a fresh life starts shielded
+      closeCallsLife = 0; lastCloseTile = ''; // and a fresh close-call budget
     }
     function startGame() {
       applyMazeDiff();
@@ -4342,7 +4530,7 @@
       state = 'over';
       var fb = writeBest('maze', score); best = fb;
       submitParishScore('maze', score);
-      api.showOverlay('<h3>The candles go dark</h3><p>Grace: ' + score + ' &middot; Vigil reached: ' + level + '<br>Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>The candles go dark</h3><p>Grace: ' + score + ' &middot; Vigil reached: ' + level + '<br>Best: ' + fb + '</p>' + parishNoteSlot('maze') +
         '<button type="button" class="big-btn press" id="maze-again">Light the candles again</button>' +
         kbdHint('Keyboard: Space or Enter lights the candles again · R restarts too.') +
         '<button type="button" class="linklike" id="maze-back">Back to arcade</button>');
@@ -4414,7 +4602,11 @@
         updateHud();
       } else if (vials[key]) {
         delete vials[key]; addScore(50);
-        frightMax = Math.max(2, 6.5 - 0.8 * (level - 1));
+        // Fright decay softened (arcade overhaul, Dec 6, 2026):
+        // -0.5s per level with a 3s floor (was -0.8s / 2s), so holy
+        // water stays a real decision on later vigils instead of
+        // buying barely one sin's worth of time by vigil 3.
+        frightMax = Math.max(3, 6.5 - 0.5 * (level - 1));
         frightT = frightMax; frightChain = 0;
         if (Object.keys(candles).length + Object.keys(vials).length === 0) { nextLevel(); return; }
         updateHud();
@@ -4561,7 +4753,11 @@
           }
         }
       }
-      var pulse = Object.keys(candles).length <= 10 ? (0.5 + 0.5 * Math.sin(performance.now() / 200)) : 1;
+      // The end-of-vigil pulse counts down to the TARGET (arcade
+      // overhaul): it used to count all remaining candles on the
+      // board, which can never fall to 10 before the vigil ends at
+      // the target — the warning could never fire.
+      var pulse = (vigilTarget - candlesEaten) <= 10 ? (0.5 + 0.5 * Math.sin(performance.now() / 200)) : 1;
       ctx.globalAlpha = pulse;
       ctx.fillStyle = '#b28a2e';
       Object.keys(candles).forEach(function (k) {
@@ -4670,8 +4866,15 @@
       if (closeCd > 0) closeCd -= dt;
       if (mercyT > 0) mercyT -= dt;
       player.speed = playerSpeed();
-      // Release sins on schedule
+      // Release sins on schedule — with a warning first (arcade
+      // overhaul): each sin's name is called ~0.8s before it leaves
+      // the house, so a player crossing the centre early is not
+      // ambushed by a door they could not see opening.
       sins.forEach(function (s) {
+        if (!s.active && !s.warned && s.release > 0 && elapsed >= s.release - 0.8) {
+          s.warned = true;
+          api.showBanner(s.name + ' wakes…', 900);
+        }
         if (!s.active && elapsed >= s.release) {
           s.active = true; s.leaving = true;
           // Leave through the door: step sideways toward the door column
@@ -4720,15 +4923,29 @@
         } else {
           if (d < 13) {
             // Grace shield: the first catch each life is forgiven, with a
-            // brief mercy window to get clear.
+            // brief mercy window to get clear. A shielded catch still
+            // costs the flawless bonus (arcade overhaul): +500 should
+            // mean the vigil really was flawless.
             if (MAZE_GRACE_SHIELD && shieldUp) {
-              shieldUp = false; mercyT = 1.6;
+              shieldUp = false; mercyT = 1.6; flawless = false;
               api.showBanner('Grace shields you!', 1400);
               return;
             }
             die(s.name); return;
           }
-          if (d >= 13 && d <= 21 && closeCd <= 0) { closeCd = 1.6; addScore(15); api.showBanner('Close call! +15', 1000); }
+          // Close call: +15 for a near miss the player actually made.
+          // It used to pay any sin passing near a stationary Father —
+          // an idle run banked 210 points doing nothing. Now the
+          // player must have changed tile since the last award (they
+          // moved through the danger, not stood in it), and a life
+          // pays at most five.
+          if (d >= 13 && d <= 21 && closeCd <= 0) {
+            var tileKey = player.c + ',' + player.r;
+            if (tileKey !== lastCloseTile && closeCallsLife < 5) {
+              closeCd = 1.6; closeCallsLife++; lastCloseTile = tileKey;
+              addScore(15); api.showBanner('Close call! +15', 1000);
+            }
+          }
         }
       });
     }
@@ -4911,7 +5128,16 @@
     while (x < 8900) { if (!inSpecial(x)) L.censers.push({ x: x, phase: rnd() * Math.PI * 2 }); x += (850 + rnd() * 350) * dens; }
     x = Math.round(800 * dens);
     while (x < 8900) { if (!inSpecial(x)) L.orbs.push({ x: x, y: 150 + rnd() * 70, used: false }); x += (620 + rnd() * 300) * dens; }
-    [[2100, 2950], [5650, 6500]].forEach(function (seg) {
+    [[2100, 2950], [5650, 6500]].forEach(function (seg, segIdx) {
+      // The FIRST dove stretch is softened (arcade overhaul, Dec 6,
+      // 2026): in baseline testing every strategy — no input, holding,
+      // rhythmic and modulated tapping — died in it between 24% and
+      // 31%, so new players never saw 70% of the course. Its gaps are
+      // wider (half-height 75 vs 59) and its columns further apart;
+      // the second stretch keeps the full challenge.
+      var firstSeg = segIdx === 0;
+      var halfGap = (firstSeg ? 75 : 59) * gapScale;
+      var stepScale = doveStepScale * (firstSeg ? 1.3 : 1);
       var cx = seg[0] + 120, prevC = null;
       while (cx < seg[1] - 60) {
         var gapC = 110 + rnd() * 110;
@@ -4920,8 +5146,8 @@
         // from column to column instead of teleporting up and down.
         if (prevC !== null) gapC = clamp(prevC + clamp(gapC - prevC, -55, 55), 110, 220);
         prevC = gapC;
-        L.doveCols.push({ x: cx, w: 26, gapTop: gapC - 59 * gapScale, gapBottom: gapC + 59 * gapScale });
-        cx += (165 + rnd() * 45) * doveStepScale;
+        L.doveCols.push({ x: cx, w: 26, gapTop: gapC - halfGap, gapBottom: gapC + halfGap });
+        cx += (165 + rnd() * 45) * stepScale;
       }
     });
     // The first ceiling thorn waits until 4200: the cube lands on the
@@ -5061,6 +5287,8 @@
     } catch (e) { /* storage unavailable */ }
     var checkpoint = null; // {dist, bonus, quarters}
     var graceUsed = false; // the run's one grace candle, spent on the first forgiven fall
+    var safeDist = 0; // last grounded, obstacle-clear position in normal
+    // mode: where the grace respawn rewinds to (see die()).
     var dust = []; // landing dust: small fading puffs where the cube lands
     var warned = {}; // mode-change warnings already shown this run, by boundary x
     function spawnDust(x, y) {
@@ -5080,6 +5308,7 @@
       quarters = [false, false, false, false]; depthAwarded = false;
       coyoteT = 0; bufferT = 0; mercyT = 0; rot = 0; mode = 'normal'; runT = 0;
       checkpoint = null; practiceDeaths = 0; graceUsed = false;
+      safeDist = 0;
       warned = {};
       if (!practice) {
         attempts += 1;
@@ -5108,9 +5337,15 @@
         (tip ? esc(tip) + '<br>' : '') +
         'Score: ' + sc + (won ? ' (incl. +250 for reaching the sanctuary)' : '') + ' &middot; Reached: ' + pct + '% &middot; Best: ' + fb + '<br>' +
         'Best depth: ' + newDepth + '% &middot; Attempt: ' + attempts +
-        (practice ? '<br>Practice deaths: ' + practiceDeaths : '') + '</p>' +
-        '<button type="button" class="big-btn press" id="dash-retry">Retry this course' + kbdChip('Space') + '</button> ' +
-        '<button type="button" class="big-btn press" id="dash-again">Run again' + kbdChip('R') + '</button> ' +
+        (practice ? '<br>Practice deaths: ' + practiceDeaths : '') + '</p>' + (practice ? '' : parishNoteSlot('dash')) +
+        // Once a player has finished or reached 75%, Run Again (a fresh
+        // course) leads and Retry is demoted to a link: best scores
+        // should reward mastery, not memorising one seed's dove gaps.
+        (won || pct >= 75
+          ? '<button type="button" class="big-btn press" id="dash-again">Run again — new course' + kbdChip('R') + '</button> ' +
+            '<button type="button" class="linklike" id="dash-retry">Retry this course' + kbdChip('Space') + '</button> '
+          : '<button type="button" class="big-btn press" id="dash-retry">Retry this course' + kbdChip('Space') + '</button> ' +
+            '<button type="button" class="big-btn press" id="dash-again">Run again' + kbdChip('R') + '</button> ') +
         kbdHint('Keyboard: Space or Enter retries this course · R runs a new course.') +
         '<button type="button" class="linklike" id="dash-back">Back to arcade</button>');
       var r1 = document.getElementById('dash-retry');
@@ -5127,13 +5362,34 @@
       // and the run resumes where it ended, with brief mercy.
       if (DASH_GRACE_FEATURE && !practice && !graceUsed) {
         graceUsed = true;
-        if (mode === 'dove') { y = 160; vy = 0; grounded = false; }
-        else if (mode === 'flip') { y = DASH_CEIL + DASH_CUBE / 2; vy = 0; grounded = true; }
-        else { y = DASH_FLOOR - DASH_CUBE / 2; vy = 0; grounded = true; }
+        // Grace rewinds, it does not ghost (arcade overhaul, Dec 6,
+        // 2026). The old respawn put the cube back at the death
+        // position with 1.2s of invulnerability, so it walked through
+        // the pew it had died on and ~300px of obstacles behind it —
+        // a completely passive run scored ~220 and reached the dove
+        // stretch for free. Now the fall costs the ground it happened
+        // on: a normal-mode death rewinds to the last clear grounded
+        // spot, a dove death restarts the dove stretch, a heavenward
+        // death restarts at the stretch entrance. A short mercy
+        // (0.5s) covers the respawn frame only.
+        if (mode === 'dove') {
+          dist = (dist >= 5650 ? 5650 : 2100) + 5;
+          y = 160; vy = 0; grounded = false;
+        } else if (mode === 'flip') {
+          dist = 3940;
+          y = DASH_FLOOR - DASH_CUBE / 2; vy = 0; grounded = true;
+        } else {
+          dist = safeDist;
+          y = DASH_FLOOR - DASH_CUBE / 2; vy = 0; grounded = true;
+        }
+        mode = dashModeAt(dist);
+        gateIdx = -1; gateMult = 1; gateTarget = 1;
+        layout.gates.forEach(function (g, i) { if (g.x <= dist) { gateIdx = i; gateMult = g.m; gateTarget = g.m; } });
+        layout.orbs.forEach(function (o) { if (o.x > dist) o.used = false; });
         chain = 0; bufferT = 0; coyoteT = 0; rot = 0;
         stepDx = 0; stepDy = 0; stepDr = 0;
-        mercyT = 1.2;
-        api.showBanner('Grace intervenes: the fall is forgiven, once per run', 1800);
+        mercyT = 0.5;
+        api.showBanner('Grace intervenes: the fall is forgiven, once per run — back to clear ground', 1800);
         updateHud();
         return;
       }
@@ -5157,6 +5413,11 @@
     function doJump() {
       if (state !== 'playing' || paused) return;
       if (mode === 'dove') return; // dove is hold-to-rise, not jump
+      // One press, one jump (arcade overhaul, Dec 6, 2026): landing
+      // while the button is held no longer auto-jumps — the landing
+      // branches honour only this press buffer, so a press a moment
+      // early still counts, but jump timing stays the player's skill.
+      // Dove flight keeps hold-to-rise; that is its whole mechanic.
       bufferT = dashBuffer;
       if (grounded || coyoteT > 0) {
         vy = mode === 'flip' ? dashJump : -dashJump;
@@ -5171,9 +5432,12 @@
         if (d < 58) {
           o.used = true;
           vy = mode === 'flip' ? dashJump : -dashJump;
-          bonus += 15 + chain * 10;
+          // Halo hops pay more than they used to (25 + 15 per chain
+          // link, was 15 + 10): skill events were worth only ~15-25%
+          // of a finishing score against ~920 of pure distance.
+          bonus += 25 + chain * 15;
           chain += 1;
-          api.showBanner('Halo hop! +' + (15 + (chain - 1) * 10), 900);
+          api.showBanner('Halo hop! +' + (25 + (chain - 1) * 15), 900);
           updateHud();
           return;
         }
@@ -5389,11 +5653,14 @@
         else if (mode === 'flip') { vy = -420; grounded = false; api.showBanner('Heavenward — the ceiling is your floor', 1800); }
         else { vy = 0; grounded = false; api.showBanner('Back on the ground', 1200); }
       }
-      // Speed gates
+      // Speed gates: crossing one pays +15 (arcade overhaul, Dec 6,
+      // 2026) — part of raising the skill share of the score, which
+      // was ~85% odometer.
       layout.gates.forEach(function (g, i) {
         if (i > gateIdx && dist >= g.x) {
           gateIdx = i; gateTarget = g.m;
-          api.showBanner('Speed x' + g.m, 1200);
+          if (!practice) bonus += 15;
+          api.showBanner('Speed x' + g.m + ' · +15', 1200);
         }
       });
       // Quarter marks
@@ -5407,6 +5674,16 @@
       if (!practice && !depthAwarded && bestDepth > 0 && dist >= (bestDepth / 100) * DASH_COURSE) {
         depthAwarded = true; bonus += 25;
         api.showBanner('Past your best depth! +25', 1500);
+      }
+      // Grace safe spot: the last grounded position in normal mode
+      // that is clear of pews and thorns underfoot and has no censer
+      // in the next stretch — where a forgiven fall rewinds to.
+      if (!practice && grounded && mode === 'normal' && dist >= safeDist + 120) {
+        var onObstacle = false;
+        layout.pews.forEach(function (p) { if (dist > p.x - 12 && dist < p.x + p.w + 12) onObstacle = true; });
+        layout.spikes.forEach(function (s) { if (dist > s.x - 16 && dist < s.x + s.w + 16) onObstacle = true; });
+        layout.censers.forEach(function (c) { if (c.x > dist && c.x < dist + 120) onObstacle = true; });
+        if (!onObstacle) safeDist = dist;
       }
       // Practice checkpoint
       if (practice && grounded && mode === 'normal' && (!checkpoint || dist >= checkpoint.dist + 1000)) {
@@ -5434,12 +5711,11 @@
         var g = mode === 'flip' ? -dashGrav : dashGrav;
         vy += g * dt;
         y += vy * dt;
-        if (!grounded) rot += dt * dashRot; // one full turn per full jump (0.69s), so the cube lands square
+        if (!grounded && !reducedMotion()) rot += dt * dashRot; // one full turn per full jump (0.69s), so the cube lands square; the spin is decorative, so reduced-motion players keep a steady cube
         if (mode === 'flip') {
           if (y <= DASH_CEIL + DASH_CUBE / 2 && vy <= 0) {
             y = DASH_CEIL + DASH_CUBE / 2; vy = 0; grounded = true; rot = 0; chain = 0;
-            if (holding) { vy = dashJump; grounded = false; }
-            else if (bufferT > 0) { vy = dashJump; grounded = false; bufferT = 0; }
+            if (bufferT > 0) { vy = dashJump; grounded = false; bufferT = 0; }
           }
           // Ceiling spikes
           if (mercyT <= 0) {
@@ -5461,8 +5737,7 @@
               if (vy >= 0 && prevBottom <= top + 10 && y + DASH_CUBE / 2 >= top) {
                 if (!grounded) spawnDust(120, top); // screen x: the cube sits at 120 on screen
                 y = top - DASH_CUBE / 2; vy = 0; grounded = true; rot = 0; chain = 0; landed = true;
-                if (holding) { vy = -dashJump; grounded = false; }
-                else if (bufferT > 0) { vy = -dashJump; grounded = false; bufferT = 0; }
+                if (bufferT > 0) { vy = -dashJump; grounded = false; bufferT = 0; }
                 break;
               }
               if (y + DASH_CUBE / 2 > top + 10 && y - DASH_CUBE / 2 < DASH_FLOOR) {
@@ -5484,8 +5759,7 @@
             if (y >= DASH_FLOOR - DASH_CUBE / 2 && vy >= 0) {
               y = DASH_FLOOR - DASH_CUBE / 2; vy = 0;
               if (!grounded) { grounded = true; rot = 0; chain = 0; spawnDust(120, DASH_FLOOR); }
-              if (holding) { vy = -dashJump; grounded = false; }
-              else if (bufferT > 0) { vy = -dashJump; grounded = false; bufferT = 0; }
+              if (bufferT > 0) { vy = -dashJump; grounded = false; bufferT = 0; }
             }
           }
           // Walked off a pew edge: start falling
@@ -5585,7 +5859,7 @@
     api.canvas.addEventListener('pointerup', function () { holding = false; });
     api.canvas.addEventListener('pointerleave', function () { holding = false; });
     api.canvas.addEventListener('pointercancel', function () { holding = false; });
-    api.actions.appendChild(el('p', 'game-note', gameNote('Space, Up, W, click or tap to jump. Hold to keep hopping; in dove stretches hold to rise and release to fall. Space or Enter retries this course, R runs a new one.', 'Tap to jump. Hold to keep hopping; in dove stretches hold to rise and release to fall.')));
+    api.actions.appendChild(el('p', 'game-note', gameNote('Space, Up, W, click or tap to jump — one press, one jump; a press a moment before landing still counts. In dove stretches hold to rise and release to fall. Space or Enter retries this course, R runs a new one.', 'Tap to jump — one tap, one jump; a tap a moment before landing still counts. In dove stretches hold to rise and release to fall.')));
     var practiceWrap = el('label', 'game-note', '');
     var practiceBox = document.createElement('input');
     practiceBox.type = 'checkbox';
@@ -5650,6 +5924,7 @@
     envy: { name: 'Envy', letter: 'E', color: '#2e5e4e', hp: 17, speed: 58, reward: 7, trait: 'Swift' },
     lust: { name: 'Lust', letter: 'L', color: '#b8452a', hp: 24, speed: 34, reward: 8, trait: 'Veiled' },
     wrath: { name: 'Wrath', letter: 'W', color: '#a02c3c', hp: 30, speed: 32, reward: 9, trait: 'Regenerating' },
+    despair: { name: 'Despair', letter: 'D', color: '#4a4a55', hp: 44, speed: 26, reward: 9, trait: 'Muffled' },
     greed: { name: 'Greed', letter: 'G', color: '#b28a2e', hp: 22, speed: 30, reward: 8, trait: 'Splitting' },
     gluttony: { name: 'Gluttony', letter: 'Gl', color: '#8a6d3b', hp: 60, speed: 22, reward: 10, trait: 'Hearty' },
     imp: { name: 'Imp', letter: 'i', color: '#c49a3c', hp: 9, speed: 44, reward: 3, trait: 'Swift' }
@@ -5658,6 +5933,7 @@
     Armored: 'choir voices pierce armor',
     Veiled: 'candles cannot see veiled sins; bells, fonts and choir can',
     Regenerating: 'burst it down fast, with bells or choir, before it heals',
+    Muffled: 'bell shots land soft on it; fonts and choir answer it',
     Splitting: 'font splash catches the imps it splits into',
     Swift: 'fonts slow them and candles fire fastest',
     Hearty: 'steady fire wears them down, choir fastest'
@@ -5700,7 +5976,13 @@
     // flat 2 points and a turned-back wave 50, however rich the run gets.
     // Coins still grow with the waves, so the economy snowballs without
     // the score dwarfing the shared parish daily cap in one long run.
-    function score() { return popScore + 50 * wavesDone; }
+    var leakPenalty = 0; // each sin that reaches the door costs 10
+    // score as well as a life (arcade overhaul): leaks used to be
+    // nearly free, so a leaky defence scored like a sound one.
+    var blessingsBought = 0;
+    var nextComp = null; // the coming wave's composition, rolled once
+    // and shown honestly in the preview (see below).
+    function score() { return Math.max(0, popScore + 50 * wavesDone - leakPenalty); }
     function compFor(w) {
       var pool = ['sloth', 'pride'];
       if (w >= 2) pool.push('envy');
@@ -5708,19 +5990,34 @@
       if (w >= 4) pool.push('wrath');
       if (w >= 5) pool.push('greed');
       if (w >= 6) pool.push('gluttony');
+      if (w >= 7) pool.push('despair');
       var n = 4 + w * 2, out = [];
-      for (var i = 0; i < n; i++) out.push(pool[(i + w) % pool.length]);
+      // Randomised within the trait budget (arcade overhaul, Dec 6,
+      // 2026): waves used to be a fixed cycle with zero randomness, so
+      // mastery was memorisation — the same answer board won every
+      // run. The pool, the count and the new-sin tail on waves 2-6 are
+      // unchanged; the order and mix are drawn fresh each wave.
+      for (var i = 0; i < n; i++) out.push(pool[randInt(0, pool.length - 1)]);
       if (w >= 2 && w <= 6) { out[n - 1] = pool[pool.length - 1]; out[n - 2] = pool[pool.length - 1]; }
+      // Shuffle, keeping the new-sin tail at the end on waves 2-6.
+      var shuffleTo = (w >= 2 && w <= 6) ? n - 2 : n;
+      for (var j = shuffleTo - 1; j > 0; j--) { var k = randInt(0, j); var tmp = out[j]; out[j] = out[k]; out[k] = tmp; }
       return out;
     }
-    function previewFor(w) {
-      var comp = compFor(w), seen = {}, names = [], hint = '';
+    function previewOf(comp, w) {
+      var seen = {}, names = [], hint = '';
       comp.forEach(function (t) {
         if (!seen[t]) { seen[t] = true; names.push(DEF_SINS[t].name); }
         if (!hint && DEF_TRAIT_HINT[DEF_SINS[t].trait] && t !== 'sloth') hint = DEF_TRAIT_HINT[DEF_SINS[t].trait];
       });
       if (!hint) hint = DEF_TRAIT_HINT.Hearty;
       return 'Wave ' + w + ': ' + names.join(', ') + ' \u2014 ' + hint + '.';
+    }
+    function previewFor(w) {
+      // The preview reads the STORED next composition, so what it
+      // promises is exactly what marches.
+      if (!nextComp) nextComp = compFor(w);
+      return previewOf(nextComp, w);
     }
     function towerStats(tw) {
       var b = DEF_TOWERS[tw.type];
@@ -5745,6 +6042,7 @@
       applyDiff();
       parishSubmitted['defence'] = false;
       coins = startCoins; lives = startLives; wave = 0; wavesDone = 0; earned = 0; popScore = 0; popped = 0; leaked = 0;
+      leakPenalty = 0; blessingsBought = 0; nextComp = null;
       towers = []; sins = []; projs = []; rings = []; queue = [];
       phase = 'build'; pending = 'bell'; selected = -1; state = 'playing'; paused = false;
       api.pauseBtn.textContent = 'Pause';
@@ -5754,7 +6052,7 @@
       state = 'over';
       var fb = writeBest('defence', score()); best = fb;
       submitParishScore('defence', score());
-      api.showOverlay('<h3>The cathedral fell</h3><p>The sins reached the door on wave ' + Math.max(1, wave) + '.<br>Score: ' + score() + ' &middot; Waves turned back: ' + wavesDone + ' &middot; Sins popped: ' + popped + '<br>Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>The cathedral fell</h3><p>The sins reached the door on wave ' + Math.max(1, wave) + '.<br>Score: ' + score() + ' &middot; Waves turned back: ' + wavesDone + ' &middot; Sins popped: ' + popped + '<br>Best: ' + fb + '</p>' + parishNoteSlot('defence') +
         '<button type="button" class="big-btn press" id="defence-again">Defend again</button>' +
         kbdHint('Keyboard: Space or Enter defends again.') +
         '<button type="button" class="linklike" id="defence-back">Back to arcade</button>');
@@ -5767,9 +6065,10 @@
     function startWave() {
       if (state !== 'playing' || phase !== 'build') return;
       wave += 1;
-      queue = compFor(wave);
+      queue = nextComp || compFor(wave);
+      nextComp = null;
       spawnT = 0; phase = 'wave';
-      api.showBanner(previewFor(wave), 2200);
+      api.showBanner(previewOf(queue, wave), 2200);
       updateHud(); renderPanel();
     }
     function spawnSin(type, dist) {
@@ -5780,10 +6079,15 @@
       var hp = Math.round(d.hp * hpMult * (1 + (wave - 1) * 0.25) * Math.pow(1.055, Math.max(0, wave - 8)));
       sins.push({ type: type, hp: hp, maxHp: hp, dist: dist || 0, slowT: 0, slowF: 1, sinceHit: 9, dead: false });
     }
-    function hurt(s, dmg, pierce) {
+    function hurt(s, dmg, pierce, kind) {
       if (s.dead) return;
       var dealt = dmg;
       if (s.type === 'pride' && !pierce) dealt = dmg * 0.35; // armor: only piercing shots land full
+      // Muffled (Despair): bell shots land soft — a flat 4 off every
+      // bell hit, so the bell swarm that used to answer everything by
+      // volume meets a sin it cannot hum down. Fonts and choir land
+      // full, which gives the defence a reason to diversify.
+      if (s.type === 'despair' && kind === 'bell') dealt = Math.max(1, dmg - 4);
       s.hp -= dealt; s.sinceHit = 0;
       if (s.hp <= 0) killSin(s);
     }
@@ -5803,7 +6107,7 @@
       for (var i = 0; i < towers.length; i++) if (towers[i].plot === plotIdx) { selected = i; renderPanel(); return; }
       if (coins < b.cost) { api.showBanner('Not enough coins for a ' + b.name + ' (' + b.cost + ')', 1500); return; }
       coins -= b.cost;
-      towers.push({ plot: plotIdx, type: pending, branch: '', level: 0, cd: 0 });
+      towers.push({ plot: plotIdx, type: pending, branch: '', level: 0, cd: 0, invested: b.cost });
       selected = towers.length - 1;
       updateHud(); renderPanel();
     }
@@ -5816,6 +6120,7 @@
       var cost = upCost(tw);
       if (coins < cost) { api.showBanner('Not enough coins for that upgrade (' + cost + ')', 1500); return; }
       coins -= cost;
+      tw.invested = (tw.invested || DEF_TOWERS[tw.type].cost) + cost;
       if (tw.level === 0) tw.branch = branch;
       tw.level += 1;
       api.showBanner(DEF_TOWERS[tw.type].name + ': ' + DEF_UPGRADES[tw.type][tw.branch].name + ' ' + tw.level, 1400);
@@ -5841,6 +6146,20 @@
         wb.type = 'button'; wb.id = 'defence-wave';
         wb.addEventListener('click', startWave);
         api.actions.appendChild(wb);
+        // The blessing is the coin sink (arcade overhaul): by wave ~8
+        // every simulated build ended with thousands of unspendable
+        // coins, so surplus gold now buys back lives at a rising
+        // price — a real late-game decision instead of a dead balance.
+        var blessCost = 150 + blessingsBought * 50;
+        var bb = el('button', 'press touch-btn', 'Blessing: +1 life \u00b7 ' + blessCost + ' coins');
+        bb.type = 'button'; bb.id = 'defence-blessing';
+        bb.addEventListener('click', function () {
+          if (coins < blessCost) { api.showBanner('Not enough coins for a blessing (' + blessCost + ')', 1500); return; }
+          coins -= blessCost; blessingsBought += 1; lives += 1;
+          api.showBanner('A blessing on the cathedral \u2014 one more life', 1400);
+          updateHud(); renderPanel();
+        });
+        api.actions.appendChild(bb);
       }
       if (selected >= 0 && towers[selected]) {
         var tw = towers[selected], st = towerStats(tw), ub = DEF_TOWERS[tw.type];
@@ -5864,11 +6183,31 @@
         } else {
           api.actions.appendChild(el('p', 'game-note', 'Fully upgraded along its chosen path.'));
         }
+        // Sell back at half of what was invested (arcade overhaul):
+        // a misplaced tower used to be a permanent mistake; now it is
+        // an expensive one, which is the right shape for a strategy
+        // game.
+        var sellValue = Math.floor((tw.invested || ub.cost) / 2);
+        var sb = el('button', 'press touch-btn', 'Sell this tower \u00b7 ' + sellValue + ' coins back');
+        sb.type = 'button'; sb.id = 'defence-sell';
+        sb.addEventListener('click', function () {
+          var idx = towers.indexOf(tw);
+          if (idx < 0) return;
+          towers.splice(idx, 1);
+          coins += sellValue;
+          selected = -1;
+          api.showBanner(ub.name + ' taken down \u2014 ' + sellValue + ' coins back', 1300);
+          updateHud(); renderPanel();
+        });
+        api.actions.appendChild(sb);
       }
     }
     function updateHud() {
+      // "Sins" counts only sins on the field (arcade overhaul): it
+      // used to include the unspawned queue, so the counter could
+      // show 20 with nothing yet marching.
       api.setHud('<span class="score">Score: ' + score() + '</span><span>Coins: ' + coins + '</span><span>Lives: ' + Math.max(0, lives) + '</span>' +
-        '<span>Wave: ' + wave + '</span><span>Sins: ' + (sins.length + queue.length) + '</span><span>Popped: ' + popped + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Wave: ' + wave + '</span><span>Sins: ' + sins.length + (queue.length ? ' (+' + queue.length + ' to come)' : '') + '</span><span>Popped: ' + popped + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function tick(dt) {
       // Spawning
@@ -5886,8 +6225,8 @@
         var spd = DEF_SINS[s.type].speed * speedMult * (1 + 0.01 * Math.max(0, wave - 10)) * (s.slowT > 0 ? s.slowF : 1);
         s.dist += spd * dt;
         if (s.dist >= pathTotal) {
-          s.dead = true; leaked += 1; lives -= 1;
-          api.showBanner(DEF_SINS[s.type].name + ' reached the cathedral', 1100);
+          s.dead = true; leaked += 1; lives -= 1; leakPenalty += 10;
+          api.showBanner(DEF_SINS[s.type].name + ' reached the cathedral \u2014 a life lost, 10 off the score', 1100);
           if (lives <= 0) { updateHud(); gameOver(); return; }
         }
       }
@@ -5905,7 +6244,7 @@
           if (Math.hypot(cp.x - px, cp.y - py) <= st.range && (!target || cand.dist > target.dist)) target = cand;
         }
         if (target && tw.cd <= 0 && projs.length < 60) { // projectile cap keeps late waves smooth
-          projs.push({ x: px, y: py - 10, target: target, dmg: st.dmg, pierce: st.pierce, splash: st.splash, slowF: st.slowF, slowDur: st.slowDur, font: tw.type === 'font' });
+          projs.push({ x: px, y: py - 10, target: target, dmg: st.dmg, pierce: st.pierce, splash: st.splash, slowF: st.slowF, slowDur: st.slowDur, font: tw.type === 'font', kind: tw.type });
           tw.cd = st.rate;
         }
       });
@@ -5927,10 +6266,10 @@
                 // The sin struck takes the full dose; neighbours caught
                 // in the splash take half, so density alone cannot carry
                 // a font the way it did when every splash landed whole.
-                hurt(vic, vic === pr.target ? pr.dmg : pr.dmg * 0.5, pr.pierce);
+                hurt(vic, vic === pr.target ? pr.dmg : pr.dmg * 0.5, pr.pierce, pr.kind);
               }
             });
-          } else hurt(pr.target, pr.dmg, pr.pierce);
+          } else hurt(pr.target, pr.dmg, pr.pierce, pr.kind);
         } else { pr.x += dx / dd * step; pr.y += dy / dd * step; }
       }
       projs = projs.filter(function (x) { return !x.done; });
@@ -6075,7 +6414,7 @@
       });
       if (bestI >= 0 && bestD <= 24) placeTower(bestI);
     });
-    api.showOverlay('<h3>Cathedral Defence</h3><p>The seven sins are marching on the cathedral along the stone path. Raise bell, candle, font and choir towers on the grass plots and turn them back before they reach the door. Every tower is yours from wave 1; each one upgrades twice along a single chosen path, and the wave preview names what is coming so you can plan. ' + gameMark('defence') + '</p>' +
+    api.showOverlay('<h3>Cathedral Defence</h3><p>The seven sins are marching on the cathedral along the stone path. Raise bell, candle, font and choir towers on the grass plots and turn them back before they reach the door. Every tower is yours from wave 1; each one upgrades twice along a single chosen path, and the wave preview names what is coming so you can plan. A tower can be sold back at half what you put into it, surplus coins buy blessings (extra lives) between waves, and every sin that reaches the door costs a life and 10 off your score. From wave 7, Despair marches too — muffled against bells, so fonts and choir must answer it. ' + gameMark('defence') + '</p>' +
       diffPickerHtml('defence', diff) +
       '<button type="button" class="big-btn press" id="defence-start">Start defending</button>' +
       kbdHint('Keyboard: Space or Enter starts. 1 to 4 choose a tower, B begins the wave.'));
@@ -6213,9 +6552,15 @@
     var totalLeagues = 32, feastDay = 20, graceDays = 4, maxEnergy = 6;
     var startCoins = 20, startFood = 4, priceOff = 0, stormHarm = 2, eventChance = 0.45;
     function applyPilgrimDiff() {
-      if (diff === 'easy') { totalLeagues = 26; feastDay = 24; graceDays = 5; maxEnergy = 7; startCoins = 26; startFood = 5; priceOff = 0; stormHarm = 1; eventChance = 0.35; }
-      else if (diff === 'hard') { totalLeagues = 38; feastDay = 16; graceDays = 3; maxEnergy = 6; startCoins = 14; startFood = 3; priceOff = 1; stormHarm = 3; eventChance = 0.55; }
-      else { totalLeagues = 32; feastDay = 20; graceDays = 4; maxEnergy = 6; startCoins = 20; startFood = 4; priceOff = 0; stormHarm = 2; eventChance = 0.45; }
+      // Feast days tightened (arcade overhaul, Dec 6, 2026): the old
+      // Medium feast (day 20) sat two weeks past the day a heads-down
+      // walker arrives (day 6-7), so the deadline had no teeth and
+      // three of the eight endings were unreachable without
+      // self-sabotage. Day 14 still forgives a journey with real
+      // stops in it; it just asks the pilgrim to keep moving.
+      if (diff === 'easy') { totalLeagues = 26; feastDay = 18; graceDays = 5; maxEnergy = 7; startCoins = 26; startFood = 5; priceOff = 0; stormHarm = 1; eventChance = 0.35; }
+      else if (diff === 'hard') { totalLeagues = 38; feastDay = 12; graceDays = 3; maxEnergy = 6; startCoins = 14; startFood = 3; priceOff = 1; stormHarm = 3; eventChance = 0.55; }
+      else { totalLeagues = 32; feastDay = 14; graceDays = 4; maxEnergy = 6; startCoins = 20; startFood = 4; priceOff = 0; stormHarm = 2; eventChance = 0.45; }
     }
     applyPilgrimDiff();
     var best = readBest('pilgrim');
@@ -6223,6 +6568,7 @@
     // intro card reads sensibly before the road is begun; startRun
     // resets every one of them for the walk itself.
     var day = 1, leagues = 0, energy = maxEnergy, food = startFood, coins = startCoins, faith = 5, health = 10, alms = 0;
+    var boughtToday = false; // one market visit per day (see buyItem)
     var flags = {}, firedOnce = {}, lastEventDay = {}, stageSeen = { 0: true };
     var over = false, started = false, note = '', pendingEvent = null, pendingVisible = [];
     function stage() { return pilgrimStageOf(leagues, totalLeagues); }
@@ -6237,7 +6583,23 @@
       // The journey so far: ground covered, faith gathered, hands
       // opened, strength kept, and a little for what is left in the
       // purse. Arrival and earliness are added at the end (endRun).
-      return Math.max(0, Math.round(leagues * 6 + Math.min(faith, 40) * 2 + alms * 12 + health * 6 + Math.min(coins, 30)));
+      // Faith counts past 40 now (arcade overhaul, Dec 6, 2026), at
+      // half rate: it used to stop counting at 40 while accruing to
+      // 100, so deep faith was invisible to the score.
+      return Math.max(0, Math.round(leagues * 6 + Math.min(faith, 40) * 2 + Math.max(0, faith - 40) + alms * 12 + health * 6 + Math.min(coins, 30)));
+    }
+    // The open hand: arriving with real faith and a habit of giving
+    // pays a named bonus, so the score and the story point the same
+    // way (baseline play found the fastest, least generous road
+    // outscored every faithful one).
+    function openHandBonus() { return (faith >= 25 && alms >= 3) ? 60 : 0; }
+    // What the score would be if he arrived today: the stats bar shows
+    // this projection because the old live number silently excluded
+    // the arrival and earliness terms the final score includes — the
+    // number on screen during play was not the number the run was
+    // actually earning.
+    function arrivalScoreToday() {
+      return scoreNow() + 240 + (day <= feastDay ? (feastDay - day) * 6 : 0) + openHandBonus();
     }
     function figureSvg() {
       // The road itself, drawn as five stations with the shrine at the
@@ -6281,7 +6643,8 @@
         '<span>Coins: <b>' + coins + '</b></span>' +
         '<span>Faith: <b>' + faith + '</b></span>' +
         '<span>Health: <b>' + health + '/10</b></span>' +
-        '<span>Score: <b>' + scoreNow() + '</b></span>' +
+        '<span>Score so far: <b>' + scoreNow() + '</b></span>' +
+        '<span>Score if he arrived today: <b>' + arrivalScoreToday() + '</b></span>' +
         (diff !== 'medium' ? '<span>Difficulty: ' + DIFF_LABEL[diff] + '</span>' : '') +
         '<span>Best: ' + best + '</span>';
       figure.innerHTML = figureSvg() + '<p class="pilgrim-rankname">' + PILGRIM_STAGES[stage()] + ' \u00b7 ' + leagues + ' of ' + totalLeagues + ' leagues</p>';
@@ -6326,13 +6689,18 @@
     function endRun(reason, arrived) {
       over = true;
       var g = gradeEnding(arrived);
-      var score = scoreNow() + (arrived ? 240 + (day <= feastDay ? (feastDay - day) * 18 : 0) : 0);
+      // Earliness pays 6 a day, not 18 (arcade overhaul): at 18 it
+      // was worth up to ~250 points — more than the entire faith and
+      // alms economies combined — so the dominant strategy was to
+      // sprint past every decision the road offered.
+      var score = scoreNow() + (arrived ? 240 + (day <= feastDay ? (feastDay - day) * 6 : 0) + openHandBonus() : 0);
+      if (arrived && openHandBonus()) g.lines.push('He arrived with an open hand \u2014 faith ' + faith + ', and ' + alms + ' gifts given on the road: +60.');
       var fb = writeBest('pilgrim', score); best = fb;
       submitParishScore('pilgrim', score);
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
         '<p class="pilgrim-grade" style="font-size:19px;font-weight:700;color:#6e1a26;margin:2px 0 6px;">' + esc(g.title) + '</p>' +
         '<p>' + g.lines.map(esc).join('<br>') + '<br>' +
-        'Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        'Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('pilgrim') +
         '<button type="button" class="big-btn press" id="pilgrim-again">Walk the road again</button> ' +
         kbdHint('Keyboard: Space or Enter walks the road again.') +
         '<button type="button" class="linklike" id="pilgrim-back2">Back to arcade</button>';
@@ -6397,7 +6765,7 @@
       });
       html += '</div>';
       if (PILGRIM_MARKETS[st]) {
-        html += '<p style="margin:12px 0 0;"><b>The market:</b></p><p style="margin:6px 0 0;">' +
+        html += '<p style="margin:12px 0 0;"><b>The market</b> <span class="pilgrim-nums">(one purchase a day — the stall-keeper keeps pilgrim hours)</span>:</p><p style="margin:6px 0 0;">' +
           '<button type="button" class="chip press" id="buy-bread">Bread \u00b7 ' + breadPrice() + ' coins (Food +1)</button> ' +
           '<button type="button" class="chip press" id="buy-meat">Salt meat \u00b7 ' + meatPrice() + ' coins (Food +2)</button>' +
           (!flags.cloak && (st === 1 || st === 3) ? ' <button type="button" class="chip press" id="buy-cloak">Warm cloak \u00b7 ' + cloakPrice() + ' coins (the pass will be cold)</button>' : '') +
@@ -6422,10 +6790,16 @@
     }
     function buyItem(kind) {
       if (over || !started || pendingEvent) return;
+      // One market visit a day (arcade overhaul): buying used to be a
+      // free action with no limit and no cost in time, so the market
+      // was a vending machine bolted onto the road. One purchase a
+      // day makes provisioning a decision again.
+      if (boughtToday) { ledgerEntry('<b>Day ' + day + ' \u2014 the market:</b> The stall-keeper waves him off \u2014 one visit a day, friend. The road is waiting.'); showDay(); return; }
       if (kind === 'bread') { if (coins < breadPrice()) return; coins -= breadPrice(); food += 1; note = 'A loaf, still warm, goes into the pack.'; }
       else if (kind === 'meat') { if (coins < meatPrice()) return; coins -= meatPrice(); food += 2; note = 'Salt meat, hard as a psalm and twice as lasting.'; }
       else if (kind === 'cloak') { if (flags.cloak || coins < cloakPrice()) return; coins -= cloakPrice(); flags.cloak = true; note = 'A warm cloak, thick and plain. The pass will still be cold — but not through this.'; }
       else return;
+      boughtToday = true;
       ledgerEntry('<b>Day ' + day + ' \u2014 the market:</b> ' + esc(note));
       showDay();
     }
@@ -6554,6 +6928,7 @@
       if (health <= 0) { endRun('His strength gives out on the road.', false); return; }
       day += 1;
       energy = maxEnergy;
+      boughtToday = false;
       if (day > feastDay + graceDays) { endRun('The season turns, and the shrine road closes for the year.', false); return; }
       var ev = morningEvent();
       if (ev) {
@@ -6576,7 +6951,7 @@
     function startRun() {
       applyPilgrimDiff();
       parishSubmitted['pilgrim'] = false;
-      day = 1; leagues = 0; energy = maxEnergy; food = startFood; coins = startCoins; faith = 5; health = 10; alms = 0;
+      day = 1; leagues = 0; energy = maxEnergy; food = startFood; coins = startCoins; faith = 5; health = 10; alms = 0; boughtToday = false;
       flags = {}; firedOnce = {}; lastEventDay = {}; stageSeen = { 0: true };
       over = false; started = true; pendingEvent = null;
       note = 'First morning on the road. The shrine is ' + totalLeagues + ' leagues off, the feast is in ' + feastDay + ' days, and the pack holds ' + startFood + ' food and ' + startCoins + ' coins.';
@@ -6643,6 +7018,10 @@
     var best = readBest('procession');
     var line = [], dir = { x: 1, y: 0 }, queued = [], acc = 0, curStep = stepMs;
     var candle = null, golden = null, goldenT = 0, sinceGolden = 0;
+    // The golden interval jitters per cycle (goldenEvery +/- 2, rolled
+    // each time a golden resolves) so a strong player cannot
+    // pre-position on a fixed every-9-candles rhythm.
+    var nextGoldenAt = 9;
     var score = 0, lit = 0, goldLit = 0, popups = [], flick = 0;
     function occupied(x, y) {
       for (var i = 0; i < line.length; i++) if (line[i].x === x && line[i].y === y) return true;
@@ -6653,14 +7032,33 @@
       var x, y, guard = 0;
       do { x = randInt(1, PROC_COLS - 2); y = randInt(1, PROC_ROWS - 2); guard++; }
       while (guard < 60 && (occupied(x, y) || (candle && candle.x === x && candle.y === y) || (golden && golden.x === x && golden.y === y)));
+      if (occupied(x, y) || (candle && candle.x === x && candle.y === y) || (golden && golden.x === x && golden.y === y)) {
+        // The roll gave up: fall back to a scan for the first genuinely
+        // free cell (from a random offset) instead of returning a cell
+        // inside the line, where a candle would be a dead spawn or a
+        // freebie (arcade overhaul, Dec 6, 2026).
+        var off = randInt(0, PROC_COLS * PROC_ROWS - 1);
+        for (var i = 0; i < PROC_COLS * PROC_ROWS; i++) {
+          var idx = (off + i) % (PROC_COLS * PROC_ROWS);
+          var cx = idx % PROC_COLS, cy = Math.floor(idx / PROC_COLS);
+          if (!occupied(cx, cy) && !(candle && candle.x === cx && candle.y === cy) && !(golden && golden.x === cx && golden.y === cy)) return { x: cx, y: cy };
+        }
+      }
       return { x: x, y: y };
     }
     function startGame() {
       applyDiff();
       parishSubmitted['procession'] = false;
-      line = [{ x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
+      // Start one notch awake (arcade overhaul, Dec 6, 2026): the line
+      // begins at five, not three, and the first candle waits in the
+      // far half of the nave, so the first route already crosses open
+      // floor instead of opening with twenty seconds of formality.
+      line = [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
       dir = { x: 1, y: 0 }; queued = []; acc = 0; curStep = stepMs;
-      candle = freeCell(); golden = null; goldenT = 0; sinceGolden = 0;
+      candle = freeCell();
+      var guard = 0;
+      while (candle.x < PROC_COLS / 2 + 2 && guard++ < 40) candle = freeCell();
+      golden = null; goldenT = 0; sinceGolden = 0; nextGoldenAt = goldenEvery + randInt(-2, 2);
       score = 0; lit = 0; goldLit = 0; popups = [];
       state = 'playing'; paused = false; api.pauseBtn.textContent = 'Pause';
       api.hideOverlay(); updateHud();
@@ -6686,12 +7084,13 @@
       line.unshift(head);
       if (golden && head.x === golden.x && head.y === golden.y) {
         score += 50; goldLit++; golden = null; goldenT = 0; sinceGolden = 0;
+        nextGoldenAt = goldenEvery + randInt(-2, 2);
         popups.push({ x: head.x, y: head.y, text: '+50', color: '#e9c44a', t: 0.9 });
       } else if (candle && head.x === candle.x && head.y === candle.y) {
         score += 10; lit++; sinceGolden++;
         popups.push({ x: head.x, y: head.y, text: '+10', color: '#f7ecd4', t: 0.7 });
         candle = freeCell();
-        if (sinceGolden >= goldenEvery && !golden) { golden = freeCell(); goldenT = 7; }
+        if (sinceGolden >= nextGoldenAt && !golden) { golden = freeCell(); goldenT = 7; }
         // The pace quickens a touch with every five candles.
         curStep = Math.max(stepMs * 0.62, stepMs - Math.floor(lit / 5) * 4);
       } else {
@@ -6708,7 +7107,7 @@
         : score >= 100 ? 'The line held together respectably before it tangled.'
         : 'The procession broke early. The candles are patient; they will wait for tomorrow.';
       api.showOverlay('<h3>The procession breaks</h3>' +
-        '<p>' + verdict + '<br>Candles lit: ' + lit + (goldLit ? ' &middot; Golden: ' + goldLit : '') + ' &middot; Followers in line: ' + line.length + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        '<p>' + verdict + '<br>Candles lit: ' + lit + (goldLit ? ' &middot; Golden: ' + goldLit : '') + ' &middot; Followers in line: ' + line.length + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('procession') +
         '<button type="button" class="big-btn press" id="proc-again">Process again</button>' +
         kbdHint('Keyboard: Space or Enter processes again.') +
         '<button type="button" class="linklike" id="proc-back">Back to arcade</button>');
@@ -6719,8 +7118,11 @@
       updateHud();
     }
     function updateHud() {
+      // Pace is shown because the quickening is the game's main
+      // late-run pressure: stated as steps per second, it turns a
+      // death at speed into a readable one.
       api.setHud('<span class="score">Score: ' + score + '</span>' +
-        '<span>Candles: ' + lit + '</span><span>Line: ' + (line.length || 3) + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Candles: ' + lit + '</span><span>Line: ' + (line.length || 5) + '</span><span>Pace: ' + (1000 / curStep).toFixed(1) + '/s</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function drawCandle(ctx, x, y, gold, t) {
       var cx = x * PROC_CELL + PROC_CELL / 2, cy = y * PROC_CELL + PROC_CELL / 2;
@@ -6750,9 +7152,10 @@
       });
       if (candle) drawCandle(ctx, candle.x, candle.y, false, flick);
       if (golden) {
-        drawCandle(ctx, golden.x, golden.y, true, flick);
-        if (goldenT < 2.2 && Math.floor(flick * 5) % 2 === 0) { /* the golden candle flickers out as its time runs */ }
-        else drawCandle(ctx, golden.x, golden.y, true, flick);
+        // Drawn once, inside the flicker rule: the old code drew the
+        // golden unconditionally and then again on alternate flicker
+        // phases, doubling its glow for the last 2.2 seconds.
+        if (!(goldenT < 2.2 && Math.floor(flick * 5) % 2 === 0)) drawCandle(ctx, golden.x, golden.y, true, flick);
       }
       // The line: the bearer first, gold with his flame, then the
       // followers in burgundy, each a touch smaller down the line.
@@ -6789,7 +7192,7 @@
       popups.forEach(function (p) { p.t -= dt; });
       popups = popups.filter(function (p) { return p.t > 0; });
       if (paused || state !== 'playing') return;
-      if (golden) { goldenT -= dt; if (goldenT <= 0) { golden = null; sinceGolden = 0; } }
+      if (golden) { goldenT -= dt; if (goldenT <= 0) { golden = null; sinceGolden = 0; nextGoldenAt = goldenEvery + randInt(-2, 2); } }
       acc += dt * 1000;
       while (acc >= curStep && state === 'playing') { acc -= curStep; step(); }
     }
@@ -6877,7 +7280,12 @@
       panes = [];
       // The window is round in spirit: the middle rows run the full
       // width, the outer rows step in, like a rose over the door.
-      var shape = [6, 8, 10, 10, 8, 6];
+      // Later windows change SHAPE, not just speed (arcade overhaul):
+      // window 2 is waisted in the middle, window 3 is heavy at the
+      // edges, and the three shapes cycle — progression changes the
+      // puzzle, not only the pace. All hold 48 panes.
+      var shapes = [[6, 8, 10, 10, 8, 6], [8, 10, 6, 6, 10, 8], [10, 8, 6, 6, 8, 10]];
+      var shape = shapes[(level - 1) % shapes.length];
       for (var r = 0; r < 6; r++) {
         var n = shape[r], x0 = ROSE_X0 + (ROSE_COLS - n) * ROSE_PANE_W / 2;
         for (var c = 0; c < n; c++) {
@@ -6889,13 +7297,19 @@
       var s = baseSpeed + (level - 1) * 22;
       return ball.slowT > 0 ? s * 0.68 : s;
     }
+    var serveT = 0, aimRel = 0; // serve clock and aim: the launch angle
+    // comes from where the pointer sits relative to the ledge centre,
+    // the same mapping as a bounce — the first shot of every life is a
+    // decision, not a dice roll. A stuck ball looses itself after ten
+    // seconds, so a run can no longer be frozen forever on the serve.
     function serve() {
       ball.stuck = true; ball.x = paddle.x; ball.y = GAME_H - 34;
       ball.vx = 0; ball.vy = 0;
+      serveT = 0; aimRel = 0;
     }
     function launch() {
       if (!ball.stuck || state !== 'playing' || paused) return;
-      var sp = ballSpeed(), ang = rand(-0.5, 0.5);
+      var sp = ballSpeed(), ang = aimRel * 1.05;
       ball.vx = Math.sin(ang) * sp; ball.vy = -Math.cos(ang) * sp;
       ball.stuck = false;
     }
@@ -6934,7 +7348,7 @@
         : cleared >= 30 ? 'So close to a full window. The last panes are the stubborn ones.'
         : 'The ball got away. The window keeps its panes for another day.';
       api.showOverlay('<h3>The ball is lost</h3>' +
-        '<p>' + verdict + '<br>Panes cleared: ' + cleared + ' &middot; Windows finished: ' + (level - 1) + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+        '<p>' + verdict + '<br>Panes cleared: ' + cleared + ' &middot; Windows finished: ' + (level - 1) + '<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('rose') +
         '<button type="button" class="big-btn press" id="rose-again">Glaze it again</button>' +
         kbdHint('Keyboard: Space or Enter glazes again.') +
         '<button type="button" class="linklike" id="rose-back">Back to arcade</button>');
@@ -6950,10 +7364,25 @@
     }
     function dropGift(x, y) {
       var kinds = ['wide', 'slow', 'life'];
-      var kind = kinds[randInt(0, diff === 'easy' ? 2 : 2)];
+      // The spare light is the strongest gift: on Medium and Hard it is
+      // the rarer roll (the old picker rolled all three evenly at
+      // every difficulty — a dead ternary where weighting was meant to
+      // live).
+      var kind;
+      if (diff === 'easy') kind = kinds[randInt(0, 2)];
+      else { var roll = Math.random(); kind = roll < 0.4 ? 'wide' : roll < 0.8 ? 'slow' : 'life'; }
       gifts.push({ x: x, y: y, kind: kind, t: 0 });
     }
     function stepBall(dt) {
+      // Substepped (arcade overhaul): past ~420px/s the ball steps
+      // ~16px a frame against a ~22px ledge-catch window, so a fast
+      // ball could tunnel past the ledge between frames. The step is
+      // split so no substep moves the ball more than ~8px.
+      var sp0 = ballSpeed();
+      var n = Math.max(1, Math.min(4, Math.ceil(sp0 * dt / 8)));
+      for (var si = 0; si < n; si++) stepBallOnce(dt / n);
+    }
+    function stepBallOnce(dt) {
       if (ball.stuck) { ball.x = paddle.x; ball.y = GAME_H - 34; return; }
       var sp = ballSpeed(), cur = Math.hypot(ball.vx, ball.vy);
       if (cur > 0) { ball.vx = ball.vx / cur * sp; ball.vy = ball.vy / cur * sp; }
@@ -6982,7 +7411,10 @@
             var pts = ROSE_ROW_PTS[p.row];
             score += pts;
             popups.push({ x: p.x + p.w / 2, y: p.y + 8, text: '+' + pts, color: '#f7ecd4', t: 0.6 });
-            if (Math.random() < 0.09) dropGift(p.x + p.w / 2, p.y + p.h);
+            // Gift rate trimmed (arcade overhaul): 9% of panes paid
+            // ~4.3 gifts a window and mid-window stretches went slack
+            // with wide + slow overlapping; 6% keeps them events.
+            if (Math.random() < 0.06) dropGift(p.x + p.w / 2, p.y + p.h);
             if (panes.every(function (q) { return q.dead; })) { nextWindow(); return; }
           }
           // Bounce off the shallower axis of overlap.
@@ -7002,9 +7434,18 @@
       popups = popups.filter(function (p) { return p.t > 0; });
       if (paused || state !== 'playing') return;
       var ax = keys ? keys.axis().x : 0;
-      if (ax) paddle.x = clamp(paddle.x + ax * 380 * dt, paddle.w / 2, GAME_W - paddle.w / 2);
+      if (ax) { paddle.x = clamp(paddle.x + ax * 380 * dt, paddle.w / 2, GAME_W - paddle.w / 2); paddleTarget = null; }
+      // Pointer steering: travel toward the pointer at 900px/s —
+      // quick enough to feel direct, no longer an instant teleport
+      // that made keyboard play the strictly worse input.
+      if (paddleTarget !== null) {
+        var pd = paddleTarget - paddle.x, pMax = 900 * dt;
+        paddle.x += clamp(pd, -pMax, pMax);
+        if (Math.abs(pd) <= pMax) paddleTarget = null;
+      }
       if (paddle.wideT > 0) { paddle.wideT -= dt; if (paddle.wideT <= 0) paddle.w = 84; }
       if (ball.slowT > 0) ball.slowT -= dt;
+      if (ball.stuck) { serveT += dt; if (serveT >= 10) launch(); }
       stepBall(dt);
       // Falling gifts: catch one on the ledge for its gift.
       for (var i = gifts.length - 1; i >= 0; i--) {
@@ -7070,6 +7511,15 @@
         ctx.fillStyle = '#f7ecd4'; ctx.fill();
         ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1.5; ctx.stroke();
         if (ball.stuck && state === 'playing') {
+          // The aim guide: a short dashed ray at the launch angle the
+          // pointer is currently asking for, so the serve reads as a
+          // shot being lined up.
+          var aAng = aimRel * 1.05;
+          ctx.strokeStyle = 'rgba(247,236,212,0.55)'; ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(bgx, bgy - 8);
+          ctx.lineTo(bgx + Math.sin(aAng) * 52, bgy - 8 - Math.cos(aAng) * 52); ctx.stroke();
+          ctx.setLineDash([]);
           ctx.fillStyle = '#f7ecd4'; ctx.font = '13px Georgia'; ctx.textAlign = 'center';
           ctx.fillText(hasKeyboard() ? 'Click, tap or press Space to loose the ball' : 'Tap to loose the ball', GAME_W / 2, GAME_H - 48);
           ctx.textAlign = 'left';
@@ -7104,9 +7554,16 @@
       if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
       if (k === ' ' && state === 'playing' && !paused) { e.preventDefault(); launch(); }
     }
+    var paddleTarget = null; // where the pointer wants the ledge: the
+    // ledge travels there at a capped speed (see tick) instead of
+    // teleporting, so pointer play is responsive but not strictly
+    // faster than the keyboard's 380px/s hands.
     function movePaddleTo(clientPt) {
       var pt = canvasPoint(api.canvas, clientPt);
-      paddle.x = clamp(pt.x, paddle.w / 2, GAME_W - paddle.w / 2);
+      // While the ball waits on the ledge, the pointer's position
+      // relative to the ledge centre is the serve aim.
+      if (ball.stuck) aimRel = clamp((pt.x - paddle.x) / (paddle.w / 2), -1, 1);
+      paddleTarget = clamp(pt.x, paddle.w / 2, GAME_W - paddle.w / 2);
     }
     api.canvas.addEventListener('pointerdown', function (e) { movePaddleTo(e); launch(); });
     api.canvas.addEventListener('pointermove', function (e) { if (state === 'playing' && !paused) movePaddleTo(e); });
@@ -7128,11 +7585,18 @@
       if (keys) keys.cleanup();
     };
   }
-  // ================= The Night Watch (challenger) =================
-  // A fixed-screen vigil: the sins descend in ranks on the sleeping
-  // parish, and the watchman's candle answers with a steady tongue of
-  // flame. One input only — move — because the candle fires on its
-  // own; the skill is where to stand and when to cross the floor.
+  // ================= Ember Guard =================
+  // Embers drift over the parish rooftops on a dry wind. Tap where an
+  // ember will be: the nearest font with water throws an arc that
+  // blooms where it lands, and anything falling through the bloom is
+  // quenched. A quenched ember blooms smaller in its turn, so one good
+  // shot can chain through a cluster — but a chain pays its bonus at
+  // most twice per shot, so a lucky split cluster cannot outscore
+  // three honest direct hits. The water takes time to arrive in
+  // proportion to the distance thrown, so leading a far ember is a
+  // real skill. Every ember's landing point is marked on the ground
+  // line, burgundy when it threatens a roof or a font, so the player
+  // can prioritise instead of guessing.
   function mountEmber(parent, onBack) {
     var api = createStage(parent, { title: 'Ember Guard', onBack: onBack });
     var diff = readDiff('ember');
@@ -7162,12 +7626,22 @@
       ];
     }
     var fonts = [];
-    function resetFonts() { fonts = EMBER_FONTS.map(function (x) { return { x: x, ammo: 8, alive: true }; }); }
+    // The fonts are not interchangeable (arcade overhaul, Dec 6, 2026):
+    // the middle font holds more water (10) but blooms smaller (30px);
+    // the two edge fonts hold less (7) and bloom wider (40px). Which
+    // font answers is still decided by the tap, but what it can do when
+    // it gets there now depends on where it stands.
+    function resetFonts() {
+      fonts = EMBER_FONTS.map(function (x, i) {
+        var mid = i === 1;
+        return { x: x, ammo: mid ? 10 : 7, ammoMax: mid ? 10 : 7, bloom: mid ? 30 : 40, alive: true };
+      });
+    }
     function startWave() {
       wave++;
       toLaunch = waveSize + (wave - 1) * 3;
       launchT = 0.5;
-      fonts.forEach(function (f) { if (f.alive) f.ammo = 8; });
+      fonts.forEach(function (f) { if (f.alive) f.ammo = f.ammoMax; });
       api.showBanner('Wave ' + wave + ' — embers over the rooftops', 1500);
       updateHud();
     }
@@ -7186,7 +7660,7 @@
       state = 'over';
       var fb = writeBest('ember', score); best = fb;
       submitParishScore('ember', score);
-      api.showOverlay('<h3>The last roof falls</h3><p>The village rebuilds at dawn; it always does. You kept the embers off through wave ' + wave + ' and quenched ' + quenched + '.<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' +
+      api.showOverlay('<h3>The last roof falls</h3><p>The village rebuilds at dawn; it always does. You kept the embers off through wave ' + wave + ' and quenched ' + quenched + '.<br>Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('ember') +
         '<button type="button" class="big-btn press" id="ember-again">Stand guard again</button>' +
         kbdHint('Keyboard: Space or Enter stands guard again.') +
         '<button type="button" class="linklike" id="ember-back">Back to arcade</button>');
@@ -7210,8 +7684,14 @@
       });
       if (!bestF) { api.showBanner('The fonts are dry — hold on for the wave to end', 1300); return; }
       bestF.ammo--;
-      streams.push({ x0: bestF.x, y0: 268, x1: tx, y1: ty, t: 0, dur: 0.22 });
-      clouds.push({ x: tx, y: ty, r: 2, max: 34, t: 0, life: 0.85, grow: 0.16 });
+      // The water takes time to arrive, in proportion to the throw: a
+      // far tap blooms later than a near one, so leading a distant
+      // ember is a judgement, not a teleport. The cloud's clock starts
+      // negative and it neither shows nor quenches until it lands.
+      var dist = Math.hypot(tx - bestF.x, ty - 268);
+      var travel = 0.16 + dist / 1500;
+      streams.push({ x0: bestF.x, y0: 268, x1: tx, y1: ty, t: 0, dur: travel });
+      clouds.push({ x: tx, y: ty, r: 2, max: bestF.bloom, t: -travel, life: 0.85, grow: 0.16, chainLeft: 2 });
       updateHud();
     }
     var emberBg = null;
@@ -7268,12 +7748,28 @@
         ctx.beginPath(); ctx.moveTo(s.x0, s.y0 - 16);
         ctx.quadraticCurveTo((s.x0 + cx) / 2, Math.min(s.y0, cy) - 30, cx, cy); ctx.stroke();
       });
-      // Clouds of quenched water hanging in the air.
+      // Clouds of quenched water hanging in the air. A cloud still in
+      // flight (t < 0) is only the stream above; it draws nothing here.
       clouds.forEach(function (c) {
+        if (c.t < 0) return;
         var a = c.t < c.grow ? c.t / c.grow : Math.max(0, 1 - (c.t - c.grow) / (c.life - c.grow));
         ctx.fillStyle = 'rgba(170,205,245,' + (0.34 * a).toFixed(2) + ')';
         ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(220,238,255,' + (0.5 * a).toFixed(2) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
+      });
+      // Landing markers: a small chevron on the ground line where
+      // each ember will come down — burgundy when it threatens a roof
+      // or a font, quiet grey when it will land on bare ground and
+      // cost nothing. Prioritising is the game's core skill; the
+      // marker makes it teachable in play instead of guesswork.
+      embers.forEach(function (e) {
+        if (e.landX == null) return;
+        var threat = false;
+        homes.forEach(function (h) { if (h.alive && Math.abs(e.landX - h.x) < h.w / 2 + 4) threat = true; });
+        fonts.forEach(function (f) { if (f.alive && Math.abs(e.landX - f.x) < 14) threat = true; });
+        ctx.fillStyle = threat ? 'rgba(217,138,148,0.95)' : 'rgba(247,236,212,0.35)';
+        ctx.beginPath();
+        ctx.moveTo(e.landX - 5, 280); ctx.lineTo(e.landX + 5, 280); ctx.lineTo(e.landX, 286); ctx.closePath(); ctx.fill();
       });
       // Embers, with their trails.
       embers.forEach(function (e) {
@@ -7297,16 +7793,25 @@
         ctx.fillText(hasKeyboard() ? 'Paused — press P to resume' : 'Paused — tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
       }
     }
-    function quench(e, chained) {
+    function quench(e, chained, src) {
       e.dead = true; quenched++;
-      score += chained ? 15 : 25;
-      if (!chained) clouds.push({ x: e.x, y: e.y, r: 3, max: 17, t: 0, life: 0.5, grow: 0.1 });
+      if (!chained) {
+        score += 25;
+        clouds.push({ x: e.x, y: e.y, r: 3, max: 17, t: 0, life: 0.5, grow: 0.1, chainLeft: 2 });
+      } else if (src && src.chainLeft > 0) {
+        // A chain pays its +15 at most twice per original shot; beyond
+        // that the ember still dies (the water is real) but pays
+        // nothing and starts no new bloom, so split-cluster luck
+        // cannot outscore honest direct hits.
+        score += 15;
+        clouds.push({ x: e.x, y: e.y, r: 3, max: 17, t: 0, life: 0.5, grow: 0.1, chainLeft: src.chainLeft - 1 });
+      }
     }
     function tick(dt) {
       if (paused || destroyed || state !== 'playing') return;
       streams.forEach(function (s) { s.t += dt; });
       streams = streams.filter(function (s) { return s.t < s.dur; });
-      clouds.forEach(function (c) { c.t += dt; if (c.t < c.grow) c.r = c.max * (c.t / c.grow); });
+      clouds.forEach(function (c) { c.t += dt; if (c.t >= 0 && c.t < c.grow) c.r = c.max * (c.t / c.grow); });
       clouds = clouds.filter(function (c) { return c.t < c.life; });
       debris.forEach(function (d) { d.t -= dt; d.y -= 12 * dt; });
       debris = debris.filter(function (d) { return d.t > 0; });
@@ -7321,8 +7826,14 @@
           if (targets.length) {
             var tx = targets[randInt(0, targets.length - 1)];
             var sx = clamp(tx + rand(-130, 130), 16, GAME_W - 16);
-            var fall = (288 - 6) / emberSpeed * (1 + wave * 0.04);
-            embers.push({ x: sx, y: -6, vx: (tx - sx) / fall, vy: emberSpeed * (1 + wave * 0.04), split: Math.random() < splitChance, splitAt: rand(90, 170) });
+            // Fall time must DIVIDE by the wave speed factor, matching
+            // vy below. The old formula multiplied by it, so the coded
+            // fall ran long by (1 + 0.04*wave)^2 and embers landed
+            // short of their targets — by wave 5 they could miss a
+            // building entirely and late waves partly defended
+            // themselves (arcade overhaul, Dec 6, 2026).
+            var fall = (288 - 6) / (emberSpeed * (1 + wave * 0.04));
+            embers.push({ x: sx, y: -6, vx: (tx - sx) / fall, vy: emberSpeed * (1 + wave * 0.04), landX: tx, split: Math.random() < splitChance, splitAt: rand(90, 170) });
           }
         }
       }
@@ -7330,13 +7841,17 @@
         e.x += e.vx * dt; e.y += e.vy * dt;
         if (e.split && !e.splitDone && e.y > e.splitAt) {
           e.splitDone = true;
-          embers.push({ x: e.x, y: e.y, vx: e.vx - 16, vy: e.vy, split: false, splitDone: true });
+          var remain = Math.max(0, (284 - e.y) / e.vy);
+          embers.push({ x: e.x, y: e.y, vx: e.vx - 16, vy: e.vy, landX: e.x + (e.vx - 16) * remain, split: false, splitDone: true });
           e.vx += 16;
+          e.landX = e.x + e.vx * remain;
         }
-        // Quenched by a cloud?
+        // Quenched by a cloud? A cloud still in flight (t < 0) has
+        // not bloomed yet and quenches nothing.
         for (var i = 0; i < clouds.length; i++) {
           var c = clouds[i];
-          if (Math.hypot(e.x - c.x, e.y - c.y) < c.r + 3) { quench(e, c.max <= 17); break; }
+          if (c.t < 0) continue;
+          if (Math.hypot(e.x - c.x, e.y - c.y) < c.r + 3) { quench(e, c.max <= 17, c); break; }
         }
         if (e.dead) return;
         if (e.y >= 284) {
@@ -7383,8 +7898,8 @@
       var p = canvasPoint(api.canvas, e);
       fire(p.x, Math.min(p.y, 280));
     });
-    api.actions.appendChild(el('p', 'game-note', gameNote('Click or tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. A quenched ember blooms smaller in its turn, so a well-placed shot can chain. Each font holds eight measures a wave.', 'Tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. Quenched embers bloom smaller, so a good shot can chain. Each font holds eight measures a wave.')));
-    api.showOverlay('<h3>Ember Guard</h3><p>A dry wind is carrying embers over the parish rooftops. Stand guard with the holy water fonts: tap where an ember will be, and the nearest font throws its water in an arc that blooms where it lands. Anything falling through the bloom is quenched — and quenched embers bloom smaller in their turn, so one good shot can chain through a cluster. Five roofs, three fonts, eight measures of water in each font per wave. ' + gameMark('ember') + '</p>' +
+    api.actions.appendChild(el('p', 'game-note', gameNote('Click or tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. The water takes longer to arrive on a longer throw, so lead far embers. A quenched ember blooms smaller in its turn, so a well-placed shot can chain. The middle font holds ten measures and blooms small; the edge fonts hold seven and bloom wide.', 'Tap where an ember will be — the nearest font with water answers, and its bloom hangs in the air a moment, quenching what falls through it. The water takes longer to arrive on a longer throw, so lead far embers. Quenched embers bloom smaller, so a good shot can chain. The middle font holds ten measures and blooms small; the edge fonts hold seven and bloom wide.')));
+    api.showOverlay('<h3>Ember Guard</h3><p>A dry wind is carrying embers over the parish rooftops. Stand guard with the holy water fonts: tap where an ember will be, and the nearest font throws its water in an arc that blooms where it lands. Anything falling through the bloom is quenched — and quenched embers bloom smaller in their turn, so one good shot can chain through a cluster. The water takes a moment to arrive, longer for a longer throw, so lead a far ember. A chevron on the ground line marks where each ember will land: burgundy means a roof or a font is in danger, grey means bare ground and no harm done. Five roofs, three fonts: the middle font holds ten measures and blooms small, the edge fonts hold seven and bloom wide. ' + gameMark('ember') + '</p>' +
       diffPickerHtml('ember', diff) +
       '<button type="button" class="big-btn press" id="ember-start">Stand guard</button>' +
       kbdHint('Keyboard: Space or Enter starts · click to throw water.'));
@@ -7401,10 +7916,5 @@
     };
   }
 
-  // ================= Chime the Bells (challenger) =================
-  // The peal is rung once; ring it back. Four bells in the tower, each
-  // its own size and colour; the sequence lengthens by one every
-  // round, and three cracked notes end the ringing. Nothing moves
-  // but the bells — the game is memory, played at a church pace.
   renderShelf();
 })();
