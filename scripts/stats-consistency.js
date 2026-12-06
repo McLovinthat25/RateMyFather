@@ -39,10 +39,18 @@ function loadEnv() {
 async function makeSql() {
   const raw = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
   if (!raw) throw new Error('no DATABASE_URL / DATABASE_URL_UNPOOLED available');
-  const u = new URL(raw);
-  u.searchParams.delete('channel_binding');
-  const { neon } = require('@neondatabase/serverless');
-  return neon(u.toString());
+  try {
+    const u = new URL(raw);
+    u.searchParams.delete('channel_binding');
+    const { neon } = require('@neondatabase/serverless');
+    return neon(u.toString());
+  } catch {
+    // Fall back to pg (the repo's own driver), same adapter shape the
+    // integrity battery uses: an object whose .query returns rows.
+    const { Pool } = require('pg');
+    const pool = new Pool({ connectionString: raw, max: 2 });
+    return { query: async (text) => (await pool.query(text)).rows };
+  }
 }
 
 const base = (process.argv.find((a) => a.startsWith('--base=')) || '--base=https://ratemyfather.com').slice(7);
