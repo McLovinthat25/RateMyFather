@@ -18,6 +18,7 @@ const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
 const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions } = require('./lib/trivia');
 const { currentSeason } = require('./lib/liturgical');
+const autoVerify = require('./lib/auto-verify');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -5886,6 +5887,22 @@ app.get('/owner', requireOwner, async (req, res) => {
   const pendingReports = (await pool.query(`SELECT * FROM reports WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const pendingCorrections = (await pool.query(`SELECT c.*, pa.name AS parish_name, pa.city AS parish_city, pa.state AS parish_state FROM corrections c LEFT JOIN parishes pa ON pa.id = c.parish_id WHERE c.status='pending' ORDER BY c.created_at DESC LIMIT 100`)).rows;
   const pendingLegal = (await pool.query(`SELECT * FROM legal_notices WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
+  const dbQuery = (t, p) => pool.query(t, p);
+  const avLog = (await pool.query(`SELECT * FROM auto_verification_log ORDER BY created_at DESC LIMIT 15`)).rows;
+  const avAddLatest = (await pool.query(`SELECT DISTINCT ON (priest_id) priest_id, classification, evidence FROM auto_verification_log WHERE kind='add_priest' ORDER BY priest_id, created_at DESC`)).rows;
+  const avAddMap = new Map(avAddLatest.map((x) => [x.priest_id, x]));
+  const avPaused = await autoVerify.isPaused(dbQuery);
+  const avMode = process.env.AUTO_VERIFY === 'on' ? 'apply (auto-applies verified changes)' : (process.env.AUTO_VERIFY === 'research' ? 'research only (never applies)' : 'off (queue-only)');
+  const AV_LABELS = { verified_applied: ['AUTO-APPLIED', '#2e7d32'], verified_no_change: ['AUTO-VERIFIED, NO CHANGE NEEDED', '#2e7d32'], verified: ['AUTO-VERIFIED', '#2e7d32'], contradicted: ['CONTRADICTED BY OFFICIAL SOURCE', '#b8452a'], verified_blocked: ['VERIFIED, NEEDS YOUR RULING', '#b8860b'], unresolved: ['CHECKED, NEEDS YOUR RULING', '#666666'], out_of_scope: ['OWNER ONLY', '#666666'] };
+  const avBadgeFor = (status, findings) => {
+    if (!status) return '';
+    const b = AV_LABELS[status] || ['CHECKED', '#666666'];
+    const f = findings || {};
+    const note = f.notes && f.notes.length ? ` <span class="small">${esc(f.notes[f.notes.length - 1])}</span>` : '';
+    const src = f.confirming && f.confirming.url ? ` <a href="${esc(f.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
+    const contra = f.contradicting && f.contradicting.url ? ` <a href="${esc(f.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
+    return `<br><strong class="badge" style="background:${b[1]};color:#fff">AUTO-VERIFY: ${b[0]}</strong>${note}${src}${contra}`;
+  };
   const act = (action, id) => `<form action="/owner/${action}/${id}" method="post" style="display:inline"><button type="submit">`;
   const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag);
   const regularReviews = pendingReviews.filter((r) => !r.abuse_flag);
@@ -5893,8 +5910,12 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${act('review-approve', r.id)}Approve</button></form> ${act('review-reject', r.id)}Reject</button></form> ${act('review-delete', r.id)}Delete</button></form></li>`).join('') || '<li>None</li>';
   const reviewRows = regularReviews.map((r) => `<li>${esc(r.priest_name)}: Pace of Mass ${r.pace}, Homily ${r.homily}, Likability ${r.likability}${r.church_beauty ? `, Church beauty ${r.church_beauty}` : ''}${r.flag_reason ? ` [${esc(r.flag_reason)}]` : ''}${r.body ? `: ${esc(r.body)}` : ' (star-only)'}
     ${act('review-approve', r.id)}Approve</button></form> ${act('review-reject', r.id)}Reject</button></form> ${act('review-delete', r.id)}Delete</button></form></li>`).join('') || '<li>None</li>';
-  const priestRows = pendingPriests.map((p) => `<li>${esc(p.name)} (${assignment(p)})
-    ${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></li>`).join('') || '<li>None</li>';
+  const priestRows = pendingPriests.map((p) => {
+    const av = avAddMap.get(p.id);
+    const badge = av ? avBadgeFor(av.classification === 'verified' ? 'verified' : av.classification, av.evidence) : '';
+    return `<li>${esc(p.name)} (${assignment(p)})${badge}
+    ${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></li>`;
+  }).join('') || '<li>None</li>';
   const reportRows = pendingReports.map((r) => `<li>Review ${r.review_id || 'n/a'}: ${esc(r.reason)}${r.details ? `: ${esc(r.details)}` : ''} ${act('report-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
   const corrRows = pendingCorrections.map((r) => {
     const ageDays = Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000));
@@ -5903,11 +5924,19 @@ app.get('/owner', requireOwner, async (req, res) => {
     // priest actions apply; resolving is the only queue action, and
     // any schedule fix itself happens by superseding the version.
     if (r.parish_id) {
-      return `<li>Parish ${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}: wrong-time report${r.schedule_version_id ? ` on schedule version ${r.schedule_version_id}` : ''}: ${esc(r.details)} ${when} ${act('correction-resolve', r.id)}Resolve</button></form></li>`;
+      return `<li>Parish ${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}: wrong-time report${r.schedule_version_id ? ` on schedule version ${r.schedule_version_id}` : ''}: ${esc(r.details)} ${when}${avBadgeFor(r.av_status, r.av_findings)} ${act('correction-resolve', r.id)}Resolve</button></form></li>`;
     }
-    return `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${when} ${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`;
+    return `<li>Priest ${r.priest_id}: ${esc(r.type)}: ${esc(r.details)} ${when}${avBadgeFor(r.av_status, r.av_findings)} ${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></li>`;
   }).join('') || '<li>None</li>';
   const legalRows = pendingLegal.map((r) => `<li>${esc(r.details.slice(0, 200))} ${act('legal-resolve', r.id)}Resolve</button></form></li>`).join('') || '<li>None</li>';
+  const avRows = avLog.map((l) => {
+    const ev = l.evidence || {};
+    const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
+    const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
+    const state = l.undone_at ? ' (undone)' : (l.status === 'applied' ? ' (applied)' : '');
+    const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
+    return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
+  }).join('') || '<li>No auto-verification activity yet.</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
     <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a></p>
     <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
@@ -5919,6 +5948,11 @@ app.get('/owner', requireOwner, async (req, res) => {
     <h2>Pending reports</h2><ul>${reportRows}</ul>
     <h2>Corrections, replies, removals</h2><ul>${corrRows}</ul>
     <h2>Legal notices</h2><ul>${legalRows}</ul>
+    <h2>Auto-verification</h2>
+    <p class="small">Mode: <strong>${esc(avMode)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle; the pipeline will not run.' : 'Not paused.'} When a new correction, removal, or add-a-priest request arrives, the pipeline checks official sources (the diocese first, then the parish&rsquo;s own site, then reputable Catholic sources) and, in apply mode, auto-applies only changes an official source clearly verifies. Everything else stays in the queues above with its findings attached. Auto-applied actions are listed here and can be undone.</p>
+    <form action="/owner/auto-verify/run" method="post" style="display:inline"><button type="submit">Run auto-verification now</button></form>
+    <form action="/owner/auto-verify/toggle" method="post" style="display:inline"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
+    <ul>${avRows}</ul>
     <p class="small">Directory profiles are never deleted. Delete controls appear only here, for the owner.</p>`));
 });
 app.get('/owner/audit', requireOwner, async (req, res) => {
@@ -6030,6 +6064,26 @@ app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) 
   await audit('report_resolved', 'report', Number(req.params.id), 'owner');
   res.redirect('/owner');
 });
+// Auto-verification controls (Dec 6, 2026): run one pass now, undo
+// an auto-applied action from its stored before-state, and the
+// owner pause toggle (app_settings 'auto_verify_paused' = '1').
+app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, async (req, res) => {
+  const mode = process.env.AUTO_VERIFY === 'on' ? 'apply' : 'research';
+  try { await autoVerify.processQueue((t, p) => pool.query(t, p), { mode, dioceseName }); }
+  catch (e) { console.error('auto-verify manual run failed', e.message); }
+  res.redirect('/owner');
+});
+app.post('/owner/auto-verify/undo/:id', ownerCsrf, requireOwner, async (req, res) => {
+  try { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id), 'owner'); }
+  catch (e) { console.error('auto-verify undo failed', e.message); }
+  res.redirect('/owner');
+});
+app.post('/owner/auto-verify/toggle', ownerCsrf, requireOwner, async (req, res) => {
+  const cur = (await pool.query(`SELECT value FROM app_settings WHERE key='auto_verify_paused'`)).rows[0];
+  const next = cur && cur.value === '1' ? '0' : '1';
+  await pool.query(`INSERT INTO app_settings (key, value) VALUES ('auto_verify_paused', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
+  res.redirect('/owner');
+});
 app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
   await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [req.params.id]);
   await audit('correction_resolved', 'correction', Number(req.params.id), 'owner');
@@ -6097,6 +6151,22 @@ async function boot() {
         console.error('migration failed', f, e.message);
       }
     }
+  }
+  // Auto-verification scheduler (Dec 6, 2026): only when the
+  // AUTO_VERIFY env flag enables it ('on' = apply verified changes,
+  // 'research' = findings only). First pass ~3 minutes after boot,
+  // then every 6 hours. The owner pause toggle in app_settings is
+  // checked inside processQueue on every pass. With the flag absent
+  // the system stays queue-only, exactly as before.
+  const AV_ENV = process.env.AUTO_VERIFY || '';
+  if (AV_ENV === 'on' || AV_ENV === 'research') {
+    const avMode = AV_ENV === 'on' ? 'apply' : 'research';
+    const runAv = () => autoVerify.processQueue((t, p) => pool.query(t, p), { mode: avMode, dioceseName })
+      .then((r) => { if (r && !r.paused && r.processed) console.log('auto-verify pass processed', r.processed, JSON.stringify(r.results)); })
+      .catch((e) => console.error('auto-verify pass failed', e.message));
+    setTimeout(runAv, 3 * 60 * 1000);
+    setInterval(runAv, 6 * 60 * 60 * 1000);
+    console.log(`auto-verification enabled (mode: ${avMode})`);
   }
 }
 boot().catch((e) => { console.error(e); process.exit(1); });

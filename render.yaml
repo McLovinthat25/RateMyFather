@@ -17,3 +17,12 @@ services:
         sync: false
       - key: OWNER_SECRET
         sync: false
+      # Auto-verification of visitor change requests (Dec 6, 2026):
+      # 'on' = verify against official sources and auto-apply what
+      # verifies; 'research' = attach findings only, never apply;
+      # remove the var (or any other value) = pipeline off, the
+      # owner queue behaves exactly as before. NOTE: if this service
+      # is not blueprint-managed, set AUTO_VERIFY in the Render
+      # dashboard instead; this file alone will not change it.
+      - key: AUTO_VERIFY
+        value: "on"
