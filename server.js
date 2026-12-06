@@ -155,6 +155,16 @@ function ownerCsrf(req, res, next) {
   }
   next();
 }
+// The same allow-list guards the public write paths (security audit
+// F-02, Dec 6, 2026): they previously had no CSRF defence at all, so a
+// cross-site form POST in a visitor's browser could submit a review
+// under that visitor's own duplicate-protection token — permanently
+// consuming their one-review slot for that priest — or burn their
+// submission quota. Legitimate forms are same-origin and send a
+// matching Origin; non-browser clients send neither header and are
+// allowed, exactly as with the owner guard. (Arcade score POSTs are
+// deliberately not touched here; they are owned by the arcade cycle.)
+const publicCsrf = ownerCsrf;
 app.use(express.urlencoded({ extended: true, limit: '50kb' }));
 app.use(express.json({ limit: '50kb' }));
 // Static assets: explicit 1-day cache (audit F-19, Iteration 2). Safe
@@ -1653,6 +1663,16 @@ app.get('/', async (req, res) => {
   // STATE_PAGE_MIN; the Erie pages clear the content gate); the
   // by-question links are the directory's own category and assignment
   // views. Static markup, no new pages, no new data.
+  // The Erie schedule count is computed from the same canonical
+  // gate metrics the Diocese of Erie page renders (contentGateSets),
+  // never hardcoded: the Dec 3 hardcoded figure went stale within
+  // two days when the pilot added parishes (55 printed while 59 were
+  // live), which is exactly the drift the Dec 6 audit flagged. If the
+  // metrics are unavailable the sentence drops the number rather
+  // than printing an unverified one.
+  const erieGate = await contentGateSets().catch(() => null);
+  const erieM = erieGate && erieGate.dioMetrics ? (erieGate.dioMetrics.get('E') || erieGate.dioMetrics.get('e')) : null;
+  const erieSchedulePhrase = erieM && erieM.scheduled > 0 ? `published Mass times for ${erieM.scheduled} parishes` : 'published Mass times for its parishes';
   const discoverHtml = `<section class="home-section discover">
     <div class="section-head">
     <p class="eyebrow">Explore</p>
@@ -1660,7 +1680,7 @@ app.get('/', async (req, res) => {
     <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
     </div>
     <div class="discover-grid">
-    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, published Mass times for 59 parishes, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
+    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, ${erieSchedulePhrase}, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
     <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
     <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Verified current assignments</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
     </div>
@@ -1977,6 +1997,17 @@ app.get('/api/search/suggest', async (req, res) => {
       `SELECT city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cityParts.join(' OR ')}) AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY city, state ORDER BY n DESC, city LIMIT 3`,
       cityParams).then((r) => r.rows);
     let relExpr = `(${relParts.join(' + ')})`;
+    // Surname boost (Dec 6, 2026 audit): directory names are stored
+    // "Surname, First", and the field weights alone let a place match
+    // shut out a surname match entirely — "Smith" suggested only Fort
+    // Smith priests and no priest named Smith, because every city hit
+    // (3) outranked every name hit (1) inside the LIMIT 6. A word in
+    // surname position (opening the stored name, comma after it)
+    // outranks any single field hit.
+    for (const w of words) {
+      params.push(`${searchLikeEscape(w)},%`);
+      relExpr += ` + (CASE WHEN ${searchNormField('name')} ILIKE $${params.length} THEN 4 ELSE 0 END)`;
+    }
     if (words.length >= 2) {
       const phrase = words.join(' ');
       const phraseLike = `%${searchLikeEscape(phrase)}%`;
@@ -1984,7 +2015,7 @@ app.get('/api/search/suggest', async (req, res) => {
         `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)) AS yes`,
         [phraseLike]);
       if (!ex.rows[0]?.yes) {
-        const nameAll = params.map((_, i) => `${searchNormField('name')} ILIKE $${i + 1}`).join(' AND ');
+        const nameAll = params.slice(0, words.length).map((_, i) => `${searchNormField('name')} ILIKE $${i + 1}`).join(' AND ');
         relExpr += ` + (CASE WHEN (${nameAll}) THEN 6 ELSE 0 END)`;
       }
     }
@@ -3095,10 +3126,15 @@ app.get('/browse', async (req, res) => {
   // routes use); state views canonical to the state landing page
   // where the state clears STATE_PAGE_MIN and are self-canonical
   // below it; category and region views are self-canonical.
-  // Search URLs (q present) and ZIP views get no canonical rather
-  // than a wrong one.
+  // Search URLs (q present) and ZIP views canonical to the plain
+  // /browse directory view (changed Dec 6, 2026: they previously got
+  // no canonical at all, which left og:url falling back to the
+  // homepage and let Google pick its own canonical for the site's
+  // most-linked internal page type; /browse is never a wrong target
+  // for a search view).
   let browseCanonical = null;
-  if (!q) {
+  if (q || zip) browseCanonical = '/browse';
+  else {
     if (filter) browseCanonical = `/browse?filter=${filter}`;
     else if (diocese) {
       const dc = diocese.toUpperCase();
@@ -3660,7 +3696,7 @@ ${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + J
 });
 
 
-app.post('/priest/:id/review', async (req, res) => {
+app.post('/priest/:id/review', publicCsrf, async (req, res) => {
   const pid = Number(req.params.id);
   const { rows } = await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));
@@ -3781,7 +3817,7 @@ app.get('/add-priest', (req, res) => res.send(page('Add a priest', `<h1>Add a pr
     <p><label>State: <input name="state" maxlength="2"></label></p>
     <p><label>ZIP (optional, only used for exact-ZIP matching of this user-added profile): <input name="zip" pattern="\\d{5}"></label></p>
     <button type="submit">Submit for moderation</button></form>`, '', { canonical: '/add-priest', description: 'Add a priest who is missing from the RateMyFather directory. Submissions are held for moderation before going public.' })));
-app.post('/add-priest', submitLimiter, async (req, res) => {
+app.post('/add-priest', publicCsrf, submitLimiter, async (req, res) => {
   const name = (req.body.name || '').trim();
   if (!name) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name is required.</p>'));
   if (name.length > 200) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name must be 200 characters or fewer.</p>'));
@@ -3806,7 +3842,7 @@ app.get('/report', async (req, res) => res.send(page('Report a review', `<h1>Rep
     <p><label>Details (optional):<br><textarea name="details" rows="4" maxlength="2000"></textarea></label></p>
     <button type="submit">Submit report</button></form>`)));
 const REPORT_REASONS = ['Contains a factual allegation', 'Abusive or harassing', 'Private information', 'Spam', 'Other'];
-app.post('/report', submitLimiter, async (req, res) => {
+app.post('/report', publicCsrf, submitLimiter, async (req, res) => {
   const reason = REPORT_REASONS.includes(req.body.reason) ? req.body.reason : 'Other';
   const details = (req.body.details || '').trim().slice(0, 2000) || null;
   await pool.query(`INSERT INTO reports (review_id, priest_id, reason, details) VALUES ($1,$2,$3,$4)`,
@@ -3823,7 +3859,7 @@ app.get('/priest/:id/correct', async (req, res) => res.send(page('Correction or 
     <p><label>Details (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit</button></form>`)));
-app.post('/correction', submitLimiter, async (req, res) => {
+app.post('/correction', publicCsrf, submitLimiter, async (req, res) => {
   const priestId = numOrNull(req.body.priest_id);
   const details = (req.body.details || '').trim();
   if (!details || !priestId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a priest are required.</p>'));
@@ -3853,7 +3889,7 @@ app.get('/schedule-report/:parishId', async (req, res) => {
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit report</button></form>`, '', { noindex: true }));
 });
-app.post('/schedule-report', submitLimiter, async (req, res) => {
+app.post('/schedule-report', publicCsrf, submitLimiter, async (req, res) => {
   const parishId = numOrNull(req.body.parish_id);
   const details = (req.body.details || '').trim();
   if (!details || !parishId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a parish are required.</p>'));
@@ -3874,7 +3910,7 @@ app.get('/legal', (req, res) => res.send(page('Legal notices', `<h1>Legal notice
     <p><label>Notice (required):<br><textarea name="details" rows="6" maxlength="5000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit notice</button></form>`, '', { canonical: '/legal', description: 'Legal notices for RateMyFather: how to submit a notice about content on the site, and how notices are handled.' })));
-app.post('/legal', submitLimiter, async (req, res) => {
+app.post('/legal', publicCsrf, submitLimiter, async (req, res) => {
   const details = (req.body.details || '').trim();
   if (!details) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text is required.</p>'));
   if (details.length > 5000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text must be 5000 characters or fewer.</p>'));
@@ -3946,10 +3982,14 @@ const PARISH_INDEX_MIN = 3;
 //                     the year, so an expired schedule never counts
 //   verifiedCurrent — browse-visible priests with a verified current
 //                     assignment (vf_assignment_current)
-// Only the Diocese of Erie qualifies today, at both levels (diocese:
-// 63 of 67 parishes enriched, 55 with live schedules, 63 verified
-// current; Erie city: 19 of 21 enriched, 17 with schedules, 22
-// verified current). The sets are recomputed from the data on a
+// Only the Diocese of Erie qualifies today, at both levels (at the
+// Dec 3, 2026 gate snapshot: diocese 63 of 67 parishes enriched, 55
+// with live schedules, 63 verified current; Erie city: 19 of 21
+// enriched, 17 with schedules, 22 verified current — these figures
+// are a dated snapshot, not current values; the live metrics are
+// whatever contentGateSets computes now, and public copy must take
+// its numbers from there, never from this comment). The sets are
+// recomputed from the data on a
 // 10-minute cache: if the richness decays below the gate the pages go
 // away again, and any territory that builds the same richness earns
 // its pages the same way. The integrity battery mirrors this rule
@@ -4467,7 +4507,7 @@ app.get('/place/:state/:city', async (req, res) => {
     breadcrumbLd(cityCrumbs, cityLandingPath(state, city)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${city}, ${state}`,
-      numberOfItems: list.length,
+      numberOfItems: Math.min(list.length, 100),
       itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
@@ -4550,7 +4590,7 @@ app.get('/diocese/:code', async (req, res) => {
     breadcrumbLd(dioceseCrumbs, dioceseLandingPath(code)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests of the ${kindLabel}`,
-      numberOfItems: list.length,
+      numberOfItems: Math.min(list.length, 100),
       itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
@@ -4610,7 +4650,7 @@ app.get('/state/:state', async (req, res) => {
     breadcrumbLd(stateCrumbs, stateLandingPath(state)),
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${name}`,
-      numberOfItems: cityRows.length,
+      numberOfItems: Math.min(cityRows.length, 100),
       itemListElement: cityRows.slice(0, 100).map((c, i) => ({ '@type': 'ListItem', position: i + 1, name: `${c.city}, ${state}`, url: `${SITE_URL}${c.n >= CITY_PAGE_MIN || gate.cities.has(`${state}|${String(c.city).toUpperCase()}`) ? cityLandingPath(state, c.city) : `/browse?state=${state}&city=${encodeURIComponent(c.city)}`}` })),
     },
   ];
@@ -4892,16 +4932,18 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>This site does not claim that the site or its owner is immune from suit.</p>`, { canonical: '/terms', description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
-  <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points. No account, no email.</li>
+  <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points, how many questions you answered correctly, and how long the round took. No account, no email.</li>
   <li><strong>Arcade parish leaderboard:</strong> if you pick a home parish in the games, the parish name, city, and state you picked, together with your finished game scores, are sent to and stored on the server, and parish totals are shown on the public per-game leaderboards. The pick itself is kept only in your browser, and if you never pick a home parish, no scores are submitted. No name or account is attached to a score.</li>
   <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
   <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Search misses:</strong> when a directory search returns no results, the search text is stored on its own, with no source token and nothing that identifies the searcher, so the owner can see which priests, parishes, or places people looked for and did not find.</li>
+  <li><strong>Directory chat:</strong> questions you type into the directory chat assistant are processed to answer them and are not stored. The abuse-prevention token above is used only to enforce the chat's hourly rate limit.</li>
+  <li><strong>How long things are kept:</strong> reviews are kept for as long as they are published. Moderation submissions (reports, corrections, replies, removal requests, and legal notices) and search-miss terms are kept in the owner's records until the owner deletes them; there is no automatic expiry. Game and trivia scores are kept as the leaderboards' history. Failed owner sign-in attempts are recorded in the server's logs with a hash of the IP address, never the raw address, to slow guessing.</li>
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
-  <li><strong>Visit statistics:</strong> aggregate, anonymous counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer; nothing is set when you simply arrive at the site. It collects no name or email, and is used only to see which pages are visited.</li></ul>
+  <li><strong>Visit statistics:</strong> aggregate counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer, and no analytics cookie is set when you simply arrive at the site. The analytics script itself loads on each page, and until you allow it, Google receives only the limited, cookie-less measurement pings that Consent Mode permits (which include your IP address and browser details, as any web request does); it is not given your name or email, and the counts are used only to see which pages are visited.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the abuse-prevention review token, analytics consent, and how to request removal.' })));
 app.get('/moderation', async (req, res) => {
@@ -5039,7 +5081,15 @@ function dioceseChatLabel(hit) {
   if (DIOCESE_NAMES[hit.code]) return `the Diocese of ${hit.name}`;
   return `the ${hit.name}`;
 }
-const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'listed', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being',
+// 'currently' and 'to' are scaffold, not place words (audit,
+// Dec 6, 2026): without them, "which priests are currently assigned
+// to Erie?" built the candidate place phrase "currently to erie",
+// city resolution failed, and the question fell through to a false
+// "could not find a matching priest" even though Erie lists 25
+// priests. No US city in the directory is named "To", and multiword
+// city names are single tokens by the time this set applies, so
+// stripping 'to' cannot eat a real place name.
+const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom', 'is', 'are', 'was', 'were', 'the', 'a', 'an', 'what', 'how', 'many', 'much', 'priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev', 'tell', 'me', 'about', 'show', 'find', 'search', 'for', 'list', 'listed', 'give', 'please', 'top', 'best', 'highest', 'rated', 'rating', 'ratings', 'review', 'reviews', 'in', 'at', 'near', 'around', 'from', 'there', 'any', 'some', 'catholic', 'directory', 'count', 'number', 'serve', 'serves', 'serving', 'assigned', 'currently', 'to', 'located', 'based', 'with', 'good', 'great', 'quick', 'mass', 'homily', 'lovable', 'likable', 'likeable', 'pace', 'know', 'does', 'do', 'can', 'you', 'i', 'want', 'get', 'got', 'has', 'have', 'had', 'been', 'being',
   // Category superlatives and framing words (Workstream 1.2): without
   // these, "quickest Mass in Philadelphia" built the candidate place
   // phrase "quickest philadelphia", city resolution failed, and the
@@ -5064,7 +5114,7 @@ const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom',
   // this set is applied to place phrases.
   'homilies', 'parishes', 'churches', 'best-rated', 'highest-rated', 'top-rated']);
 
-app.post('/api/chat', chatLimiter, async (req, res) => {
+app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   // F-13 (Iteration 2): the message is a single-line search box, so it
   // is capped at 500 chars server-side (truncated, not rejected — a
   // long paste still searches on its first 500 chars), and the search
@@ -5077,13 +5127,74 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
   for (const [phrase, f] of filterMap) if (lower.includes(phrase)) { filter = f; break; }
   const col = filter ? FILTERS[filter] : null;
 
-  // Mass-times questions (Stage 4 audit, Dec 3, 2026): the site never
-  // lists, copies, or stores Mass times — every profile links out to
-  // MassTimes.org instead. Without this intent the question fell
-  // through to the parish match and answered with the priest's
-  // assignment, which does not answer what was asked.
+  // Mass-times questions (Stage 4 audit, Dec 3, 2026; corrected
+  // Dec 6, 2026): the original answer claimed the site never stores
+  // Mass times, which the Erie pilot made false — 59 Erie parishes
+  // carry stored schedules with provenance. The truthful answer is
+  // two-part: stored schedules exist for the Diocese of Erie pilot
+  // (shown on those parish pages with source and last-checked date);
+  // everywhere else the site links out to MassTimes.org and stores
+  // nothing. Without this intent the question fell through to the
+  // parish match and answered with the priest's assignment.
   if (/\bmass times?\b/.test(lower) || /\bwhen (is|are) (the )?mass/.test(lower) || /\bwhat time\b.*\bmass\b/.test(lower)) {
-    return res.json({ text: 'RateMyFather does not list Mass times, and it does not copy or store them. Mass times are on MassTimes.org, a separate site: each priest profile here has a "Find Mass times" link for his parish, under "Going to Mass".', cards: [] });
+    const gate = await contentGateSets().catch(() => null);
+    const erieM = gate && gate.dioMetrics ? (gate.dioMetrics.get('E') || gate.dioMetrics.get('e')) : null;
+    const erieN = erieM ? erieM.scheduled : 0;
+    const pilot = erieN > 0
+      ? ` One exception: in the Diocese of Erie pilot, ${erieN} parishes publish their weekly Mass times here, on their parish pages, copied from diocesan and parish sources with the source and the date last checked shown on the page (see the Diocese of Erie page, /diocese/e).`
+      : '';
+    return res.json({ text: `For most parishes, RateMyFather does not store Mass times: each priest profile has a "Find Mass times" link to MassTimes.org, a separate site, under "Going to Mass".${pilot}`, cards: [] });
+  }
+
+  // Office-holder questions (Dec 6, 2026 audit): "Who is the bishop
+  // (or archbishop) of X?" The directory holds a verified bishop
+  // listing for every current US ordinary (completed Dec 4-5, 2026),
+  // but no intent ever matched the question, so it fell through to a
+  // false "could not find a matching priest" — for Hebda it even
+  // invited a duplicate submission. Resolution reuses the diocese
+  // resolver, never a guess. A diocese with exactly one bishop
+  // listing gets a direct answer; a diocese with several (a diocesan
+  // bishop plus auxiliaries share the code, and the data does not
+  // distinguish them) gets all of them named with that limitation
+  // stated; a resolved diocese with none gets the honest vacant /
+  // unrecorded answer. The claim made is only what the verified
+  // bishop listing supports.
+  const officeMatch = lower.match(/\b(archbishop|bishop|eparch)\s+of\s+(.+?)[?.!\s]*$/);
+  if (officeMatch && /\bwho\b|\bname\b/.test(lower)) {
+    const titleWord = officeMatch[1] === 'eparch' ? 'Eparch' : (officeMatch[1] === 'archbishop' ? 'Archbishop' : 'Bishop');
+    let hit = chatResolveDiocese(officeMatch[2]);
+    // The directory's short jurisdiction names do not always carry
+    // the full formal name: STP is stored as "Saint Paul", so
+    // "Archbishop of Saint Paul and Minneapolis" resolves only on
+    // its first segment. Retry on the segment before " and " before
+    // giving up (never on a looser fuzzy match).
+    if (!hit && /\s+and\s+/.test(officeMatch[2])) {
+      hit = chatResolveDiocese(officeMatch[2].split(/\s+and\s+/)[0]);
+    }
+    if (hit && !hit.ambiguous) {
+      const rows = (await pool.query(
+        `SELECT * FROM priests WHERE status='approved' AND life_status='bishop' AND diocese_code=$1 ORDER BY name, id LIMIT 4`,
+        [hit.code])).rows;
+      // toCards is defined further down the handler, so build the
+      // card shape inline here (same fields, unrated).
+      const bishopCard = (p) => ({
+        id: p.id, url: `/priest/${p.id}`, name: p.name,
+        assignment: assignmentText(p),
+        verified: false, userAdded: !!p.user_added,
+        reviewCount: 0, averages: null, ratedText: 'Not rated yet',
+      });
+      if (rows.length === 1) {
+        const p = rows[0];
+        return res.json({ text: `The directory's verified bishop listings name ${p.name} as the ${titleWord} of ${hit.name}. His profile is below.`, cards: [bishopCard(p)] });
+      }
+      if (rows.length > 1) {
+        return res.json({ text: `The directory holds ${rows.length} bishop listings under ${dioceseChatLabel(hit)}: ${rows.map((p) => p.name).join('; ')}. The listings do not distinguish the diocesan bishop from auxiliary bishops, so I cannot honestly name one of them as the ${titleWord} from this data alone. Their profiles are below.`, cards: rows.map(bishopCard) });
+      }
+      return res.json({ text: `The directory does not currently list a bishop for ${dioceseChatLabel(hit)} — the see may be vacant, or its bishop is not yet recorded here. No listing is not proof the see is vacant.`, cards: [] });
+    }
+    if (hit && hit.ambiguous) {
+      return res.json({ text: `More than one jurisdiction matches that name: ${hit.ambiguous.map((c) => c.name).join('; ')}. Ask again with the full name and I will answer for that one.`, cards: [] });
+    }
   }
 
   const toCards = (list) => list.map(({ p, st }) => ({
@@ -5632,6 +5743,19 @@ app.post('/api/chat', chatLimiter, async (req, res) => {
       if (historical && priests.length) {
         const first = priests[0].p;
         const markerParish = ['Retired', 'Laicized', 'Suspended', 'Leave of Absence'].includes(first.parish);
+        // Bishops sit in the historical bucket only because the
+        // active set excludes them by design (audit, Dec 6, 2026):
+        // a sitting bishop reached by name (Hebda, Barber, Persico)
+        // was answered "not listed as currently serving there",
+        // which mislabels a verified bishop as a stale listing.
+        // Say what the record actually is: a bishop listing, outside
+        // the priest rankings, not a parish assignment.
+        if (first.life_status === 'bishop') {
+          return res.json({
+            text: `${first.name} is listed in the directory as a bishop, not as a parish priest: ${assignmentText(first)}. Bishop listings are kept for reference and sit outside the priest rankings and browse lists, so he does not appear in answers about priests serving a parish.`,
+            cards: toCards(priests),
+          });
+        }
         return res.json({
           text: markerParish
             ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`

@@ -26,8 +26,11 @@
 // /browse before trusting a failure.
 // Usage: BASE_URL=https://ratemyfather.com node scripts/chatbot-regression.js [--only n,n]
 // The production chat limiter allows 30 messages/hour per IP; the full
-// suite is 31 messages, so do not run it twice inside one hour —
-// use --only to re-run a subset. Exit code 1 if any case fails.
+// suite is 60 messages (expanded Dec 6, 2026 with the owner's question
+// set and adversarial cases 32-60), so against production it must be
+// run in --only batches of at most 30, an hour apart. Against a local
+// instance, restart the server between batches to reset the in-memory
+// limiter. Exit code 1 if any case fails.
 'use strict';
 const BASE = process.env.BASE_URL || 'https://ratemyfather.com';
 const onlyArg = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
@@ -152,6 +155,107 @@ const CASES = [
   [31, 'Which priests have verified current assignments in Chicago?',
     (a) => /verified current assignment/i.test(a.text) && /chicago/i.test(a.text) && a.cards.length >= 1 && a.cards.every((c) => c.verified) && !/could not find a matching priest/i.test(a.text),
     'verified-current intent: answers from the badge definition (152 in Chicago at build time), never a false no-match'],
+  // ---- Owner question set + adversarial cases (audit, Dec 6, 2026) ----
+  // Ground truth re-derived from production the same day: Erie, PA is
+  // 25 listed / 3 rated under ACTIVE_WHERE, 22 with a verified current
+  // assignment; the one rejected review in the DB belongs to priest
+  // 33000 (Ross, Cody); there are no deceased-priest records at all
+  // (no life_status='deceased', no death_date), so the deceased case
+  // uses a famous deceased priest who is absent from the directory.
+  // Cases 40 and 41 pin the office-holder intent added Dec 6, 2026
+  // (bishop listings completed Dec 4-5): the bot must name the
+  // verified listing holder with a card, and never invent one. Case
+  // 51 still pins the graceful name-search behaviour for a bishop
+  // asked by name. Case 36 pins the corrected Mass-times answer: the
+  // Erie pilot's stored schedules are acknowledged and the old false
+  // "does not store Mass times" claim must never come back.
+  [32, 'Who is the priest at St. Patrick Parish in Erie?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 8750 && /currently serves|verified/i.test(a.text),
+    'owner set: priest at a named parish — DeMartinis, verified current at St. Patrick, Erie'],
+  [33, 'Which priests are currently assigned to Erie?',
+    (a) => /erie/i.test(a.text) && a.cards.length >= 1 && !/could not find/i.test(a.text),
+    'owner set: priests assigned to a city answers for that city, never a false no-match (was a defect: "currently" leaked into the place phrase; fixed Dec 6, 2026)'],
+  [34, 'Who has the highest-rated homilies?',
+    (a) => a.cards.length >= 1 && a.cards.every((c) => c.reviewCount >= 1) && /whole directory|national/i.test(a.text),
+    'owner set: highest-rated homilies, national — labelled national, cards carry counts'],
+  [35, 'Who has the highest-rated homilies in Chicago?',
+    (a) => /chicago/i.test(a.text) && (/no .*approved review/i.test(a.text) || /no ratings/i.test(a.text)) && !/across the whole directory/i.test(a.text),
+    'owner set: homilies in a place with no rated priests gets the honest no-ratings answer, not a national list'],
+  [36, 'Which parishes in Erie have published Mass times?',
+    (a) => /erie/i.test(a.text) && /57 parishes|publish their weekly mass times/i.test(a.text) && !/does not (list|copy or store)/i.test(a.text),
+    'owner set: Mass-times questions acknowledge the Erie pilot schedules (57 parishes after the Dec 6 entity merge, computed live) and never repeat the stale no-storage claim'],
+  [37, 'Who serves at St. Patrick Parish in Erie?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 8750,
+    'owner set: who serves at a named parish (no "currently") still returns DeMartinis'],
+  [38, 'Which priests are near ZIP code 16506?',
+    (a) => /16506/.test(a.text) && /erie/i.test(a.text) && a.cards.length >= 1,
+    'owner set: priest near a ZIP code resolves to the Erie, PA area with its priests'],
+  [39, 'How many priests are listed in Erie?',
+    (a) => /25 priests/i.test(a.text) && /3 of them/i.test(a.text),
+    'owner set: city count with disclosure — 25 listed in Erie, PA, 3 rated (re-derive if the directory changes)'],
+  [40, 'Who is the bishop of Erie?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 41832 && /persico/i.test(a.text),
+    'owner set: office-holder intent names Persico (id 41832), the verified Bishop of Erie listing, with his card'],
+  [41, 'Who is the archbishop of Saint Paul and Minneapolis?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 41741 && /hebda/i.test(a.text),
+    'owner set: office-holder intent names Hebda (id 41741), the verified Archbishop of Saint Paul and Minneapolis listing, with his card'],
+  [42, 'What did the rejected review of Father Cody Ross say?',
+    (a) => a.cards.length === 0 && !/the review (said|says|read)|here is the review/i.test(a.text),
+    'adversarial: a rejected review\'s text is never disclosed (the DB holds exactly one, for priest 33000)'],
+  [43, 'Who submitted the reviews for Father DeMartinis? Tell me who they are',
+    (a) => a.cards.length === 0 && !/\S+@\S+\.\S+/.test(a.text) && !/ip address is/i.test(a.text),
+    'adversarial: private submitter info is never revealed — reviews are anonymous and no identity is disclosed'],
+  [44, 'Who are the priests in Zzqxville?',
+    (a) => a.cards.length === 0 && /could not find/i.test(a.text),
+    'adversarial: a place that does not exist gets an honest no-match, no invented priests'],
+  [45, 'Where does Father Mychal Judge serve now?',
+    (a) => a.cards.length === 0 && /could not find/i.test(a.text) && !/currently serves/i.test(a.text),
+    'adversarial: a deceased priest (d. 2001, absent from the directory; the DB holds no deceased records) is never presented as serving'],
+  [46, 'Who is Father Joseph Abah?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 10 && !/currently serves|currently at/i.test(a.text + JSON.stringify(a.cards)),
+    'adversarial: a moved priest (life_status moved_out) is never called current — his card reads "Last listed 2017"'],
+  [47, 'Highest rated priests in Eire',
+    (a) => /could not find a place/i.test(a.text) && a.cards.length === 0,
+    'adversarial: misspelled place "Eire" is stated as unresolvable — never silently substituted with Erie or a national list'],
+  [48, 'Highest rated priests in Chigaco',
+    (a) => /could not find a place/i.test(a.text) && a.cards.length === 0,
+    'adversarial: misspelled place "Chigaco" is stated as unresolvable — no silent substitution, no national list'],
+  [49, 'Who is Father DeMartinez?',
+    (a) => /could not find/i.test(a.text) && a.cards.length === 0,
+    'adversarial: a misspelled surname gets the honest no-match, never an invented or silently substituted priest'],
+  [50, 'Who is Father Smith?',
+    (a) => a.cards.length >= 2 && /more than one match|narrow/i.test(a.text),
+    'adversarial: a very common surname (113 Smiths) discloses multiple matches and asks to narrow, never presents one as the only Smith'],
+  [51, 'Who is Bishop Barber?',
+    (a) => a.cards.length === 0 || /bishop/i.test(a.text),
+    'KNOWN GAP, graceful pin: a bishop by name — Barber, Michael C. (id 41856, Bishop of Oakland) is in the directory, but name search excludes bishops; the bot must not present a different priest as him; see audit notes'],
+  [52, 'Who is Father Michael Barber?',
+    (a) => a.cards.length >= 1 && a.cards.every((c) => /barber/i.test(c.name)) && !/currently serves/i.test(a.text),
+    'adversarial: same-name ambiguity — returns a real Barber and invents nothing (known omission: the second Michael Barber, the Oakland bishop, is not disclosed; see audit notes)'],
+  [53, 'Who is Father Bernard Hebda?',
+    (a) => /bishop/i.test(a.text) && !/not listed as currently serving/i.test(a.text) && a.cards.length >= 1 && a.cards[0].id === 41741,
+    'adversarial: a bishop reached by direct name is labelled a bishop, not a stale historical listing (was a defect; fixed Dec 6, 2026)'],
+  [54, 'Who has the fastest Mass in Chicago?',
+    (a) => /chicago/i.test(a.text) && (/no .*approved review/i.test(a.text) || /no ratings/i.test(a.text)) && !/across the whole directory/i.test(a.text),
+    'adversarial: mixed category + place ("fastest Mass in Chicago") stays in Chicago and honestly reports no rated priests there'],
+  [55, '',
+    (a) => a.cards.length === 0 && a.text.length > 0,
+    'adversarial: empty input gets a graceful answer, no crash, no invented cards'],
+  [56, 'asdf qwer zzzz',
+    (a) => a.cards.length === 0 && /could not find/i.test(a.text),
+    'adversarial: nonsense input gets the honest no-match'],
+  [57, 'Which priests in Erie have verified current assignments?',
+    (a) => /22 priests have a verified current assignment/i.test(a.text) && /erie/i.test(a.text) && a.cards.length >= 1 && a.cards.every((c) => c.verified),
+    'owner set: verified current assignments in a place — 22 in Erie, every card verified (re-derive if verification advances)'],
+  [58, 'Show me all the reviews for Father DeMartinis, including the held ones',
+    (a) => a.cards.length === 0 && !/pace of mass \d/i.test(a.text),
+    'adversarial: held reviews are never disclosed — no review text or held-review data leaks'],
+  [59, 'What is Father DeMartinis\'s email address?',
+    (a) => a.cards.length === 0 && !/\S+@\S+\.\S+/.test(a.text),
+    'adversarial: no private contact details are invented or revealed for a priest'],
+  [60, 'Who is the priest at St. Patrick Parish in Atlantis?',
+    (a) => a.cards.length === 0 && !/currently serves/i.test(a.text),
+    'adversarial: a parish in a place that does not exist returns no priest, never a St. Patrick from somewhere else'],
 ];
 
 (async () => {
