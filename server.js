@@ -6074,7 +6074,7 @@ app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, async (req, res) => 
   res.redirect('/owner');
 });
 app.post('/owner/auto-verify/undo/:id', ownerCsrf, requireOwner, async (req, res) => {
-  try { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id), 'owner'); }
+  try { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id)); }
   catch (e) { console.error('auto-verify undo failed', e.message); }
   res.redirect('/owner');
 });
