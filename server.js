@@ -1694,7 +1694,7 @@ app.get('/', async (req, res) => {
           <p class="tagline">Anonymous ratings of pace of Mass, homily, and likability, from the pews.</p>
           <form action="/browse" method="get" class="hero-search">
             <div class="search">
-              <span class="search-field">${searchIcon}<input name="q" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
+              <span class="search-field">${searchIcon}<input name="q" placeholder="Name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
               <button type="submit">Search</button>
             </div>
           </form>
@@ -3221,7 +3221,7 @@ app.get('/browse', async (req, res) => {
     <div class="browse-controls">
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
-        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Search by name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
+        <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
         ${placeHidden}${dirHidden}
         <button type="submit">Search</button>
       </div>
