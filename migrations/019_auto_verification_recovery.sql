@@ -1,0 +1,21 @@
+-- Migration 019: auto-verification crash recovery (Dec 6, 2026).
+--
+-- A crashed apply leaves its auto_verification_log row in status
+-- 'applying' forever: the apply opened the row (openApplyLog) and
+-- then died before the final status update, and undo only accepts
+-- 'applied'. This migration adds the heartbeat column the recovery
+-- pass reads: updated_at is set when the row opens and on every
+-- status change, so a row still 'applying' long after its last
+-- touch is stuck, while a genuinely in-flight apply (seconds of
+-- database writes; all evidence fetching happens before the row
+-- opens) is never mistaken for one. Recovery itself lives in
+-- lib/auto-verify.js (recoverStuckApplies): it runs at the start of
+-- every pipeline pass and from the owner's Recover button, and
+-- marks each stuck row 'recovered' (the change fully landed),
+-- 'rolled_back' (partially landed or never landed, restored exactly
+-- from the stored before-state), or 'needs_owner' (cannot be
+-- decided safely from the stored state).
+--
+-- Idempotent: safe to re-run on boot.
+ALTER TABLE auto_verification_log ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+CREATE INDEX IF NOT EXISTS auto_verification_log_stuck_idx ON auto_verification_log (status, updated_at) WHERE status = 'applying';

@@ -327,6 +327,241 @@ let sitesBefore = null;
     const corrBack = (await query('SELECT * FROM corrections WHERE id=$1', [corrB3.id])).rows[0];
     report('B3 fixture deceased undo', !!backRow && !!corrBack && corrBack.status === 'pending', `row_back=${!!backRow} correction_back=${!!corrBack && corrBack.status}`);
   } else report('B3 fixture deceased undo', false, 'no applied log to undo');
+
+  // ---------- Phase D: crash recovery ----------
+  // A crashed apply leaves its log row in status 'applying' with a
+  // fabricated before-state. Recovery must dispose of it from the
+  // stored snapshot and the current database state, never by
+  // re-driving the apply: fully landed -> 'recovered' (undoable),
+  // never/partially landed -> 'rolled_back' (restored exactly),
+  // undecidable -> 'needs_owner'. All fixtures are synthetic rows
+  // created here and deleted in cleanup.
+  async function snapshotOf(priestId) {
+    const priest = (await query('SELECT * FROM priests WHERE id=$1', [priestId])).rows[0];
+    const facts = (await query('SELECT * FROM verification_facts WHERE priest_id=$1 ORDER BY id', [priestId])).rows;
+    return { priest, facts };
+  }
+  async function mintFactFor(priestId, factType, claim) {
+    const r = (await query(`INSERT INTO verification_facts (priest_id, fact_type, claim, source_name, source_url, source_date, verified_at, evidence_class, what_it_proves, process, status)
+      VALUES ($1,$2,$3,'Fixture parish website','https://stfixture.example.org/staff','2026-12-06','2026-12-06','parish_staff_page','fixture','auto-verification-2026-12','current') RETURNING id`,
+      [priestId, factType, claim])).rows[0];
+    return r.id;
+  }
+  async function makeStuckLog({ kind, correctionId, priestId, priestName, before, applied, ageHours = 1 }) {
+    const r = (await query(`INSERT INTO auto_verification_log (kind, correction_id, priest_id, priest_name, classification, evidence, before_state, applied, status, process)
+      VALUES ($1,$2,$3,$4,'verified',$5,$6,$7,'applying','auto-verification-2026-12') RETURNING id`,
+      [kind, correctionId || null, priestId, priestName,
+       JSON.stringify({ confirming: { org: 'Fixture parish website', url: 'https://stfixture.example.org/staff' } }),
+       before === null ? null : JSON.stringify(before), applied === null ? null : JSON.stringify(applied)])).rows[0];
+    if (ageHours) {
+      await query(`UPDATE auto_verification_log SET created_at = NOW() - ($2 || ' hours')::interval, updated_at = NOW() - ($2 || ' hours')::interval WHERE id=$1`,
+        [r.id, String(ageHours)]);
+    }
+    created.logs.push(r.id);
+    return r.id;
+  }
+  async function logRow(id) {
+    return (await query('SELECT * FROM auto_verification_log WHERE id=$1', [id])).rows[0];
+  }
+  async function factStatus(id) {
+    const r = (await query('SELECT status FROM verification_facts WHERE id=$1', [id])).rows[0];
+    return r ? r.status : null;
+  }
+  const FAKE_MINTED = [999999001, 999999002, 999999003];
+
+  // D1: assignment apply, three crash points on one clone.
+  const d1Id = await insertPriest({ name: 'Cabrera Garcia, Rolando', parish: 'St. Catherine of Siena', city: 'Miami', state: 'FL', diocese_code: 'MIA', source: 'directory_2017', user_added: false, status: 'pending' });
+  const d1Life = await mintFactFor(d1Id, 'life_status', 'Living and in active ministry.');
+  const d1Assign = await mintFactFor(d1Id, 'assignment_current', 'Pastor at St. Catherine of Siena, Miami, FL.');
+  const d1Before = await snapshotOf(d1Id);
+  const d1To = { parish: 'St. Anthony', city: 'Fort Lauderdale', state: 'FL', parish_id: null };
+  // D1a: crash before anything landed.
+  const d1aLog = await makeStuckLog({ kind: 'correction', priestId: d1Id, priestName: 'Cabrera Garcia, Rolando', before: d1Before,
+    applied: { minted_fact_ids: FAKE_MINTED.slice(0, 2), superseded_fact_ids: [d1Life, d1Assign], to: d1To } });
+  const d1a = await av.recoverStuckApplies(query);
+  const d1aRow = await logRow(d1aLog);
+  const d1aPriest = (await query('SELECT * FROM priests WHERE id=$1', [d1Id])).rows[0];
+  report('D1a assignment never landed -> rolled back',
+    d1a.results.some((r) => r.logId === d1aLog && r.disposition === 'rolled_back') && d1aRow.status === 'rolled_back'
+    && d1aPriest.parish === 'St. Catherine of Siena' && (await factStatus(d1Life)) === 'current' && (await factStatus(d1Assign)) === 'current',
+    `disposition=${(d1a.results.find((r) => r.logId === d1aLog) || {}).disposition} log=${d1aRow.status} parish=${d1aPriest.parish}`);
+  // D1b: crash after everything landed (only the log update lost).
+  const d1bMintLife = await mintFactFor(d1Id, 'life_status', 'Living and in active ministry, confirmed by Fixture parish website.');
+  const d1bMintAssign = await mintFactFor(d1Id, 'assignment_current', 'Pastor at St. Anthony, Fort Lauderdale, FL.');
+  await query(`UPDATE verification_facts SET status='superseded' WHERE id = ANY($1)`, [[d1Life, d1Assign]]);
+  await query(`UPDATE priests SET parish='St. Anthony', city='Fort Lauderdale', parish_id=NULL, life_status='active', verification_status='verified' WHERE id=$1`, [d1Id]);
+  const d1bLog = await makeStuckLog({ kind: 'correction', priestId: d1Id, priestName: 'Cabrera Garcia, Rolando', before: d1Before,
+    applied: { minted_fact_ids: [d1bMintLife, d1bMintAssign], superseded_fact_ids: [d1Life, d1Assign], to: d1To } });
+  const d1b = await av.recoverStuckApplies(query);
+  const d1bRow = await logRow(d1bLog);
+  const d1bPriest = (await query('SELECT * FROM priests WHERE id=$1', [d1Id])).rows[0];
+  report('D1b assignment fully landed -> recovered',
+    d1b.results.some((r) => r.logId === d1bLog && r.disposition === 'recovered') && d1bRow.status === 'recovered'
+    && d1bPriest.parish === 'St. Anthony' && (await factStatus(d1bMintLife)) === 'current',
+    `disposition=${(d1b.results.find((r) => r.logId === d1bLog) || {}).disposition} log=${d1bRow.status} parish=${d1bPriest.parish}`);
+  // A recovered row must undo exactly like an applied one (the
+  // fixed undo gate).
+  await av.undoAutoAction(query, d1bLog);
+  const d1bUndone = (await query('SELECT * FROM priests WHERE id=$1', [d1Id])).rows[0];
+  const d1bUndoneLog = await logRow(d1bLog);
+  report('D1b recovered row undoes via the fixed gate',
+    d1bUndone.parish === 'St. Catherine of Siena' && d1bUndoneLog.status === 'undone'
+    && (await factStatus(d1bMintLife)) === 'withdrawn' && (await factStatus(d1Life)) === 'current',
+    `parish=${d1bUndone.parish} log=${d1bUndoneLog.status} minted=${await factStatus(d1bMintLife)} old=${await factStatus(d1Life)}`);
+  // D1c: crash mid-apply — priest row moved, facts untouched.
+  await query(`UPDATE priests SET parish='St. Anthony', city='Fort Lauderdale', parish_id=NULL, life_status='active', verification_status='verified' WHERE id=$1`, [d1Id]);
+  const d1cLog = await makeStuckLog({ kind: 'correction', priestId: d1Id, priestName: 'Cabrera Garcia, Rolando', before: d1Before,
+    applied: { minted_fact_ids: FAKE_MINTED.slice(0, 2), superseded_fact_ids: [d1Life, d1Assign], to: d1To } });
+  const d1c = await av.recoverStuckApplies(query);
+  const d1cRow = await logRow(d1cLog);
+  const d1cPriest = (await query('SELECT * FROM priests WHERE id=$1', [d1Id])).rows[0];
+  report('D1c assignment partly landed -> rolled back exactly',
+    d1c.results.some((r) => r.logId === d1cLog && r.disposition === 'rolled_back') && d1cRow.status === 'rolled_back'
+    && d1cPriest.parish === 'St. Catherine of Siena' && d1cPriest.city === 'Miami'
+    && (await factStatus(d1Life)) === 'current' && (await factStatus(d1Assign)) === 'current',
+    `disposition=${(d1c.results.find((r) => r.logId === d1cLog) || {}).disposition} log=${d1cRow.status} parish=${d1cPriest.parish}`);
+
+  // D2: retirement apply, never landed and fully landed.
+  const d2Id = await insertPriest({ name: 'Wozniak, Ralph', parish: 'St. Fixture', city: 'Testville', state: 'FL', diocese_code: 'MIA', source: 'directory_2017', user_added: false, status: 'pending' });
+  const d2Life = await mintFactFor(d2Id, 'life_status', 'Living and in active ministry.');
+  const d2Assign = await mintFactFor(d2Id, 'assignment_current', 'Pastor at St. Fixture, Testville, FL.');
+  const d2Before = await snapshotOf(d2Id);
+  const d2aLog = await makeStuckLog({ kind: 'correction', priestId: d2Id, priestName: 'Wozniak, Ralph', before: d2Before,
+    applied: { minted_fact_ids: FAKE_MINTED.slice(0, 1), superseded_fact_ids: [d2Life, d2Assign], to: { life_status: 'retired' } } });
+  const d2a = await av.recoverStuckApplies(query);
+  const d2aPriest = (await query('SELECT * FROM priests WHERE id=$1', [d2Id])).rows[0];
+  report('D2a retirement never landed -> rolled back',
+    d2a.results.some((r) => r.logId === d2aLog && r.disposition === 'rolled_back')
+    && (d2aPriest.life_status === 'active' || d2aPriest.life_status == null),
+    `disposition=${(d2a.results.find((r) => r.logId === d2aLog) || {}).disposition} life=${d2aPriest.life_status}`);
+  const d2bMint = await mintFactFor(d2Id, 'life_status', 'Retired, per Fixture parish website.');
+  await query(`UPDATE verification_facts SET status='superseded' WHERE id = ANY($1)`, [[d2Life, d2Assign]]);
+  await query(`UPDATE priests SET life_status='retired', verification_status='verified' WHERE id=$1`, [d2Id]);
+  const d2bLog = await makeStuckLog({ kind: 'correction', priestId: d2Id, priestName: 'Wozniak, Ralph', before: d2Before,
+    applied: { minted_fact_ids: [d2bMint], superseded_fact_ids: [d2Life, d2Assign], to: { life_status: 'retired' } } });
+  const d2b = await av.recoverStuckApplies(query);
+  const d2bPriest = (await query('SELECT * FROM priests WHERE id=$1', [d2Id])).rows[0];
+  report('D2b retirement fully landed -> recovered',
+    d2b.results.some((r) => r.logId === d2bLog && r.disposition === 'recovered') && d2bPriest.life_status === 'retired',
+    `disposition=${(d2b.results.find((r) => r.logId === d2bLog) || {}).disposition} life=${d2bPriest.life_status}`);
+  await av.undoAutoAction(query, d2bLog);
+  const d2bUndone = (await query('SELECT * FROM priests WHERE id=$1', [d2Id])).rows[0];
+  report('D2b recovered retirement undoes',
+    (d2bUndone.life_status === 'active' || d2bUndone.life_status == null) && (await factStatus(d2bMint)) === 'withdrawn' && (await factStatus(d2Life)) === 'current',
+    `life=${d2bUndone.life_status} minted=${await factStatus(d2bMint)} old=${await factStatus(d2Life)}`);
+
+  // D3: add-a-priest apply, never landed and fully landed.
+  const d3Id = await insertPriest({ name: 'Marc Testington', parish: 'St. Fixture', city: 'Testville', state: 'FL', source: 'user_submitted', user_added: true, status: 'pending' });
+  const d3Before = await snapshotOf(d3Id);
+  const d3aLog = await makeStuckLog({ kind: 'add_priest', priestId: d3Id, priestName: 'Marc Testington', before: d3Before,
+    applied: { minted_fact_ids: FAKE_MINTED, superseded_fact_ids: [], to: { status: 'approved', parish: 'St. Fixture', city: 'Testville', state: 'FL' } } });
+  const d3a = await av.recoverStuckApplies(query);
+  const d3aPriest = (await query('SELECT * FROM priests WHERE id=$1', [d3Id])).rows[0];
+  report('D3a add never landed -> rolled back',
+    d3a.results.some((r) => r.logId === d3aLog && r.disposition === 'rolled_back') && d3aPriest.status === 'pending',
+    `disposition=${(d3a.results.find((r) => r.logId === d3aLog) || {}).disposition} status=${d3aPriest.status}`);
+  const d3Mint1 = await mintFactFor(d3Id, 'identity', 'Marc Testington, a Catholic priest, confirmed by Fixture parish website.');
+  const d3Mint2 = await mintFactFor(d3Id, 'life_status', 'Living and in active ministry, confirmed by Fixture parish website.');
+  const d3Mint3 = await mintFactFor(d3Id, 'assignment_current', 'Serving at St. Fixture, Testville, FL.');
+  await query(`UPDATE priests SET status='approved', life_status='active', verification_status='verified' WHERE id=$1`, [d3Id]);
+  const d3bLog = await makeStuckLog({ kind: 'add_priest', priestId: d3Id, priestName: 'Marc Testington', before: d3Before,
+    applied: { minted_fact_ids: [d3Mint1, d3Mint2, d3Mint3], superseded_fact_ids: [], to: { status: 'approved', parish: 'St. Fixture', city: 'Testville', state: 'FL' } } });
+  const d3b = await av.recoverStuckApplies(query);
+  const d3bPriest = (await query('SELECT * FROM priests WHERE id=$1', [d3Id])).rows[0];
+  report('D3b add fully landed -> recovered',
+    d3b.results.some((r) => r.logId === d3bLog && r.disposition === 'recovered') && d3bPriest.status === 'approved',
+    `disposition=${(d3b.results.find((r) => r.logId === d3bLog) || {}).disposition} status=${d3bPriest.status}`);
+  await av.undoAutoAction(query, d3bLog);
+  const d3bUndone = (await query('SELECT * FROM priests WHERE id=$1', [d3Id])).rows[0];
+  report('D3b recovered add undoes to pending',
+    d3bUndone.status === 'pending' && (await factStatus(d3Mint1)) === 'withdrawn',
+    `status=${d3bUndone.status} minted=${await factStatus(d3Mint1)}`);
+
+  // D4: deceased removal, three crash points on one fixture priest.
+  const d4Id = await insertPriest({ name: 'Fixture, Daniel', parish: 'St. Fixture', city: 'Testville', state: 'FL', source: 'directory_2017', user_added: false, status: 'pending' });
+  const d4Fact = await mintFactFor(d4Id, 'life_status', 'Living and in active ministry.');
+  const d4Corr = await insertCorrection(d4Id, 'removal', 'Fr. Daniel Fixture died. Please remove his listing.');
+  const d4Before = await snapshotOf(d4Id);
+  d4Before.corrections = (await query('SELECT * FROM corrections WHERE priest_id=$1 ORDER BY id', [d4Id])).rows;
+  const d4Applied = { deleted_priest_id: d4Id, death_date: '2024-03-04' };
+  // D4a: crash before anything landed.
+  const d4aLog = await makeStuckLog({ kind: 'removal', correctionId: d4Corr.id, priestId: d4Id, priestName: 'Fixture, Daniel', before: d4Before, applied: d4Applied });
+  const d4a = await av.recoverStuckApplies(query);
+  const d4aPriest = (await query('SELECT * FROM priests WHERE id=$1', [d4Id])).rows[0];
+  report('D4a removal never landed -> rolled back',
+    d4a.results.some((r) => r.logId === d4aLog && r.disposition === 'rolled_back')
+    && !!d4aPriest && (await factStatus(d4Fact)) === 'current',
+    `disposition=${(d4a.results.find((r) => r.logId === d4aLog) || {}).disposition} priest_present=${!!d4aPriest} fact=${await factStatus(d4Fact)}`);
+  // D4b: crash mid-delete — facts gone, priest row still there.
+  await query('DELETE FROM verification_facts WHERE priest_id=$1', [d4Id]);
+  const d4bLog = await makeStuckLog({ kind: 'removal', correctionId: d4Corr.id, priestId: d4Id, priestName: 'Fixture, Daniel', before: d4Before, applied: d4Applied });
+  const d4b = await av.recoverStuckApplies(query);
+  const d4bPriest = (await query('SELECT * FROM priests WHERE id=$1', [d4Id])).rows[0];
+  const d4bFacts = (await query('SELECT COUNT(*)::int AS n FROM verification_facts WHERE priest_id=$1', [d4Id])).rows[0].n;
+  report('D4b removal partly landed -> facts restored, rolled back',
+    d4b.results.some((r) => r.logId === d4bLog && r.disposition === 'rolled_back')
+    && !!d4bPriest && d4bFacts === 1 && (await factStatus(d4Fact)) === 'current',
+    `disposition=${(d4b.results.find((r) => r.logId === d4bLog) || {}).disposition} facts=${d4bFacts}`);
+  // D4c: crash after the delete landed (only the log update lost).
+  await query('DELETE FROM verification_facts WHERE priest_id=$1', [d4Id]);
+  await query('DELETE FROM priests WHERE id=$1', [d4Id]);
+  const d4cLog = await makeStuckLog({ kind: 'removal', correctionId: d4Corr.id, priestId: d4Id, priestName: 'Fixture, Daniel', before: d4Before, applied: d4Applied });
+  const d4c = await av.recoverStuckApplies(query);
+  const d4cPriest = (await query('SELECT * FROM priests WHERE id=$1', [d4Id])).rows[0];
+  report('D4c removal fully landed -> recovered',
+    d4c.results.some((r) => r.logId === d4cLog && r.disposition === 'recovered') && !d4cPriest,
+    `disposition=${(d4c.results.find((r) => r.logId === d4cLog) || {}).disposition} priest_present=${!!d4cPriest}`);
+  await av.undoAutoAction(query, d4cLog);
+  const d4cBack = (await query('SELECT * FROM priests WHERE id=$1', [d4Id])).rows[0];
+  const d4cCorrBack = (await query('SELECT * FROM corrections WHERE id=$1', [d4Corr.id])).rows[0];
+  report('D4c recovered removal undoes (priest, facts, correction)',
+    !!d4cBack && (await factStatus(d4Fact)) === 'current' && !!d4cCorrBack && d4cCorrBack.status === 'pending',
+    `priest_back=${!!d4cBack} fact=${await factStatus(d4Fact)} correction=${d4cCorrBack ? d4cCorrBack.status : 'missing'}`);
+
+  // D5: undecidable states go to the owner, never guessed at.
+  const d5Id = await insertPriest({ name: 'Undecided, Test', parish: 'St. Nobody', city: 'Nowhere', state: 'FL', source: 'directory_2017', user_added: false, status: 'pending' });
+  const d5aLog = await makeStuckLog({ kind: 'correction', priestId: d5Id, priestName: 'Undecided, Test', before: null, applied: { to: { parish: 'St. Anthony' } } });
+  const d5bLog = await makeStuckLog({ kind: 'reverification', priestId: d5Id, priestName: 'Undecided, Test', before: { fact: { id: 999999001 } }, applied: { refreshed_fact_id: 999999001 } });
+  const d5 = await av.recoverStuckApplies(query);
+  const d5Priest = (await query('SELECT * FROM priests WHERE id=$1', [d5Id])).rows[0];
+  report('D5 missing before-state -> needs_owner',
+    d5.results.some((r) => r.logId === d5aLog && r.disposition === 'needs_owner')
+    && d5.results.some((r) => r.logId === d5bLog && r.disposition === 'needs_owner')
+    && !!d5Priest && d5Priest.parish === 'St. Nobody',
+    `a=${(d5.results.find((r) => r.logId === d5aLog) || {}).disposition} b=${(d5.results.find((r) => r.logId === d5bLog) || {}).disposition} parish=${d5Priest.parish}`);
+
+  // D6: a fresh 'applying' row is in flight, not stuck.
+  const d6Id = await insertPriest({ name: 'Fresh, Test', parish: 'St. Nobody', city: 'Nowhere', state: 'FL', source: 'directory_2017', user_added: false, status: 'pending' });
+  const d6Before = await snapshotOf(d6Id);
+  const d6Log = await makeStuckLog({ kind: 'correction', priestId: d6Id, priestName: 'Fresh, Test', before: d6Before,
+    applied: { minted_fact_ids: FAKE_MINTED.slice(0, 1), superseded_fact_ids: [], to: { parish: 'St. Anthony', city: 'Fort Lauderdale', state: 'FL', parish_id: null } }, ageHours: 0 });
+  const d6fresh = await av.recoverStuckApplies(query);
+  const d6freshRow = await logRow(d6Log);
+  report('D6 fresh applying row is left alone',
+    !d6fresh.results.some((r) => r.logId === d6Log) && d6freshRow.status === 'applying',
+    `touched=${d6fresh.results.some((r) => r.logId === d6Log)} status=${d6freshRow.status}`);
+  await query(`UPDATE auto_verification_log SET created_at = NOW() - INTERVAL '1 hour', updated_at = NOW() - INTERVAL '1 hour' WHERE id=$1`, [d6Log]);
+  const d6old = await av.recoverStuckApplies(query);
+  const d6oldRow = await logRow(d6Log);
+  report('D6 same row, aged past the threshold, is recovered',
+    d6old.results.some((r) => r.logId === d6Log && r.disposition === 'rolled_back') && d6oldRow.status === 'rolled_back',
+    `disposition=${(d6old.results.find((r) => r.logId === d6Log) || {}).disposition} status=${d6oldRow.status}`);
+
+  // D7: recovery runs at the start of a pass. Neutralize the
+  // synthetic queue items first so the pass itself only has the
+  // stuck row and the pending adds to look at (research mode, so
+  // the adds only get findings, never applies).
+  const wId = await insertPriest({ name: 'Wiring, Test', parish: 'St. Nobody', city: 'Nowhere', state: 'FL', source: 'directory_2017', user_added: false, status: 'pending' });
+  const wBefore = await snapshotOf(wId);
+  const wLog = await makeStuckLog({ kind: 'correction', priestId: wId, priestName: 'Wiring, Test', before: wBefore,
+    applied: { minted_fact_ids: FAKE_MINTED.slice(0, 1), superseded_fact_ids: [], to: { parish: 'St. Anthony', city: 'Fort Lauderdale', state: 'FL', parish_id: null } } });
+  await query(`UPDATE corrections SET av_status='unresolved' WHERE id = ANY($1) AND av_status IS NULL`, [created.corrections]);
+  const d7 = await av.processQueue(query, { mode: 'research', dioceseName });
+  const wRow = await logRow(wLog);
+  const stillStuck = (await query(`SELECT COUNT(*)::int AS n FROM auto_verification_log WHERE status='applying'`)).rows[0].n;
+  report('D7 pass start recovers the stuck row',
+    (d7.recovery && d7.recovery.checked >= 1) && wRow.status === 'rolled_back' && stillStuck === 0,
+    `recovery_checked=${d7.recovery ? d7.recovery.checked : 'none'} log=${wRow.status} still_applying=${stillStuck} processed=${d7.processed}`);
 })().catch((e) => { console.error('HARNESS ERROR', e); process.exitCode = 2; })
   .finally(async () => {
     // Cleanup: remove every synthetic artifact, then reconcile counts.
@@ -338,7 +573,7 @@ let sitesBefore = null;
       for (const pid of created.parishes || []) await query('DELETE FROM parishes WHERE id=$1', [pid]);
       for (const cid of created.corrections) await query('DELETE FROM corrections WHERE id=$1', [cid]);
       await query(`DELETE FROM auto_verification_log WHERE priest_id = ANY($1) OR correction_id = ANY($2)`, [created.priests, created.corrections]);
-      await query(`DELETE FROM moderation_audit WHERE id > $1 AND action IN ('priest_corrected','correction_resolved','auto_verify_applied','auto_verify_undone','priest_approved','priest_deleted')`, [auditMaxBefore]);
+      await query(`DELETE FROM moderation_audit WHERE id > $1 AND action IN ('priest_corrected','correction_resolved','auto_verify_applied','auto_verify_undone','priest_approved','priest_deleted','auto_verify_recovered','auto_verify_rolled_back','auto_verify_needs_owner')`, [auditMaxBefore]);
       const after = (await query(`SELECT (SELECT COUNT(*) FROM priests)::int AS p, (SELECT COUNT(*) FROM verification_facts)::int AS f,
         (SELECT COUNT(*) FROM corrections)::int AS c, (SELECT COUNT(*) FROM auto_verification_log)::int AS l`)).rows[0];
       console.log('after cleanup:', JSON.stringify(after));
