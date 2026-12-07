@@ -32,22 +32,6 @@ const EXTRA_NT_VERSES = require('./lib/verses-extra-nt');
 
 const PORT = process.env.PORT || 3000;
 const OWNER_SECRET = process.env.OWNER_SECRET || '';
-// SESSION_SECRET (security audit F-03, Dec 6, 2026): the HMAC key used
-// to sign owner session cookies. STAGED, owner-set: while it is unset
-// (the live state) sessions are signed and verified with OWNER_SECRET
-// exactly as before, so this changes nothing live.
-// OWNER STEP (never set the value in code or in this repo): in the
-// Render dashboard, open the ratemyfather service, Environment, add
-// SESSION_SECRET with a fresh random value of at least 32 characters
-// (for example: openssl rand -hex 32), save, then Manual Deploy,
-// Deploy latest commit. Sessions signed before the switch keep
-// working: verification still accepts OWNER_SECRET-signed cookies for
-// one deploy cycle, and that fallback is removed in the follow-up
-// change once the owner confirms he stayed signed in. Rotating
-// SESSION_SECRET afterwards signs the owner out everywhere without
-// touching the login secret; rotating OWNER_SECRET no longer
-// invalidates sessions by itself.
-const SESSION_SECRET = process.env.SESSION_SECRET || '';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
 const app = express();
 app.disable('x-powered-by');
@@ -1507,43 +1491,32 @@ function notFoundPage() {
 }
 
 // ---------- owner auth (server side) ----------
-// Session signing (security audit F-03, Dec 6, 2026): SESSION_SECRET
-// is the HMAC key when set, falling back to OWNER_SECRET while it is
-// unset (see the SESSION_SECRET declaration near the top of this file
-// for the owner step). The fallback is deliberate and temporary: it
-// keeps every session the owner already holds valid across the deploy
-// that introduces the separate key, and across the later deploy when
-// the owner sets it. Verification accepts a signature under either key
-// for one deploy cycle after SESSION_SECRET is set; the OWNER_SECRET
-// verify fallback is removed in the follow-up change. The sid must
-// still exist in owner_sessions (migration 010), so a correctly
-// signed cookie alone never authenticates — logout still revokes
-// immediately. The session is deliberately NOT bound to IP or
+// Session signing still uses OWNER_SECRET as the HMAC key: separating
+// it into its own SESSION_SECRET needs a Render env-var decision by
+// the owner, so that is deliberately deferred (Iteration 2 record) —
+// no new secret is created, set, or recorded here. What Iteration 2
+// does change: the payload now carries a random session id (sid), and
+// verifySession checks it against the owner_sessions table
+// (migration 010), so logout — which deletes the row — actually
+// revokes the session. The session is deliberately NOT bound to IP or
 // User-Agent: the owner moves between networks, and binding would log
 // him out on every network change. Lifetime stays 12 hours.
-function sessionSigningKey() { return SESSION_SECRET || OWNER_SECRET; }
 function signSession(payload) {
   const b = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', sessionSigningKey()).update(b).digest('hex');
+  const sig = crypto.createHmac('sha256', OWNER_SECRET).update(b).digest('hex');
   return b + '.' + sig;
 }
 // Verify the HMAC and decode the payload, or null if the cookie is not
-// a well-formed session signed with the current key or, for one deploy
-// cycle, with OWNER_SECRET. No database involved.
+// a well-formed session signed with OWNER_SECRET. No database involved.
 function parseSession(cookieHeader) {
-  const key = sessionSigningKey();
-  if (!key || !cookieHeader) return null;
+  if (!OWNER_SECRET || !cookieHeader) return null;
   const m = /(?:^|;\s*)__Host-rmf_owner=([^;]+)/.exec(cookieHeader);
   if (!m) return null;
   const [b, sig] = m[1].split('.');
   if (!b || !sig) return null;
-  const keys = [key];
-  if (SESSION_SECRET && OWNER_SECRET && OWNER_SECRET !== SESSION_SECRET) keys.push(OWNER_SECRET);
+  const expected = crypto.createHmac('sha256', OWNER_SECRET).update(b).digest('hex');
   let ok = false;
-  for (const k of keys) {
-    const expected = crypto.createHmac('sha256', k).update(b).digest('hex');
-    try { if (Buffer.from(sig).length === Buffer.from(expected).length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) { ok = true; break; } } catch { /* try the next key */ }
-  }
+  try { ok = Buffer.from(sig).length === Buffer.from(expected).length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); } catch { ok = false; }
   if (!ok) return null;
   try {
     const payload = JSON.parse(Buffer.from(b, 'base64url').toString('utf8'));
@@ -3751,12 +3724,7 @@ ${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + J
 });
 
 
-// Review POST carries the shared submit limiter (security audit
-// F-05, Dec 6, 2026): 5 submissions/hour/IP, the same limiter every
-// other public write endpoint carries. It runs before the handler, so
-// it also bounds the token-keyed duplicate/burst checks' input; the
-// duplicate and burst checks themselves are unchanged.
-app.post('/priest/:id/review', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/priest/:id/review', publicCsrf, async (req, res) => {
   const pid = Number(req.params.id);
   const { rows } = await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));
@@ -5970,7 +5938,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
   }).join('') || '<li>No auto-verification activity yet.</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
-    <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a></p>
+    <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
     <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
     <h2>Abuse-flagged reviews &mdash; review these first</h2>
     <p class="small">These reviews were force-held because they may contain an unverified factual allegation (misconduct, a crime, or improper behavior). They are never auto-approved and are not public. Read each one and approve, reject, or delete it.</p>
@@ -6022,7 +5990,7 @@ app.get('/owner/integrity', requireOwner, async (req, res) => {
   } catch (e) { /* no run recorded on this server */ }
   const figRow = (label, n, note) => `<tr><td>${label}</td><td><strong>${Number(n).toLocaleString()}</strong></td><td class="small">${note}</td></tr>`;
   res.send(page('Directory integrity', `<h1>Directory integrity</h1>
-    <p><a href="/owner">Back to queue</a></p>
+    <p><a href="/owner">Back to queue</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
     <h2>The directory, live</h2>
     <table>
     ${figRow('Total listings', fig.total, 'approved priest records')}
@@ -6045,7 +6013,170 @@ app.get('/owner/integrity', requireOwner, async (req, res) => {
     ${lastRun}`));
 });
 
+// Data-quality queue (Dec 6, 2026): the audit's misleading-risk score
+// (audit-2026-12-06-data-integrity.md §5) as a living owner-only queue.
+// The score is an internal triage tool only: it is computed live from
+// priests/reviews/verification_facts on every view, it is never shown
+// on any public page, it is never presented as verified status, and it
+// never alters public rendering. Components, unchanged from the design:
+// rated by visitors +25, assignment not verified-current +20,
+// non-workplace listing +20, exact-duplicate group member +15, no city
+// +10, ordained before 1965 +10. Population: browse-visible only
+// (ACTIVE_WHERE_P). The K test is listingKindSql, the server's own
+// classification mirror, so the queue can never drift from how the
+// site itself classifies a listing. Dismissals live in
+// data_quality_dismissals (migration 019) and only hide a row from
+// this queue; restoring is one click.
+const DQ_COMPONENTS = [
+  ['has_r', 'R', 'Rated by visitors', 25],
+  ['has_v', 'V', 'Assignment not verified current', 20],
+  ['has_k', 'K', 'Non-workplace listing', 20],
+  ['has_d', 'D', 'Exact-duplicate group', 15],
+  ['has_c', 'C', 'No city on record', 10],
+  ['has_a', 'A', 'Ordained before 1965', 10],
+];
+function dqScoredSql() {
+  return `WITH kind AS (
+      SELECT id, ${listingKindSql('parish')} AS kind FROM priests WHERE status='approved'
+    ),
+    dup AS (
+      SELECT name, city, parish FROM priests WHERE status='approved'
+      GROUP BY name, city, parish HAVING COUNT(*)>1
+    ),
+    scored AS (
+      SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, k.kind,
+        (CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') THEN 25 ELSE 0 END
+         + CASE WHEN p.vf_assignment_current IS NOT TRUE THEN 20 ELSE 0 END
+         + CASE WHEN k.kind NOT IN ('parish','chaplaincy','education','healthcare') THEN 20 ELSE 0 END
+         + CASE WHEN d.name IS NOT NULL THEN 15 ELSE 0 END
+         + CASE WHEN p.city IS NULL OR btrim(p.city) = '' THEN 10 ELSE 0 END
+         + CASE WHEN p.ordination_year < 1965 THEN 10 ELSE 0 END) AS score,
+        EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AS has_r,
+        (p.vf_assignment_current IS NOT TRUE) AS has_v,
+        (k.kind NOT IN ('parish','chaplaincy','education','healthcare')) AS has_k,
+        (d.name IS NOT NULL) AS has_d,
+        (p.city IS NULL OR btrim(p.city) = '') AS has_c,
+        (p.ordination_year < 1965) AS has_a,
+        (SELECT COUNT(*)::int FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AS review_count,
+        (SELECT array_agg(q.id ORDER BY q.id) FROM priests q WHERE q.status='approved' AND q.id <> p.id AND q.name = p.name AND q.city IS NOT DISTINCT FROM p.city AND q.parish IS NOT DISTINCT FROM p.parish) AS dup_ids
+      FROM priests p
+      JOIN kind k ON k.id = p.id
+      LEFT JOIN dup d ON d.name = p.name AND d.city IS NOT DISTINCT FROM p.city AND d.parish IS NOT DISTINCT FROM p.parish
+      WHERE p.status='approved' AND ${ACTIVE_WHERE_P}
+    )`;
+}
+app.get('/owner/data-quality', requireOwner, async (req, res) => {
+  const minRaw = parseInt(req.query.min, 10);
+  const min = minRaw === 0 || minRaw === 60 ? minRaw : 50;
+  const showDismissed = req.query.show === 'dismissed';
+  const pageReq = parseInt(req.query.page, 10);
+  const pageNum = Number.isFinite(pageReq) && pageReq > 0 ? pageReq : 1;
+  const PAGE = 50;
+  const base = dqScoredSql();
+  const sum = (await pool.query(`${base} SELECT
+    COUNT(*) FILTER (WHERE score > 0)::int AS queued,
+    COUNT(*) FILTER (WHERE score >= 50)::int AS at_50,
+    COUNT(*) FILTER (WHERE score >= 60)::int AS at_60,
+    COUNT(*) FILTER (WHERE score > 0 AND has_r)::int AS c_r,
+    COUNT(*) FILTER (WHERE score > 0 AND has_v)::int AS c_v,
+    COUNT(*) FILTER (WHERE score > 0 AND has_k)::int AS c_k,
+    COUNT(*) FILTER (WHERE score > 0 AND has_d)::int AS c_d,
+    COUNT(*) FILTER (WHERE score > 0 AND has_c)::int AS c_c,
+    COUNT(*) FILTER (WHERE score > 0 AND has_a)::int AS c_a,
+    COUNT(*) FILTER (WHERE score >= $1 AND score > 0)::int AS filtered
+    FROM scored s LEFT JOIN data_quality_dismissals dd ON dd.priest_id = s.id
+    WHERE dd.priest_id IS NULL`, [min])).rows[0];
+  const dismissedCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM data_quality_dismissals`)).rows[0].n;
+  const top = (await pool.query(`${base} SELECT id, name, score, review_count FROM scored s
+    LEFT JOIN data_quality_dismissals dd ON dd.priest_id = s.id
+    WHERE s.score > 0 AND dd.priest_id IS NULL
+    ORDER BY s.score DESC, s.review_count DESC, s.id ASC LIMIT 1`)).rows[0];
+  const here = `/owner/data-quality?min=${min}${showDismissed ? '&show=dismissed' : ''}&page=${pageNum}`;
+  const reasonLine = (r) => DQ_COMPONENTS.filter(([f]) => r[f]).map(([, code, label, pts]) => `${code}: ${label} (+${pts})`).join(' &middot; ');
+  const listingLine = (r) => {
+    const place = [r.parish, r.city, r.state].filter((x) => x && String(x).trim()).join(', ') || 'No listing on record';
+    return `${esc(place)}${r.diocese_code ? ` &mdash; diocese ${esc(r.diocese_code)}` : ''} &middot; ${KIND_LABELS[r.kind] || esc(r.kind)} &middot; ordained ${r.ordination_year || 'year unknown'} &middot; ${r.review_count === 0 ? 'no approved reviews' : `${r.review_count} approved review${r.review_count === 1 ? '' : 's'}`}`;
+  };
+  let body = '';
+  if (showDismissed) {
+    const total = dismissedCount;
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    const rows = (await pool.query(`${base} SELECT dd.priest_id, dd.note, dd.dismissed_at, s.id, s.name, s.score, s.parish, s.city, s.state, s.diocese_code, s.ordination_year, s.kind, s.review_count
+      FROM data_quality_dismissals dd LEFT JOIN scored s ON s.id = dd.priest_id
+      ORDER BY dd.dismissed_at DESC LIMIT $1 OFFSET $2`, [PAGE, (pageNum - 1) * PAGE])).rows;
+    const rowHtml = rows.map((r) => {
+      const name = r.name ? `<a href="/priest/${r.id}">${esc(r.name)}</a>` : `Priest ${r.priest_id} (no longer in the browse population)`;
+      const score = r.score == null ? 'n/a' : String(r.score);
+      return `<li><strong>${name}</strong> &mdash; score ${score}${r.note ? `: ${esc(r.note)}` : ''} <span class="small">(dismissed ${esc(new Date(r.dismissed_at).toISOString().slice(0, 10))})</span>
+        <form action="/owner/data-quality/restore/${r.priest_id}" method="post" style="display:inline"><input type="hidden" name="return_to" value="${esc(here)}"><button type="submit">Restore to queue</button></form></li>`;
+    }).join('') || '<li>Nothing dismissed.</li>';
+    const nav = `${pageNum > 1 ? `<a href="/owner/data-quality?min=${min}&show=dismissed&page=${pageNum - 1}">&larr; Previous</a>` : ''} ${pageNum < pages ? `<a href="/owner/data-quality?min=${min}&show=dismissed&page=${pageNum + 1}">Next &rarr;</a>` : ''}`;
+    body = `<h2>Dismissed (${total})</h2><p class="small">Dismissed records leave the queue with your note. Restoring puts the record back at its live score.</p><ul>${rowHtml}</ul><p>${nav}</p>`;
+  } else {
+    const total = sum.filtered;
+    const pages = Math.max(1, Math.ceil(total / PAGE));
+    const rows = (await pool.query(`${base} SELECT s.* FROM scored s
+      LEFT JOIN data_quality_dismissals dd ON dd.priest_id = s.id
+      WHERE s.score >= $1 AND s.score > 0 AND dd.priest_id IS NULL
+      ORDER BY s.score DESC, s.review_count DESC, s.id ASC LIMIT $2 OFFSET $3`, [min, PAGE, (pageNum - 1) * PAGE])).rows;
+    const rowHtml = rows.map((r) => {
+      const dups = (r.dup_ids && r.dup_ids.length)
+        ? ` <span class="small">Duplicate group: ${r.dup_ids.map((id) => `<a href="/priest/${id}">#${id}</a>`).join(', ')}</span>` : '';
+      return `<li><strong>${r.score}</strong> &mdash; <a href="/priest/${r.id}">${esc(r.name)}</a> (${listingLine(r)})<br>
+        <span class="small">${reasonLine(r)}</span>${dups}<br>
+        <a href="/priest/${r.id}/correct">Correction flow</a> &middot;
+        <form action="/owner/priest-verify/${r.id}" method="post" style="display:inline"><button type="submit">Verify priest</button></form>
+        <form action="/owner/data-quality/dismiss/${r.id}" method="post" style="display:inline"><input type="hidden" name="return_to" value="${esc(here)}"><input type="text" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit">Dismiss</button></form></li>`;
+    }).join('') || '<li>No records at this threshold.</li>';
+    const nav = `${pageNum > 1 ? `<a href="/owner/data-quality?min=${min}&page=${pageNum - 1}">&larr; Previous</a>` : ''} ${pageNum < pages ? `<a href="/owner/data-quality?min=${min}&page=${pageNum + 1}">Next &rarr;</a>` : ''}`;
+    body = `<h2>Queue &mdash; score ${min}+ (${Number(total).toLocaleString()} records, page ${pageNum} of ${pages})</h2>
+      <p class="small">Show: ${min === 50 ? '<strong>50+</strong>' : `<a href="/owner/data-quality?min=50">50+</a>`} &middot; ${min === 60 ? '<strong>60+</strong>' : `<a href="/owner/data-quality?min=60">60+</a>`} &middot; ${min === 0 ? '<strong>all risk flags</strong>' : `<a href="/owner/data-quality?min=0">all risk flags</a>`}</p>
+      <ol start="${(pageNum - 1) * PAGE + 1}">${rowHtml}</ol><p>${nav}</p>`;
+  }
+  const topLine = top ? `<a href="/priest/${top.id}">${esc(top.name)}</a> (${top.score})` : 'none';
+  res.send(page('Data-quality queue', `<h1>Data-quality queue</h1>
+    <p><a href="/owner">Back to queue</a> &middot; <a href="/owner/integrity">Directory integrity</a></p>
+    <p class="small">Internal triage only. The misleading-risk score is computed live from the directory on every view; it is never shown on any public page, never presented as verified status, and never changes public rendering. Resolve a record by verifying it, correcting it through the correction flow, or dismissing it with a note (reversible).</p>
+    <h2>Summary, live</h2>
+    <table>
+    <tr><td>Queued (any risk flag, not dismissed)</td><td><strong>${Number(sum.queued).toLocaleString()}</strong></td><td class="small">browse-visible records scoring above 0</td></tr>
+    <tr><td>At 50+</td><td><strong>${Number(sum.at_50).toLocaleString()}</strong></td><td class="small">the audit&rsquo;s queue floor</td></tr>
+    <tr><td>At 60+</td><td><strong>${Number(sum.at_60).toLocaleString()}</strong></td><td class="small">highest-risk tail</td></tr>
+    <tr><td>Top record</td><td><strong>${topLine}</strong></td><td class="small">highest score, then most reviews, then lowest id</td></tr>
+    <tr><td>Dismissed</td><td><strong>${Number(dismissedCount).toLocaleString()}</strong></td><td class="small"><a href="/owner/data-quality?min=${min}&show=dismissed">view dismissed</a></td></tr>
+    </table>
+    <h2>By top reason (queued records carrying each flag)</h2>
+    <table>
+    <tr><td>R &mdash; Rated by visitors (+25)</td><td><strong>${Number(sum.c_r).toLocaleString()}</strong></td></tr>
+    <tr><td>V &mdash; Assignment not verified current (+20)</td><td><strong>${Number(sum.c_v).toLocaleString()}</strong></td></tr>
+    <tr><td>K &mdash; Non-workplace listing (+20)</td><td><strong>${Number(sum.c_k).toLocaleString()}</strong></td></tr>
+    <tr><td>D &mdash; Exact-duplicate group (+15)</td><td><strong>${Number(sum.c_d).toLocaleString()}</strong></td></tr>
+    <tr><td>C &mdash; No city on record (+10)</td><td><strong>${Number(sum.c_c).toLocaleString()}</strong></td></tr>
+    <tr><td>A &mdash; Ordained before 1965 (+10)</td><td><strong>${Number(sum.c_a).toLocaleString()}</strong></td></tr>
+    </table>
+    ${body}`));
+});
+
 // Every mutation below passes requireOwner BEFORE touching data.
+// Data-quality queue dismiss/restore (Dec 6, 2026): dismissing only
+// records the owner's decision in data_quality_dismissals (migration
+// 019); it changes no priest, parish, or review data, and restoring
+// deletes the row. return_to is accepted only as a path inside this
+// queue, so a crafted form cannot bounce the owner elsewhere.
+app.post('/owner/data-quality/dismiss/:id', ownerCsrf, requireOwner, async (req, res) => {
+  const note = String(req.body.note || '').slice(0, 500);
+  await pool.query(`INSERT INTO data_quality_dismissals (priest_id, note) VALUES ($1, $2)
+    ON CONFLICT (priest_id) DO UPDATE SET note = EXCLUDED.note, dismissed_at = NOW()`, [req.params.id, note]);
+  await audit('dq_dismissed', 'priest', Number(req.params.id), note || 'owner');
+  const back = String(req.body.return_to || '');
+  res.redirect(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality');
+});
+app.post('/owner/data-quality/restore/:id', ownerCsrf, requireOwner, async (req, res) => {
+  await pool.query(`DELETE FROM data_quality_dismissals WHERE priest_id = $1`, [req.params.id]);
+  await audit('dq_restored', 'priest', Number(req.params.id), 'owner');
+  const back = String(req.body.return_to || '');
+  res.redirect(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality');
+});
 app.post('/owner/review-approve/:id', ownerCsrf, requireOwner, async (req, res) => {
   await pool.query(`UPDATE reviews SET status='approved' WHERE id=$1`, [req.params.id]);
   await audit('review_approved', 'review', Number(req.params.id), 'owner');
