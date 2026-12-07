@@ -32,6 +32,22 @@ const EXTRA_NT_VERSES = require('./lib/verses-extra-nt');
 
 const PORT = process.env.PORT || 3000;
 const OWNER_SECRET = process.env.OWNER_SECRET || '';
+// SESSION_SECRET (security audit F-03, Dec 6, 2026): the HMAC key used
+// to sign owner session cookies. STAGED, owner-set: while it is unset
+// (the live state) sessions are signed and verified with OWNER_SECRET
+// exactly as before, so this changes nothing live.
+// OWNER STEP (never set the value in code or in this repo): in the
+// Render dashboard, open the ratemyfather service, Environment, add
+// SESSION_SECRET with a fresh random value of at least 32 characters
+// (for example: openssl rand -hex 32), save, then Manual Deploy,
+// Deploy latest commit. Sessions signed before the switch keep
+// working: verification still accepts OWNER_SECRET-signed cookies for
+// one deploy cycle, and that fallback is removed in the follow-up
+// change once the owner confirms he stayed signed in. Rotating
+// SESSION_SECRET afterwards signs the owner out everywhere without
+// touching the login secret; rotating OWNER_SECRET no longer
+// invalidates sessions by itself.
+const SESSION_SECRET = process.env.SESSION_SECRET || '';
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
 const app = express();
 app.disable('x-powered-by');
@@ -1491,32 +1507,43 @@ function notFoundPage() {
 }
 
 // ---------- owner auth (server side) ----------
-// Session signing still uses OWNER_SECRET as the HMAC key: separating
-// it into its own SESSION_SECRET needs a Render env-var decision by
-// the owner, so that is deliberately deferred (Iteration 2 record) —
-// no new secret is created, set, or recorded here. What Iteration 2
-// does change: the payload now carries a random session id (sid), and
-// verifySession checks it against the owner_sessions table
-// (migration 010), so logout — which deletes the row — actually
-// revokes the session. The session is deliberately NOT bound to IP or
+// Session signing (security audit F-03, Dec 6, 2026): SESSION_SECRET
+// is the HMAC key when set, falling back to OWNER_SECRET while it is
+// unset (see the SESSION_SECRET declaration near the top of this file
+// for the owner step). The fallback is deliberate and temporary: it
+// keeps every session the owner already holds valid across the deploy
+// that introduces the separate key, and across the later deploy when
+// the owner sets it. Verification accepts a signature under either key
+// for one deploy cycle after SESSION_SECRET is set; the OWNER_SECRET
+// verify fallback is removed in the follow-up change. The sid must
+// still exist in owner_sessions (migration 010), so a correctly
+// signed cookie alone never authenticates — logout still revokes
+// immediately. The session is deliberately NOT bound to IP or
 // User-Agent: the owner moves between networks, and binding would log
 // him out on every network change. Lifetime stays 12 hours.
+function sessionSigningKey() { return SESSION_SECRET || OWNER_SECRET; }
 function signSession(payload) {
   const b = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', OWNER_SECRET).update(b).digest('hex');
+  const sig = crypto.createHmac('sha256', sessionSigningKey()).update(b).digest('hex');
   return b + '.' + sig;
 }
 // Verify the HMAC and decode the payload, or null if the cookie is not
-// a well-formed session signed with OWNER_SECRET. No database involved.
+// a well-formed session signed with the current key or, for one deploy
+// cycle, with OWNER_SECRET. No database involved.
 function parseSession(cookieHeader) {
-  if (!OWNER_SECRET || !cookieHeader) return null;
+  const key = sessionSigningKey();
+  if (!key || !cookieHeader) return null;
   const m = /(?:^|;\s*)__Host-rmf_owner=([^;]+)/.exec(cookieHeader);
   if (!m) return null;
   const [b, sig] = m[1].split('.');
   if (!b || !sig) return null;
-  const expected = crypto.createHmac('sha256', OWNER_SECRET).update(b).digest('hex');
+  const keys = [key];
+  if (SESSION_SECRET && OWNER_SECRET && OWNER_SECRET !== SESSION_SECRET) keys.push(OWNER_SECRET);
   let ok = false;
-  try { ok = Buffer.from(sig).length === Buffer.from(expected).length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected)); } catch { ok = false; }
+  for (const k of keys) {
+    const expected = crypto.createHmac('sha256', k).update(b).digest('hex');
+    try { if (Buffer.from(sig).length === Buffer.from(expected).length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) { ok = true; break; } } catch { /* try the next key */ }
+  }
   if (!ok) return null;
   try {
     const payload = JSON.parse(Buffer.from(b, 'base64url').toString('utf8'));
@@ -3724,7 +3751,12 @@ ${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + J
 });
 
 
-app.post('/priest/:id/review', publicCsrf, async (req, res) => {
+// Review POST carries the shared submit limiter (security audit
+// F-05, Dec 6, 2026): 5 submissions/hour/IP, the same limiter every
+// other public write endpoint carries. It runs before the handler, so
+// it also bounds the token-keyed duplicate/burst checks' input; the
+// duplicate and burst checks themselves are unchanged.
+app.post('/priest/:id/review', publicCsrf, submitLimiter, async (req, res) => {
   const pid = Number(req.params.id);
   const { rows } = await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));

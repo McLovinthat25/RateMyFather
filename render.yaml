@@ -17,6 +17,20 @@ services:
         sync: false
       - key: OWNER_SECRET
         sync: false
+      # SESSION_SECRET (security audit F-03, Dec 6, 2026): the HMAC key
+      # for owner session cookies, separate from the OWNER_SECRET login
+      # secret. STAGED, owner-set: while unset, sessions keep using
+      # OWNER_SECRET exactly as before, so declaring it here changes
+      # nothing live. OWNER STEP: in the Render dashboard, open the
+      # ratemyfather service, Environment, set SESSION_SECRET to a
+      # fresh random value of at least 32 characters (openssl rand
+      # -hex 32), save, then Manual Deploy, Deploy latest commit.
+      # Sessions signed before the switch keep working for one deploy
+      # cycle (the code still verifies OWNER_SECRET-signed cookies);
+      # verify the owner stays signed in, then the fallback is removed
+      # in a follow-up change. Never put the value in this file.
+      - key: SESSION_SECRET
+        sync: false
       # Auto-verification of visitor change requests (Dec 6, 2026):
       # 'on' = verify against official sources and auto-apply what
       # verifies; 'research' = attach findings only, never apply;
