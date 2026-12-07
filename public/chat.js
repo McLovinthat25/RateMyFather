@@ -9,8 +9,25 @@
   const input = document.getElementById('chat-input');
   if (!toggle || !panel) return;
   let greeted = false;
+  // Keep the fixed "Ask" button off the hero search box (Dec 7, 2026):
+  // on phones the search can sit at the viewport bottom, under the
+  // button. Hide the button while the hero search overlaps its zone.
+  const heroSearch = document.querySelector('.hero-search');
+  const widget = document.getElementById('chat-widget');
+  const updateChatClearance = () => {
+    if (!heroSearch || !widget) return;
+    const r = heroSearch.getBoundingClientRect();
+    const overlaps = r.bottom > window.innerHeight - 96 && r.top < window.innerHeight;
+    widget.classList.toggle('chat-hidden', overlaps && panel.hidden);
+  };
+  if (heroSearch && widget) {
+    window.addEventListener('scroll', updateChatClearance, { passive: true });
+    window.addEventListener('resize', updateChatClearance);
+    updateChatClearance();
+  }
   function setOpen(open) {
     panel.hidden = !open;
+    updateChatClearance();
     toggle.setAttribute('aria-expanded', String(open));
     if (open) {
       if (!greeted) {
