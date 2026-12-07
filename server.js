@@ -5142,6 +5142,233 @@ function dioceseChatLabel(hit) {
   if (DIOCESE_NAMES[hit.code]) return `the Diocese of ${hit.name}`;
   return `the ${hit.name}`;
 }
+// Damerau-Levenshtein distance (optimal string alignment: one
+// transposition counts as one edit, so "eire" -> "erie" is distance
+// 1; "chigaco" -> "chicago" is distance 2). Used only for
+// did-you-mean suggestions, never to silently substitute: a
+// correction is applied only when exactly one known place or name
+// sits at the minimum distance (or clearly dominates the tied
+// names), and the answer always says which place or name it
+// answered for.
+function chatEditDistance(a, b) {
+  const m = a.length, n = b.length;
+  if (a === b) return 0;
+  if (!m) return n;
+  if (!n) return m;
+  const dp = Array.from({ length: m + 1 }, (_, i) => [i, ...Array(n).fill(0)]);
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        dp[i][j] = Math.min(dp[i][j], dp[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return dp[m][n];
+}
+// Distinct city names in the active directory population, with
+// their priest counts, cached for an hour: the did-you-mean check
+// runs only on a failed place resolution, but it must not pay a
+// full scan per question. Counts are the tie-break (below).
+let chatCityListCache = null;
+let chatCityListAt = 0;
+async function chatCityList() {
+  if (chatCityListCache && Date.now() - chatCityListAt < 3600000) return chatCityListCache;
+  try {
+    const { rows } = await pool.query(
+      `SELECT city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' GROUP BY city, state`);
+    chatCityListCache = rows.map((r) => ({
+      city: r.city, state: r.state, n: r.n,
+      norm: chatNormText(r.city).split(' ').map(searchNormWord).join(' '),
+    }));
+    chatCityListAt = Date.now();
+  } catch (e) { console.error('chat city list failed', e.message); }
+  return chatCityListCache || [];
+}
+// Distinct surnames ("Surname" half of the stored "Surname, First"
+// name), cached the same way, for near-miss name suggestions.
+let chatSurnameCache = null;
+let chatSurnameAt = 0;
+async function chatSurnameList() {
+  if (chatSurnameCache && Date.now() - chatSurnameAt < 3600000) return chatSurnameCache;
+  try {
+    const { rows } = await pool.query(
+      `SELECT DISTINCT split_part(name, ',', 1) AS surname FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND name LIKE '%,%' AND split_part(name, ',', 1) <> ''`);
+    chatSurnameCache = rows.map((r) => ({ raw: r.surname, norm: chatNormText(r.surname) }));
+    chatSurnameAt = Date.now();
+  } catch (e) { console.error('chat surname list failed', e.message); }
+  return chatSurnameCache || [];
+}
+// Did-you-mean for a place phrase that resolved to no city.
+// Returns null (no near miss), { unique } (one city name to
+// correct to), or { options } (several names, no correction).
+// The distance cap is 2: a one-letter slip, a transposition, or a
+// two-letter slip ("chigaco" is distance 2 from Chicago) is a
+// typo; anything further is a different place, and the honest
+// answer is the unresolvable one ("Zzqxville" has nothing within
+// 2). When several names tie at the minimum distance, the
+// directory's own place rule decides: the name whose listings
+// clearly dominate the rest combined (the chatResolveCity
+// dominance test, applied across names) is the correction —
+// "Chigaco" corrects to Chicago (612 listings) over Chico (3);
+// with no dominance ("Billingham" between Dillingham and
+// Bellingham, one listing each) there is no correction, only the
+// offer. A correction is never silent: callers say which place
+// they answered for.
+async function chatPlaceSuggestion(phrase) {
+  const target = String(phrase || '').trim();
+  if (target.length < 3) return null;
+  const cities = await chatCityList();
+  if (!cities.length) return null;
+  const byName = new Map();
+  for (const c of cities) {
+    const e = byName.get(c.norm) || { display: c.city, total: 0 };
+    e.total += c.n;
+    byName.set(c.norm, e);
+  }
+  let best = Infinity;
+  const tied = [];
+  for (const [norm, e] of byName) {
+    const d = chatEditDistance(target, norm);
+    if (d < best) { best = d; tied.length = 0; tied.push({ norm, display: e.display, total: e.total }); }
+    else if (d === best) tied.push({ norm, display: e.display, total: e.total });
+  }
+  if (best > 2) return null;
+  if (tied.length === 1) return { unique: { norm: tied[0].norm, display: tied[0].display } };
+  tied.sort((a, b) => b.total - a.total || a.display.localeCompare(b.display));
+  const top = tied[0];
+  const rest = tied.slice(1).reduce((s, c) => s + c.total, 0);
+  if (top.total > rest) return { unique: { norm: top.norm, display: top.display } };
+  return { options: tied.slice(0, 4).map((c) => c.display) };
+}
+// Resolve a place phrase for a ranking or count question, applying
+// a did-you-mean correction only when it is unambiguous. Returns
+// { resolved, correction? } to answer for, { ambiguous } for a
+// corrected name that itself spans several states, { options } when
+// the typo is equidistant from several real places, or null when
+// nothing resolves. The correction is never silent: callers prefix
+// the answer with which place was substituted.
+async function chatResolvePlaceForRanking(phrase) {
+  const resolved = await chatResolveCity(phrase);
+  if (resolved && resolved.ambiguous) return { ambiguous: resolved.ambiguous };
+  if (resolved) return { resolved };
+  const sugg = await chatPlaceSuggestion(phrase);
+  if (sugg && sugg.unique) {
+    const r2 = await chatResolveCity(sugg.unique.norm);
+    if (r2 && !r2.ambiguous) return { resolved: r2, correction: { from: phrase, norm: sugg.unique.norm, to: `${r2.city}, ${r2.state}` } };
+    if (r2 && r2.ambiguous) return { ambiguous: r2.ambiguous };
+  }
+  if (sugg && sugg.options) return { options: sugg.options };
+  return null;
+}
+function didYouMeanOptionsText(phrase, options) {
+  const list = options.map((n) => `"${n}"`);
+  const joined = list.length === 2 ? list.join(' or ') : `${list.slice(0, -1).join(', ')}, or ${list[list.length - 1]}`;
+  return `I could not find a place called "${phrase}" in the directory. Did you mean ${joined}? Ask again with the corrected spelling and I will answer for that one.`;
+}
+// A bishop's office, from his own stored listing: the 2017
+// directory files a bishop under his jurisdiction, parish "Diocese
+// of Oakland" or "Archdiocese of Saint Paul and Minneapolis", so
+// that text is the office claim. "The" is used only when the
+// directory holds exactly one bishop listing under that code —
+// with several, the data cannot say which one is the diocesan, so
+// the answer says "a bishop listed under" instead.
+function bishopOfficeText(p, dioceseBishopCount) {
+  const m = String(p.parish || '').match(/^(Archdiocese|Diocese) of (.+)$/i);
+  if (m) {
+    const title = m[1].toLowerCase() === 'archdiocese' ? 'Archbishop' : 'Bishop';
+    if (dioceseBishopCount === 1) return `the ${title} of ${m[2]}`;
+    return `a bishop listed under the ${m[1]} of ${m[2]}`;
+  }
+  return `a bishop listed under ${dioceseChatLabel({ code: p.diocese_code })}`;
+}
+// The office phrase for each bishop ("the Bishop of Oakland"),
+// with the per-diocese bishop count resolved once. Shared by the
+// bishop-only answer and the multi-match disclosure below.
+async function bishopOfficePhrases(bishops) {
+  const counts = {};
+  for (const p of bishops) {
+    if (counts[p.diocese_code] === undefined) {
+      const r = await pool.query(
+        `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND life_status='bishop' AND diocese_code = $1`, [p.diocese_code]);
+      counts[p.diocese_code] = r.rows[0]?.n || 0;
+    }
+  }
+  return bishops.map((p) => ({ name: p.name, office: bishopOfficeText(p, counts[p.diocese_code]), verified: p.verification_status === 'verified', p }));
+}
+// The answer for one or more bishops reached by direct name: office
+// and diocese stated, verified listing noted where the record is
+// verified, profile cards linked. Never claims a current office the
+// listing does not support beyond the office the listing itself
+// states.
+async function bishopNameAnswer(bishops) {
+  const phrases = await bishopOfficePhrases(bishops);
+  const descs = phrases.map(({ name, office, verified, p }) =>
+    `${name} is listed in the directory as ${office}${verified ? ', verified listing' : ''}: ${assignmentText(p)}`);
+  const plural = bishops.length > 1;
+  return `${descs.join('; ')}. Bishop listings are kept for reference and sit outside the priest rankings and browse lists, so ${plural ? 'they do' : 'he does'} not appear in answers about priests serving a parish.`;
+}
+// Near-miss name suggestion (round two, Dec 6, 2026). Only for a
+// question with at least two name terms, so the other term can
+// disambiguate: a bare surname typo is unsafe — "DeMartinez" sits
+// one edit from DeMartino and two from DeMartinis, and no distance
+// rule can tell which priest the visitor meant. With a first name
+// in the question, the surname candidates within two edits are
+// checked against it, and a suggestion fires only when exactly one
+// priest in the directory fits. The suggestion is a question, never
+// an asserted match, and no card is returned with it.
+async function chatNameSuggestion(terms) {
+  if (!terms || terms.length < 2) return null;
+  const surnames = await chatSurnameList();
+  if (!surnames.length) return null;
+  for (let i = 0; i < terms.length; i++) {
+    const typo = terms[i];
+    if (typo.length < 4) continue;
+    const cands = surnames
+      .map((s) => ({ s, d: chatEditDistance(typo, s.norm) }))
+      .filter((x) => x.d <= 2)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 5);
+    if (!cands.length || cands[0].d === 0) continue;
+    const others = terms.filter((_, j) => j !== i);
+    const matches = [];
+    for (const { s } of cands) {
+      const conds = others.map((_, k) => `name ILIKE $${k + 2}`).join(' AND ');
+      const params = [`${searchLikeEscape(s.raw)},%`, ...others.map((t) => `%${searchLikeEscape(t)}%`)];
+      const { rows } = await pool.query(
+        `SELECT id, name FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND name ILIKE $1 ${conds ? `AND (${conds})` : ''} ORDER BY name LIMIT 2`,
+        params);
+      for (const r of rows) matches.push(r);
+      if (matches.length > 1) return null;
+    }
+    if (matches.length === 1) return matches[0];
+  }
+  return null;
+}
+// Tie disclosure (round two, Dec 6, 2026; audit item 20): a ranking
+// whose top displayed average is shared is a tie, and the answer
+// must say so and name the tied priests with their review counts —
+// the shrunk ranking order among them is not a real lead. Compares
+// the displayed (one-decimal) averages, the numbers the visitor
+// actually sees on the cards.
+function tieSentence(rows, valueOf, label) {
+  if (!rows || rows.length < 2) return '';
+  const topVal = valueOf(rows[0]);
+  if (topVal == null) return '';
+  const tied = rows.filter((r) => valueOf(r) === topVal);
+  if (tied.length < 2) return '';
+  const names = tied.map((r) => `${r.p.name} (${r.st.n} review${r.st.n === 1 ? '' : 's'})`);
+  const list = names.length === 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+  return ` This is a tie at the top: ${list} all average ${topVal} out of 5 for ${label}.`;
+}
+function tieLabelFor(col) {
+  if (col === 'pace') return 'pace of Mass';
+  if (col === 'homily') return 'homily';
+  if (col === 'likability') return 'likability';
+  return 'overall';
+}
 // 'currently' and 'to' are scaffold, not place words (audit,
 // Dec 6, 2026): without them, "which priests are currently assigned
 // to Erie?" built the candidate place phrase "currently to erie",
@@ -5297,8 +5524,10 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${top.p.name} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
     } else if (filter) {
       text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:`;
+      text += tieSentence(d.rated, (r) => fmtAvg(r.st[col]), tieLabelFor(col));
     } else {
       text = `The highest rated priests in ${label}, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:`;
+      text += tieSentence(d.rated, (r) => fmtAvg(overallAvg(r.st)), 'overall');
     }
     // Small-sample honesty (remediation, Dec 3, 2026): the old copy
     // claimed one review cannot top a list, while one-review priests
@@ -5347,10 +5576,24 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   // Set as parsing proceeds; checked before any national fallback.
   let unresolvedPlace = null;
   let unresolvedDiocese = null;
+  // A bishop sharing the asked name, disclosed alongside the priest
+  // matches (round two, Dec 6, 2026). Set in the name-search block;
+  // read by the final answer block below.
+  let bishopDisclosureText = null;
+  let bishopDisclosureCards = [];
   const atMatch = norm.match(/\bat\s+(.+)$/);
   const parishMarker = /\b(parish|church|mission|cathedral|basilica|shrine|chapel)\b/.test(norm);
   const placeFraming = /\b(in|near|around|from)\b/.test(norm);
-  const cannotApplyPlace = (phrase, stateSuffix) => `I could not find a place called "${phrase}"${stateSuffix ? ` in ${stateSuffix}` : ''} in the directory, so I cannot rank priests there. Try adding the state, or ask about a nearby city.`;
+  // A place phrase the bot could not resolve, with a did-you-mean
+  // offer when the typo is equidistant from several real places
+  // (round two, Dec 6, 2026). A unique near miss is corrected by
+  // the resolution sites, not here: this text only fires when there
+  // is no correction to apply.
+  const cannotApplyPlace = async (phrase, stateSuffix) => {
+    const sugg = await chatPlaceSuggestion(phrase).catch(() => null);
+    if (sugg && sugg.options) return didYouMeanOptionsText(phrase, sugg.options);
+    return `I could not find a place called "${phrase}"${stateSuffix ? ` in ${stateSuffix}` : ''} in the directory, so I cannot rank priests there. Try adding the state, or ask about a nearby city.`;
+  };
   const dioParse = chatParseDiocese(norm);
   let dioceseHit = null;
   let dioceseAmbiguous = null;
@@ -5398,16 +5641,21 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       return res.json(mostReviewedAnswer(`${area.city}, ${area.state}`, rows));
     }
     if (candPhrase) {
-      const resolved = await chatResolveCity(candPhrase);
-      if (resolved && resolved.ambiguous) {
-        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state, for example "most reviews in ${resolved.ambiguous[0].city}, ${resolved.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
+      const pr = await chatResolvePlaceForRanking(candPhrase);
+      if (pr && pr.ambiguous) {
+        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${pr.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state, for example "most reviews in ${pr.ambiguous[0].city}, ${pr.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
       }
-      if (resolved) {
-        const rows = await mostReviewedData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]);
-        return res.json(mostReviewedAnswer(`${resolved.city}, ${resolved.state}`, rows));
+      if (pr && pr.options) {
+        return res.json({ text: didYouMeanOptionsText(candPhrase, pr.options), cards: [] });
+      }
+      if (pr && pr.resolved) {
+        const rows = await mostReviewedData('p.city ILIKE $1 AND p.state = $2', [pr.resolved.city, pr.resolved.state]);
+        const ans = mostReviewedAnswer(`${pr.resolved.city}, ${pr.resolved.state}`, rows);
+        if (pr.correction) ans.text = `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. ${ans.text}`;
+        return res.json(ans);
       }
       if (placeFraming || stateHit) {
-        return res.json({ text: cannotApplyPlace(candPhrase, stateHit ? stateHit.name : null), cards: [] });
+        return res.json({ text: await cannotApplyPlace(candPhrase, stateHit ? stateHit.name : null), cards: [] });
       }
     }
     if (stateHit) {
@@ -5435,9 +5683,13 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         const area = areaForZip(zipHit);
         ans = placeAnswer(`${area.city}, ${area.state}`, await placeData('p.city ILIKE $1 AND p.state = $2', [area.city, area.state]), false);
       } else if (candPhrase) {
-        const resolved = await chatResolveCity(candPhrase);
-        if (resolved && !resolved.ambiguous) {
-          ans = placeAnswer(`${resolved.city}, ${resolved.state}`, await placeData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]), false);
+        const pr = await chatResolvePlaceForRanking(candPhrase);
+        if (pr && pr.options) {
+          return res.json({ text: `${clarify} ${didYouMeanOptionsText(candPhrase, pr.options)}`, cards: [] });
+        }
+        if (pr && pr.resolved) {
+          ans = placeAnswer(`${pr.resolved.city}, ${pr.resolved.state}`, await placeData('p.city ILIKE $1 AND p.state = $2', [pr.resolved.city, pr.resolved.state]), false);
+          if (ans && pr.correction) ans.text = `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. ${ans.text}`;
         }
       } else if (stateHit) {
         ans = placeAnswer(stateHit.name, await placeData('p.state = $1', [stateHit.code]), false);
@@ -5464,6 +5716,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       let label = 'the directory';
       let scoped = false;
       let placeStated = false;
+      let correctionNote = '';
       if (dioceseHit) {
         scopeWhere = 'p.diocese_code = $1'; scopeParams = [dioceseHit.code];
         label = dioceseChatLabel(dioceseHit); scoped = true;
@@ -5474,13 +5727,17 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         const placePhrase = candWords.filter((w) => !['verified', 'current', 'assignment', 'assignments', 'serving', 'serve', 'serves'].includes(w)).map(searchNormWord).join(' ').trim();
         if (placePhrase) {
           placeStated = true;
-          const resolved = await chatResolveCity(placePhrase);
-          if (resolved && resolved.ambiguous) {
-            return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state and I will answer for that one.`, cards: [] });
+          const pr = await chatResolvePlaceForRanking(placePhrase);
+          if (pr && pr.ambiguous) {
+            return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${pr.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ')}. Add the state and I will answer for that one.`, cards: [] });
           }
-          if (resolved) {
-            scopeWhere = 'p.city ILIKE $1 AND p.state = $2'; scopeParams = [resolved.city, resolved.state];
-            label = `${resolved.city}, ${resolved.state}`; scoped = true;
+          if (pr && pr.options) {
+            return res.json({ text: didYouMeanOptionsText(placePhrase, pr.options), cards: [] });
+          }
+          if (pr && pr.resolved) {
+            scopeWhere = 'p.city ILIKE $1 AND p.state = $2'; scopeParams = [pr.resolved.city, pr.resolved.state];
+            label = `${pr.resolved.city}, ${pr.resolved.state}`; scoped = true;
+            if (pr.correction) correctionNote = `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. `;
           }
         }
       } else if (stateHit) {
@@ -5495,12 +5752,12 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
           `SELECT p.* FROM priests p WHERE p.status='approved' AND p.vf_assignment_current AND ${scopeWhere} ORDER BY p.name LIMIT 1000`, scopeParams)).rows
           .filter((p) => isVerifiedCurrent(p));
         if (!rows.length) {
-          return res.json({ text: `No priest in ${label} has a verified current assignment yet. Verified means the assignment was confirmed against a current source; most listings are still the 2017 directory listing. Browse shows the verified ones under Assignment: Verified current.`, cards: [] });
+          return res.json({ text: `${correctionNote}No priest in ${label} has a verified current assignment yet. Verified means the assignment was confirmed against a current source; most listings are still the 2017 directory listing. Browse shows the verified ones under Assignment: Verified current.`, cards: [] });
         }
         const first = rows.slice(0, 5);
         const stats = await statsFor(first.map((p) => p.id));
         return res.json({
-          text: `${rows.length} priest${rows.length === 1 ? ' has' : 's have'} a verified current assignment in ${label} — confirmed against a current source, not just the 2017 listing.${rows.length > 5 ? ' Here are the first five by name; Browse shows the full list under Assignment: Verified current.' : ''}`,
+          text: `${correctionNote}${rows.length} priest${rows.length === 1 ? ' has' : 's have'} a verified current assignment in ${label} — confirmed against a current source, not just the 2017 listing.${rows.length > 5 ? ' Here are the first five by name; Browse shows the full list under Assignment: Verified current.' : ''}`,
           cards: toCards(first.map((p) => ({ p, st: stats[p.id] }))),
         });
       }
@@ -5650,43 +5907,57 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
     }
     // City intent, under the place-resolution rule.
     if (candPhrase) {
-      const resolved = await chatResolveCity(candPhrase);
+      const pr = await chatResolvePlaceForRanking(candPhrase);
+      const resolved = pr && pr.resolved ? pr.resolved : null;
       // A place phrase that resolves to no city is remembered: a
       // ranking or count question carrying it must be answered with
       // that fact below, never with a wider (state or national) list
       // the question did not ask for (remediation, Dec 3, 2026).
-      if (!resolved) unresolvedPlace = candPhrase;
+      // A did-you-mean correction IS a resolution, so nothing is
+      // remembered then; tied suggestions are remembered so the
+      // fallback below can offer them instead of a bare refusal.
+      if (!pr || pr.options) unresolvedPlace = candPhrase;
       // An explicit state in the question binds the city (Stage 4
       // audit, Dec 3, 2026): "priests in Thomaston, GA" resolved to
       // Thomaston, CT because the dominant-city test ignores the
       // stated state. When the stated state has this city, answer for
       // it; when the resolved city is in a different state than the
       // one stated, say plainly that the stated place has no listings
-      // instead of substituting another state's city.
+      // instead of substituting another state's city. A corrected
+      // phrase resolves against the corrected name, so "Eire, CO"
+      // is tested as Erie, CO, not as the typo.
+      const effectivePhrase = pr && pr.correction ? pr.correction.norm : candPhrase;
       if (stateHit && resolved) {
-        const sd = await placeData('p.city ILIKE $1 AND p.state = $2', [candPhrase, stateHit.code]);
+        const sd = await placeData('p.city ILIKE $1 AND p.state = $2', [effectivePhrase, stateHit.code]);
         if (sd.total) {
           const ans = placeAnswer(`${resolved.city}, ${stateHit.code}`, sd, countOnly);
-          if (ans) return res.json(ans);
+          if (ans) {
+            if (pr.correction) ans.text = `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. ${ans.text}`;
+            return res.json(ans);
+          }
         } else if (resolved.state !== stateHit.code) {
           return res.json({ text: `No priests are listed in ${resolved.city}, ${stateHit.name} in the directory. (There are listings under the same city name in ${resolved.state}, but that is a different state from the one you asked about.)`, cards: [] });
         }
       }
-      if (resolved && resolved.ambiguous) {
-        const names = resolved.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ');
-        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${names}. Add the state, for example "priests in ${resolved.ambiguous[0].city}, ${resolved.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
+      if (pr && pr.ambiguous) {
+        const names = pr.ambiguous.map((o) => `${o.city}, ${o.state} (${o.n})`).join('; ');
+        return res.json({ text: `That place name is listed in several states, and none clearly dominates: ${names}. Add the state, for example "priests in ${pr.ambiguous[0].city}, ${pr.ambiguous[0].state}", and I will answer for that one.`, cards: [] });
+      }
+      if (pr && pr.options) {
+        return res.json({ text: didYouMeanOptionsText(candPhrase, pr.options), cards: [] });
       }
       if (resolved) {
         const d = await placeData('p.city ILIKE $1 AND p.state = $2', [resolved.city, resolved.state]);
         const ans = placeAnswer(`${resolved.city}, ${resolved.state}`, d, countOnly);
         if (ans) {
+          if (pr.correction) ans.text = `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. ${ans.text}`;
           if (resolved.others.length) ans.text += ` (Priests are also listed under the name ${resolved.city} in ${resolved.others.map((o) => o.state).join(', ')}; add the state to see those.)`;
           return res.json(ans);
         }
         // Resolved city, nothing listed there in the active
         // directory: an answer in its own right, not a reason to
         // fall through to the state or national list.
-        return res.json({ text: `No priests are listed in ${resolved.city}, ${resolved.state} in the directory.`, cards: [] });
+        return res.json({ text: `${pr.correction ? `Did you mean ${pr.correction.to}? Answering for ${pr.correction.to}. ` : ''}No priests are listed in ${resolved.city}, ${resolved.state} in the directory.`, cards: [] });
       }
     }
     // State intent.
@@ -5696,7 +5967,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       // the whole state (remediation, Dec 3, 2026). A parish
       // question keeps its own path below.
       if (scopedQuestion && unresolvedPlace && !atMatch && !parishMarker) {
-        return res.json({ text: cannotApplyPlace(unresolvedPlace, stateHit.name), cards: [] });
+        return res.json({ text: await cannotApplyPlace(unresolvedPlace, stateHit.name), cards: [] });
       }
       const d = await placeData('p.state = $1', [stateHit.code]);
       const ans = placeAnswer(stateHit.name, d, countOnly);
@@ -5717,7 +5988,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
     }
     if (unresolvedPlace && (placeFraming || stateHit || zipHit)) {
-      return res.json({ text: cannotApplyPlace(unresolvedPlace, stateHit ? stateHit.name : null), cards: [] });
+      return res.json({ text: await cannotApplyPlace(unresolvedPlace, stateHit ? stateHit.name : null), cards: [] });
     }
     if (zipHit && !areaForZip(zipHit)) {
       return res.json({ text: `I do not recognize ZIP ${zipHit}, so I cannot rank priests there.`, cards: [] });
@@ -5765,7 +6036,12 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       }
     }
     const words = lower.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);
-    const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any', 'dead', 'deceased', 'alive', 'died', 'still', 'living']);
+    // Bishop title words are not name words (round two, Dec 6,
+    // 2026): without them, "Who is Bishop Barber?" searched the
+    // name for "bishop" and found no one, even though the bishop
+    // is listed. The title is read separately, below, as
+    // bishopTitle.
+    const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any', 'dead', 'deceased', 'alive', 'died', 'still', 'living', 'bishop', 'archbishop', 'eparch']);
     const terms = [...new Set(words.filter((w) => !stop.has(w)))].slice(0, 5);
     if (terms.length) {
       const like = terms.map((t) => `%${t}%`);
@@ -5801,6 +6077,41 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       });
       const stats = stats0;
       priests = rows.slice(0, 5).map((p) => ({ p, st: stats[p.id] }));
+      // Bishops by direct name (round two, Dec 6, 2026; audit Design
+      // Gap 1): bishop rows sit outside the active set by design, so
+      // a name question about a bishop either fell through to the
+      // historical fallback, which mislabelled a sitting bishop as
+      // a stale listing, or to a false no-match ("Who is Bishop
+      // Barber?"). The bishop lookup runs on the same name terms:
+      // a bishop title word in the question, or no non-bishop
+      // match at all, answers the bishop alone, with his office
+      // and diocese stated; a priest and a bishop sharing the name
+      // are both disclosed (the two Michael Barbers). Browse,
+      // typeahead, and sitemap populations are untouched — this is
+      // the chatbot only, per the owner ruling.
+      const bishopTitle = /\b(bishop|archbishop|eparch)\b/.test(lower);
+      let bishopRows = [];
+      if (terms.length) {
+        const bcond = terms.map((_, i) => `name ILIKE $${i + 1}`).join(' AND ');
+        bishopRows = (await pool.query(
+          `SELECT * FROM priests WHERE status='approved' AND life_status='bishop' AND (${bcond}) ORDER BY name LIMIT 10`,
+          like)).rows;
+      }
+      if (bishopRows.length) {
+        const bishopIds = new Set(bishopRows.map((p) => p.id));
+        const nonBishopPriests = priests.filter(({ p }) => !bishopIds.has(p.id));
+        const bishopStats = await statsFor(bishopRows.map((r) => r.id));
+        const bishopCards = toCards(bishopRows.map((p) => ({ p, st: bishopStats[p.id] })));
+        if (bishopTitle || !nonBishopPriests.length) {
+          return res.json({ text: await bishopNameAnswer(bishopRows), cards: bishopCards });
+        }
+        const phrases = await bishopOfficePhrases(bishopRows);
+        const shortList = phrases.map(({ name, office }) => `${name}, ${office}`);
+        const joined = shortList.length === 1 ? shortList[0] : shortList.length === 2 ? shortList.join(' and ') : `${shortList.slice(0, -1).join(', ')}, and ${shortList[shortList.length - 1]}`;
+        bishopDisclosureText = `The directory also lists ${joined} under the same name; ${shortList.length === 1 ? 'his profile is' : 'their profiles are'} below.`;
+        bishopDisclosureCards = bishopCards;
+        priests = nonBishopPriests;
+      }
       if (historical && priests.length) {
         const first = priests[0].p;
         const markerParish = ['Retired', 'Laicized', 'Suspended', 'Leave of Absence'].includes(first.parish);
@@ -5818,11 +6129,24 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
           });
         }
         return res.json({
-          text: markerParish
-            ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
-            : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`,
-          cards: toCards(priests),
+          text: bishopDisclosureText
+            ? `${markerParish
+              ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`} ${bishopDisclosureText}`
+            : (markerParish
+              ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`),
+          cards: bishopDisclosureCards.length ? toCards(priests).concat(bishopDisclosureCards) : toCards(priests),
         });
+      }
+      // Near-miss name suggestion (round two, Dec 6, 2026): no
+      // priest matched at all, so offer the one priest the question
+      // nearly named, as a question — never as an asserted match.
+      if (!priests.length) {
+        const nameSugg = await chatNameSuggestion(terms).catch(() => null);
+        if (nameSugg) {
+          return res.json({ text: `I could not find a matching priest in the directory. Did you mean ${nameSugg.name}? Ask again with that name and I will look him up.`, cards: [] });
+        }
       }
     }
   }
@@ -5841,20 +6165,38 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         // here has one approved review, and the copy must say so
         // instead of claiming one review cannot top the list.
         const note = top[0].st.n === 1 ? ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.` : '';
-        return res.json({ text: `The highest rated priests across the whole directory, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${note}`, cards: toCards(top) });
+        const tie = tieSentence(top, (r) => fmtAvg(overallAvg(r.st)), 'overall');
+        return res.json({ text: `The highest rated priests across the whole directory, from approved reviews (review counts are on the cards). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${note}${tie}`, cards: toCards(top) });
       }
+    }
+    // A place-framed question ("priests in Eire") whose place could
+    // not be resolved gets the place answer, not the generic
+    // no-match: the visitor asked about a place, and the honest
+    // answer says the place was not found (or offers the near miss
+    // the resolution sites found). Name questions without place
+    // framing keep the generic no-match below.
+    if (unresolvedPlace && placeFraming) {
+      return res.json({ text: await cannotApplyPlace(unresolvedPlace, stateHit ? stateHit.name : null), cards: [] });
     }
     return res.json({ text: `I could not find a matching priest in the directory. You can add a priest for moderation review.`, cards: [], addLink: '/add-priest' });
   }
-  const cards = toCards(priests);
+  let cards = toCards(priests);
   const first = cards[0];
-  const text = filter
-    ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${first && first.reviewCount === 1 ? ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.` : ''}`
+  let text = filter
+    ? `Top priests for ${FILTER_LABELS[filter]} across the whole directory (approved reviews only, with review counts). This ranking is national, not for one place. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:${first && first.reviewCount === 1 ? ` The leading priest has only one approved review (${reviewVolumeLabel(1)}), so treat it as a first impression, not a consensus.` : ''}${tieSentence(priests, (r) => fmtAvg(r.st[col]), tieLabelFor(col))}`
     : priests.length > 1
       ? `I found ${priests.length} priests matching that name in the directory, so there is more than one match. The cards show them; add a city or a parish to narrow it down. First match: ${first.name}: ${assignmentText(priests[0].p)}.`
       : (first.reviewCount === 0
         ? `${first.name} is listed but has no reviews yet: Not rated yet.`
         : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
+  // A bishop sharing the asked name is disclosed alongside the
+  // priest matches (round two, Dec 6, 2026): the visitor asked
+  // about a name, not a status, so both listings belong in the
+  // answer. Prepared in the name-search block below.
+  if (bishopDisclosureText) {
+    text += ` ${bishopDisclosureText}`;
+    cards = cards.concat(bishopDisclosureCards);
+  }
   res.json({ text, cards });
 });
 
@@ -5922,6 +6264,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const pendingLegal = (await pool.query(`SELECT * FROM legal_notices WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const dbQuery = (t, p) => pool.query(t, p);
   const avLog = (await pool.query(`SELECT * FROM auto_verification_log ORDER BY created_at DESC LIMIT 15`)).rows;
+  const avStuck = (await pool.query(`SELECT * FROM auto_verification_log WHERE status='applying' ORDER BY created_at ASC LIMIT 10`)).rows;
   const avAddLatest = (await pool.query(`SELECT DISTINCT ON (priest_id) priest_id, classification, evidence FROM auto_verification_log WHERE kind='add_priest' ORDER BY priest_id, created_at DESC`)).rows;
   const avAddMap = new Map(avAddLatest.map((x) => [x.priest_id, x]));
   const avPaused = await autoVerify.isPaused(dbQuery);
@@ -5967,10 +6310,27 @@ app.get('/owner', requireOwner, async (req, res) => {
     const ev = l.evidence || {};
     const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
     const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
-    const state = l.undone_at ? ' (undone)' : (l.status === 'applied' ? ' (applied)' : '');
-    const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
-    return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
+    // Crash-recovery dispositions (Dec 6, 2026): a stuck 'applying'
+    // row is recovered at the next pass or from the Recover button
+    // below. 'recovered' means the change had fully landed and is
+    // undoable exactly like an applied one; 'rolled_back' means it
+    // never or only partly landed and was restored from the
+    // before-state; 'needs_owner' means recovery could not decide
+    // safely and the owner must rule.
+    const rec = (l.applied && l.applied.recovery) || null;
+    const recNote = rec && rec.note ? ` <span class="small">${esc(rec.note)}</span>` : '';
+    const state = l.undone_at ? ' (undone)'
+      : l.status === 'applied' ? ' (applied)'
+      : l.status === 'recovered' ? ' (applied, recovered after an interrupted apply)'
+      : l.status === 'rolled_back' ? ' (interrupted apply rolled back)'
+      : l.status === 'needs_owner' ? ' (interrupted apply, needs your ruling)'
+      : l.status === 'applying' ? ' (apply interrupted, recovery pending)'
+      : l.status === 'failed' ? ' (failed)' : '';
+    const undoBtn = (l.status === 'applied' || l.status === 'recovered') && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
+    return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${note}${recNote}${src}${undoBtn}</li>`;
   }).join('') || '<li>No auto-verification activity yet.</li>';
+  const avStuckBlock = avStuck.length ? `<p><strong>${avStuck.length} interrupted appl${avStuck.length === 1 ? 'y' : 'ies'} need${avStuck.length === 1 ? 's' : ''} recovery.</strong> <span class="small">The process died mid-apply; nothing further was applied. Recovery checks each one against its stored before-state and either completes it (only if it fully landed), rolls it back exactly, or flags it for your ruling.</span></p>
+    <form action="/owner/auto-verify/recover" method="post" style="display:inline"><button type="submit">Recover interrupted applies now</button></form>` : '';
   // Re-verification cadence (Dec 6, 2026): oldest-first sweep of
   // verified-current assignments, post-appointment-season. Progress
   // is computed live from the re-verification log rows, so the
@@ -6012,6 +6372,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="small">Mode: <strong>${esc(avMode)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle; the pipeline will not run.' : 'Not paused.'} When a new correction, removal, or add-a-priest request arrives, the pipeline checks official sources (the diocese first, then the parish&rsquo;s own site, then reputable Catholic sources) and, in apply mode, auto-applies only changes an official source clearly verifies. Everything else stays in the queues above with its findings attached. Auto-applied actions are listed here and can be undone.</p>
     <form action="/owner/auto-verify/run" method="post" style="display:inline"><button type="submit">Run auto-verification now</button></form>
     <form action="/owner/auto-verify/toggle" method="post" style="display:inline"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
+    ${avStuckBlock}
     <ul>${avRows}</ul>
     <h2>Re-verification cadence</h2>
     <p class="small">A sweep of verified-current assignments, oldest verification date first, re-checked against official sources (diocese first, then the parish&rsquo;s own site). Mode: <strong>${esc(rvStatus.mode)}</strong>${rvStatus.mode === 'apply' ? ' &mdash; a confirmed assignment refreshes that fact&rsquo;s verification date (undoable above); nothing else is ever changed by the sweep.' : ' &mdash; research only: checks are logged and nothing is changed.'} Seasonal auto-run: <strong>${rvStatus.seasonal ? `on (${esc(rvStatus.window.start)} to ${esc(rvStatus.window.end)}, one batch a day)` : 'off'}</strong>. ${rvStatus.paused ? '<strong>Paused</strong> by the owner toggle; the cadence will not run.' : 'Not paused.'} A stale verification date alone never downgrades a badge; a contradicted assignment stays listed until you rule on it.</p>
@@ -6311,6 +6672,15 @@ app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, async (req, res) => 
 app.post('/owner/auto-verify/undo/:id', ownerCsrf, requireOwner, async (req, res) => {
   try { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id)); }
   catch (e) { console.error('auto-verify undo failed', e.message); }
+  res.redirect('/owner');
+});
+// Crash recovery (Dec 6, 2026): dispose of any auto-verification
+// log rows stuck in 'applying' — a pass start does this too, but
+// the owner can trigger it directly from the Auto-verification
+// section when one is listed there.
+app.post('/owner/auto-verify/recover', ownerCsrf, requireOwner, async (req, res) => {
+  try { await autoVerify.recoverStuckApplies((t, p) => pool.query(t, p)); }
+  catch (e) { console.error('auto-verify recovery failed', e.message); }
   res.redirect('/owner');
 });
 app.post('/owner/auto-verify/toggle', ownerCsrf, requireOwner, async (req, res) => {

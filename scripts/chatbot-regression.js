@@ -26,11 +26,12 @@
 // /browse before trusting a failure.
 // Usage: BASE_URL=https://ratemyfather.com node scripts/chatbot-regression.js [--only n,n]
 // The production chat limiter allows 30 messages/hour per IP; the full
-// suite is 60 messages (expanded Dec 6, 2026 with the owner's question
-// set and adversarial cases 32-60), so against production it must be
-// run in --only batches of at most 30, an hour apart. Against a local
-// instance, restart the server between batches to reset the in-memory
-// limiter. Exit code 1 if any case fails.
+// suite is 70 messages (expanded Dec 6, 2026 with the owner's question
+// set and adversarial cases 32-60, then round two cases 61-70 for
+// bishops by name, tie disclosure, and did-you-mean suggestions), so
+// against production it must be run in --only batches of at most 30,
+// an hour apart. Against a local instance, restart the server between
+// batches to reset the in-memory limiter. Exit code 1 if any case fails.
 'use strict';
 const BASE = process.env.BASE_URL || 'https://ratemyfather.com';
 const onlyArg = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
@@ -164,11 +165,17 @@ const CASES = [
   // uses a famous deceased priest who is absent from the directory.
   // Cases 40 and 41 pin the office-holder intent added Dec 6, 2026
   // (bishop listings completed Dec 4-5): the bot must name the
-  // verified listing holder with a card, and never invent one. Case
-  // 51 still pins the graceful name-search behaviour for a bishop
-  // asked by name. Case 36 pins the corrected Mass-times answer: the
-  // Erie pilot's stored schedules are acknowledged and the old false
-  // "does not store Mass times" claim must never come back.
+  // verified listing holder with a card, and never invent one. Cases
+  // 51 and 52 pin the round-two bishops-by-name work (Dec 6, 2026):
+  // a bishop asked by name answers from his own listing with his
+  // office and diocese stated, and a priest and a bishop sharing a
+  // name are both disclosed. Case 36 pins the corrected Mass-times
+  // answer: the Erie pilot's stored schedules are acknowledged and
+  // the old false "does not store Mass times" claim must never come
+  // back. Cases 47 and 48 pin the round-two did-you-mean
+  // corrections (Eire -> Erie, Chigaco -> Chicago); case 49 pins
+  // that a bare-surname typo suggests nothing, because "DeMartinez"
+  // is two edits from both DeMartino and DeMartinis.
   [32, 'Who is the priest at St. Patrick Parish in Erie?',
     (a) => a.cards.length >= 1 && a.cards[0].id === 8750 && /currently serves|verified/i.test(a.text),
     'owner set: priest at a named parish — DeMartinis, verified current at St. Patrick, Erie'],
@@ -215,23 +222,23 @@ const CASES = [
     (a) => a.cards.length >= 1 && a.cards[0].id === 10 && !/currently serves|currently at/i.test(a.text + JSON.stringify(a.cards)),
     'adversarial: a moved priest (life_status moved_out) is never called current — his card reads "Last listed 2017"'],
   [47, 'Highest rated priests in Eire',
-    (a) => /could not find a place/i.test(a.text) && a.cards.length === 0,
-    'adversarial: misspelled place "Eire" is stated as unresolvable — never silently substituted with Erie or a national list'],
+    (a) => /did you mean erie, pa/i.test(a.text) && /erie/i.test(a.text) && a.cards.length >= 1 && a.cards[0].id === 37983,
+    'round two: misspelled place "Eire" is corrected to Erie, PA (unique at edit distance 1) and answered for it, with the correction disclosed — never silently substituted'],
   [48, 'Highest rated priests in Chigaco',
-    (a) => /could not find a place/i.test(a.text) && a.cards.length === 0,
-    'adversarial: misspelled place "Chigaco" is stated as unresolvable — no silent substitution, no national list'],
+    (a) => /did you mean chicago, il/i.test(a.text) && /none has an approved review/i.test(a.text),
+    'round two: misspelled place "Chigaco" is corrected to Chicago, IL (dominant at edit distance 2 over Chico) and answered for it, with the correction disclosed'],
   [49, 'Who is Father DeMartinez?',
-    (a) => /could not find/i.test(a.text) && a.cards.length === 0,
-    'adversarial: a misspelled surname gets the honest no-match, never an invented or silently substituted priest'],
+    (a) => /could not find/i.test(a.text) && a.cards.length === 0 && !/did you mean/i.test(a.text),
+    'adversarial: a misspelled bare surname gets the honest no-match and NO suggestion — "DeMartinez" sits two edits from both DeMartino and DeMartinis, so no distance rule can tell which priest was meant'],
   [50, 'Who is Father Smith?',
     (a) => a.cards.length >= 2 && /more than one match|narrow/i.test(a.text),
     'adversarial: a very common surname (113 Smiths) discloses multiple matches and asks to narrow, never presents one as the only Smith'],
   [51, 'Who is Bishop Barber?',
-    (a) => a.cards.length === 0 || /bishop/i.test(a.text),
-    'KNOWN GAP, graceful pin: a bishop by name — Barber, Michael C. (id 41856, Bishop of Oakland) is in the directory, but name search excludes bishops; the bot must not present a different priest as him; see audit notes'],
+    (a) => a.cards.length >= 1 && a.cards[0].id === 41856 && /bishop of oakland/i.test(a.text),
+    'round two: a bishop by name — Barber, Michael C. (id 41856) is answered as the Bishop of Oakland from his verified listing, with his card (was a graceful no-match; fixed Dec 6, 2026)'],
   [52, 'Who is Father Michael Barber?',
-    (a) => a.cards.length >= 1 && a.cards.every((c) => /barber/i.test(c.name)) && !/currently serves/i.test(a.text),
-    'adversarial: same-name ambiguity — returns a real Barber and invents nothing (known omission: the second Michael Barber, the Oakland bishop, is not disclosed; see audit notes)'],
+    (a) => a.cards.some((c) => c.id === 1942) && a.cards.some((c) => c.id === 41856) && /bishop of oakland/i.test(a.text),
+    'round two: same-name disclosure — both Michael Barbers are named, the St. Louis priest (1942) and the Bishop of Oakland (41856); the bishop is no longer silently omitted'],
   [53, 'Who is Father Bernard Hebda?',
     (a) => /bishop/i.test(a.text) && !/not listed as currently serving/i.test(a.text) && a.cards.length >= 1 && a.cards[0].id === 41741,
     'adversarial: a bishop reached by direct name is labelled a bishop, not a stale historical listing (was a defect; fixed Dec 6, 2026)'],
@@ -256,6 +263,47 @@ const CASES = [
   [60, 'Who is the priest at St. Patrick Parish in Atlantis?',
     (a) => a.cards.length === 0 && !/currently serves/i.test(a.text),
     'adversarial: a parish in a place that does not exist returns no priest, never a St. Patrick from somewhere else'],
+  // ---- Round two (Dec 6, 2026): bishops by name, tie disclosure,
+  // did-you-mean suggestions ----
+  // Ground truth: Erie homily is a three-way tie at 4.0 (DeMartinis
+  // 2 reviews, McCormick 1, Toohey 1); Erie pace is a two-way tie at
+  // 4.0 (McCormick, Toohey); Erie overall is NOT a tie (Toohey 4.5
+  // leads outright). "Billingham" is one edit from both Dillingham
+  // and Bellingham (one listing each, no dominance), so it must be
+  // offered, never auto-corrected. "Palker" is the same shape with
+  // three names (Palmer 4, Parker 3, Walker 1: 4 does not exceed
+  // 3+1). DeMartino, Robert J. (8751) is the directory's only
+  // DeMartino; "Father Robert DeMartinez" is his only near miss.
+  [61, 'Who has the best-rated homilies in Erie?',
+    (a) => /tie at the top/i.test(a.text) && /demartinis/i.test(a.text) && /mccormick/i.test(a.text) && /toohey/i.test(a.text) && /4\.0 out of 5 for homily/i.test(a.text) && a.cards.length >= 3,
+    'round two: tie disclosure — Erie homily is a three-way tie at 4.0 and the answer says so, naming all three tied priests'],
+  [62, 'Who has the quickest Mass in Erie?',
+    (a) => /tie at the top/i.test(a.text) && /mccormick/i.test(a.text) && /toohey/i.test(a.text) && /4\.0 out of 5 for pace of mass/i.test(a.text),
+    'round two: tie disclosure — Erie pace is a two-way tie at 4.0 (McCormick, Toohey) and the answer says so'],
+  [63, 'Who is the Bishop of Oakland?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 41856 && /barber/i.test(a.text),
+    'round two guard: the office-holder intent ("bishop of X") still names Barber for Oakland, unchanged by the bishops-by-name work'],
+  [64, 'Who is Bishop Persico?',
+    (a) => a.cards.length >= 1 && a.cards[0].id === 41832 && /bishop of erie/i.test(a.text),
+    'round two: a second bishop by name — Persico (id 41832) is answered as the Bishop of Erie from his verified listing'],
+  [65, 'Who has the most reviews in Eire?',
+    (a) => /did you mean erie, pa/i.test(a.text) && /erie/i.test(a.text) && a.cards.length >= 1 && a.cards[0].id === 8750,
+    'round two: the did-you-mean correction applies in the most-reviews intent too — DeMartinis, 2 reviews, leads Erie'],
+  [66, 'Which priests in Eire have verified current assignments?',
+    (a) => /did you mean erie, pa/i.test(a.text) && /22 priests have a verified current assignment/i.test(a.text) && a.cards.length >= 1 && a.cards.every((c) => c.verified),
+    'round two: the did-you-mean correction applies in the verified-current intent too — 22 in Erie, every card verified'],
+  [67, 'Highest rated priests in Billingham',
+    (a) => /did you mean/i.test(a.text) && /bellingham/i.test(a.text) && /dillingham/i.test(a.text) && a.cards.length === 0,
+    'round two: an ambiguous misspelling must NOT auto-correct — "Billingham" is one edit from both Dillingham and Bellingham (one listing each), so the bot offers both and answers neither'],
+  [68, 'Who is Father Robert DeMartinez?',
+    (a) => /did you mean/i.test(a.text) && /demartino, robert j/i.test(a.text) && a.cards.length === 0,
+    'round two: a near-miss name WITH a first name to disambiguate is offered as a question — DeMartino, Robert J. is the only priest the question nearly names; no card is asserted'],
+  [69, 'Who are the priests in Eire?',
+    (a) => /did you mean erie, pa/i.test(a.text) && a.cards.length >= 1,
+    'round two: the did-you-mean correction applies to a plain (non-ranking) place question too — Erie, PA priests, correction disclosed'],
+  [70, 'Highest rated priests in Erie',
+    (a) => a.cards.length >= 1 && !/tie at the top/i.test(a.text),
+    'round two negative guard: Erie overall is NOT a tie (Toohey 4.5 leads outright), so no tie sentence may fire'],
 ];
 
 (async () => {
