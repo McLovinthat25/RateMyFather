@@ -5335,8 +5335,13 @@ async function chatNameSuggestion(terms) {
     const others = terms.filter((_, j) => j !== i);
     const matches = [];
     for (const { s } of cands) {
-      const conds = others.map((_, k) => `name ILIKE $${k + 2}`).join(' AND ');
-      const params = [`${searchLikeEscape(s.raw)},%`, ...others.map((t) => `%${searchLikeEscape(t)}%`)];
+      // The corroborating terms must match as whole words, not
+      // substrings: "Roberto" must not corroborate "Robert", or a
+      // Martinez, Roberto blocks the DeMartino, Robert J. the
+      // visitor nearly named. The surname itself is matched as the
+      // exact first component ("DeMartino, ...").
+      const conds = others.map((_, k) => `(' ' || regexp_replace(name, '[^a-z0-9]+', ' ', 'gi') || ' ') ILIKE $${k + 2}`).join(' AND ');
+      const params = [`${searchLikeEscape(s.raw)},%`, ...others.map((t) => `% ${searchLikeEscape(t)} %`)];
       const { rows } = await pool.query(
         `SELECT id, name FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND name ILIKE $1 ${conds ? `AND (${conds})` : ''} ORDER BY name LIMIT 2`,
         params);
