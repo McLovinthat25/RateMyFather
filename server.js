@@ -6541,7 +6541,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
     const pages = Math.max(1, Math.ceil(total / PAGE));
     const rows = (await pool.query(`${base} SELECT dd.priest_id, dd.note, dd.dismissed_at, s.id, s.name, s.score, s.parish, s.city, s.state, s.diocese_code, s.ordination_year, s.kind, s.review_count
       FROM data_quality_dismissals dd LEFT JOIN scored s ON s.id = dd.priest_id
-      ORDER BY dd.dismissed_at DESC LIMIT $1 OFFSET $2`, [PAGE, (pageNum - 1) * PAGE])).rows;
+      ORDER BY dd.dismissed_at DESC, dd.priest_id ASC LIMIT $1 OFFSET $2`, [PAGE, (pageNum - 1) * PAGE])).rows;
     const rowHtml = rows.map((r) => {
       const name = r.name ? `<a href="/priest/${r.id}">${esc(r.name)}</a>` : `Priest ${r.priest_id} (no longer in the browse population)`;
       const score = r.score == null ? 'n/a' : String(r.score);

@@ -176,7 +176,11 @@ function sourceTiebreakers() {
     if (clause.includes('${')) continue;
     const isPaginated = /OFFSET/.test(src.slice(m.index, m.index + clause.length + 120));
     if (!isPaginated) continue;
-    if (!/(p\.id|priests\.id|,\s*id)\s*$/.test(clause.trim()) && !/p\.id/.test(clause)) bad.push(clause.trim().slice(0, 80));
+    // A unique id tiebreaker ends the clause: p.id / priests.id, a bare
+    // , id, or any id column (e.g. s.id, dd.priest_id — the
+    // data-quality queue's scored CTE and dismissals keys), with an
+    // optional ASC/DESC. Anything else is unstable pagination.
+    if (!/(p\.id|priests\.id|,\s*(\w+\.)?\w*id)(\s+(ASC|DESC))?\s*$/.test(clause.trim()) && !/p\.id/.test(clause)) bad.push(clause.trim().slice(0, 80));
   }
   for (const key of ['s.rank_score DESC, s.n DESC, priests.name, priests.id', 's.n DESC, s.rank_score DESC, priests.name, priests.id', 's.latest DESC NULLS LAST, priests.name, priests.id']) {
     if (!src.includes(key)) bad.push('missing browse order: ' + key);
