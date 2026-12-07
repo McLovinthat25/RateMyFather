@@ -19,6 +19,7 @@ const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
 const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions } = require('./lib/trivia');
 const { currentSeason } = require('./lib/liturgical');
 const autoVerify = require('./lib/auto-verify');
+const reverify = require('./lib/reverify');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -5924,6 +5925,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const avAddLatest = (await pool.query(`SELECT DISTINCT ON (priest_id) priest_id, classification, evidence FROM auto_verification_log WHERE kind='add_priest' ORDER BY priest_id, created_at DESC`)).rows;
   const avAddMap = new Map(avAddLatest.map((x) => [x.priest_id, x]));
   const avPaused = await autoVerify.isPaused(dbQuery);
+  const rvStatus = await reverify.getStatus(dbQuery);
   const avMode = process.env.AUTO_VERIFY === 'on' ? 'apply (auto-applies verified changes)' : (process.env.AUTO_VERIFY === 'research' ? 'research only (never applies)' : 'off (queue-only)');
   const AV_LABELS = { verified_applied: ['AUTO-APPLIED', '#2e7d32'], verified_no_change: ['AUTO-VERIFIED, NO CHANGE NEEDED', '#2e7d32'], verified: ['AUTO-VERIFIED', '#2e7d32'], contradicted: ['CONTRADICTED BY OFFICIAL SOURCE', '#b8452a'], verified_blocked: ['VERIFIED, NEEDS YOUR RULING', '#b8860b'], unresolved: ['CHECKED, NEEDS YOUR RULING', '#666666'], out_of_scope: ['OWNER ONLY', '#666666'] };
   const avBadgeFor = (status, findings) => {
@@ -5969,6 +5971,32 @@ app.get('/owner', requireOwner, async (req, res) => {
     const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
   }).join('') || '<li>No auto-verification activity yet.</li>';
+  // Re-verification cadence (Dec 6, 2026): oldest-first sweep of
+  // verified-current assignments, post-appointment-season. Progress
+  // is computed live from the re-verification log rows, so the
+  // numbers here cannot drift from the underlying records. A
+  // STALE-CONFLICT item is never auto-applied in any mode; it waits
+  // for the owner's ruling, and the badge stays as it is.
+  const RV_LABELS = { verified: 'CONFIRMED', contradicted: 'STALE-CONFLICT', unresolved: 'UNRESOLVED' };
+  const rvOutcomeLine = rvStatus.cycleStart
+    ? `Checked ${rvStatus.checked} of ${rvStatus.total} verified-current assignments this cycle.`
+      + ` Outcomes: confirmed ${rvStatus.byOutcome.verified || 0}, stale-conflict ${rvStatus.byOutcome.contradicted || 0}, unresolved ${rvStatus.byOutcome.unresolved || 0}.`
+      + (rvStatus.oldestUnchecked ? ` Oldest unchecked verification date: ${rvStatus.oldestUnchecked}.` : ' Cycle complete: every verified-current assignment has been checked once.')
+    : `No sweep cycle has started yet. The first run starts one.`;
+  const rvFlaggedRows = rvStatus.flagged.map((l) => {
+    const ev = l.evidence || {};
+    const contra = ev.contradicting && ev.contradicting.url ? ` <a href="${esc(ev.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
+    const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
+    return `<li>${esc(l.priest_name || '')} (priest ${l.priest_id}) &mdash; <strong>STALE-CONFLICT</strong>${contra}${note}</li>`;
+  }).join('') || '<li>None this cycle.</li>';
+  const rvRecentRows = rvStatus.recent.map((l) => {
+    const ev = l.evidence || {};
+    const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
+    const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
+    const state = l.undone_at ? ' (undone)' : (l.status === 'applied' ? ' (verification date refreshed)' : '');
+    const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
+    return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.priest_name || '')} &mdash; <strong>${esc(RV_LABELS[l.classification] || l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
+  }).join('') || '<li>No re-verification checks yet this cycle.</li>';
   res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
     <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
     <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
@@ -5985,6 +6013,18 @@ app.get('/owner', requireOwner, async (req, res) => {
     <form action="/owner/auto-verify/run" method="post" style="display:inline"><button type="submit">Run auto-verification now</button></form>
     <form action="/owner/auto-verify/toggle" method="post" style="display:inline"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
     <ul>${avRows}</ul>
+    <h2>Re-verification cadence</h2>
+    <p class="small">A sweep of verified-current assignments, oldest verification date first, re-checked against official sources (diocese first, then the parish&rsquo;s own site). Mode: <strong>${esc(rvStatus.mode)}</strong>${rvStatus.mode === 'apply' ? ' &mdash; a confirmed assignment refreshes that fact&rsquo;s verification date (undoable above); nothing else is ever changed by the sweep.' : ' &mdash; research only: checks are logged and nothing is changed.'} Seasonal auto-run: <strong>${rvStatus.seasonal ? `on (${esc(rvStatus.window.start)} to ${esc(rvStatus.window.end)}, one batch a day)` : 'off'}</strong>. ${rvStatus.paused ? '<strong>Paused</strong> by the owner toggle; the cadence will not run.' : 'Not paused.'} A stale verification date alone never downgrades a badge; a contradicted assignment stays listed until you rule on it.</p>
+    <p class="small">${esc(rvOutcomeLine)}</p>
+    <form action="/owner/reverify/run" method="post" style="display:inline"><button type="submit">Run re-verification now</button></form>
+    <form action="/owner/reverify/toggle" method="post" style="display:inline"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
+    <form action="/owner/reverify/mode" method="post" style="display:inline"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
+    <form action="/owner/reverify/seasonal" method="post" style="display:inline"><button type="submit">${rvStatus.seasonal ? 'Turn off seasonal auto-run' : 'Turn on seasonal auto-run'}</button></form>
+    <form action="/owner/reverify/new-cycle" method="post" style="display:inline"><button type="submit">Start new cycle</button></form>
+    <h3>Needs your ruling (stale-conflict)</h3>
+    <ul>${rvFlaggedRows}</ul>
+    <h3>Recent checks this cycle</h3>
+    <ul>${rvRecentRows}</ul>
     <p class="small">Directory profiles are never deleted. Delete controls appear only here, for the owner.</p>`));
 });
 app.get('/owner/audit', requireOwner, async (req, res) => {
@@ -6279,6 +6319,43 @@ app.post('/owner/auto-verify/toggle', ownerCsrf, requireOwner, async (req, res) 
   await pool.query(`INSERT INTO app_settings (key, value) VALUES ('auto_verify_paused', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
   res.redirect('/owner');
 });
+// Re-verification cadence controls (Dec 6, 2026): run one batch
+// now, pause/resume, switch research/apply mode, toggle the
+// seasonal auto-run, and start a new sweep cycle. All settings live
+// in app_settings; see lib/reverify.js. A manual run in research
+// mode (the default) logs checks only and changes no fact.
+async function reverifySettingToggle(req, res, key) {
+  const cur = (await pool.query(`SELECT value FROM app_settings WHERE key=$1`, [key])).rows[0];
+  const next = cur && cur.value === '1' ? '0' : '1';
+  await pool.query(`INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [key, next]);
+  res.redirect('/owner');
+}
+app.post('/owner/reverify/run', ownerCsrf, requireOwner, async (req, res) => {
+  try { await reverify.processPass((t, p) => pool.query(t, p), { dioceseName }); }
+  catch (e) { console.error('reverify manual run failed', e.message); }
+  res.redirect('/owner');
+});
+app.post('/owner/reverify/toggle', ownerCsrf, requireOwner, async (req, res) => {
+  try { await reverifySettingToggle(req, res, 'reverify_paused'); }
+  catch (e) { console.error('reverify toggle failed', e.message); res.redirect('/owner'); }
+});
+app.post('/owner/reverify/mode', ownerCsrf, requireOwner, async (req, res) => {
+  try {
+    const cur = await reverify.getMode((t, p) => pool.query(t, p));
+    const next = cur === 'apply' ? 'research' : 'apply';
+    await pool.query(`INSERT INTO app_settings (key, value) VALUES ('reverify_mode', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
+  } catch (e) { console.error('reverify mode switch failed', e.message); }
+  res.redirect('/owner');
+});
+app.post('/owner/reverify/seasonal', ownerCsrf, requireOwner, async (req, res) => {
+  try { await reverifySettingToggle(req, res, 'reverify_seasonal'); }
+  catch (e) { console.error('reverify seasonal toggle failed', e.message); res.redirect('/owner'); }
+});
+app.post('/owner/reverify/new-cycle', ownerCsrf, requireOwner, async (req, res) => {
+  try { await reverify.resetCycle((t, p) => pool.query(t, p)); }
+  catch (e) { console.error('reverify new cycle failed', e.message); }
+  res.redirect('/owner');
+});
 app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
   await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [req.params.id]);
   await audit('correction_resolved', 'correction', Number(req.params.id), 'owner');
@@ -6363,5 +6440,18 @@ async function boot() {
     setInterval(runAv, 6 * 60 * 60 * 1000);
     console.log(`auto-verification enabled (mode: ${avMode})`);
   }
+  // Re-verification cadence scheduler (Dec 6, 2026): the tick
+  // itself is unconditional and cheap — maybeSeasonalRun returns
+  // at once unless the owner enabled the seasonal cadence, today
+  // is inside the post-appointment-season window, no seasonal
+  // batch has run today, and the cycle is not complete. It never
+  // runs when the owner paused the cadence. Research mode is the
+  // default, so a seasonal run logs checks only unless the owner
+  // switched the cadence to apply mode.
+  const runRv = () => reverify.maybeSeasonalRun((t, p) => pool.query(t, p), { dioceseName })
+    .then((r) => { if (r && r.ran && r.processed) console.log('reverify seasonal pass processed', r.processed, JSON.stringify(r.results)); })
+    .catch((e) => console.error('reverify seasonal pass failed', e.message));
+  setTimeout(runRv, 3 * 60 * 1000);
+  setInterval(runRv, 6 * 60 * 60 * 1000);
 }
 boot().catch((e) => { console.error(e); process.exit(1); });

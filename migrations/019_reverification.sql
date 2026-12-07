@@ -1,0 +1,38 @@
+-- Migration 019: re-verification cadence (Dec 6, 2026; audit §9
+-- risk 3 / §10 item 6). Verified-current assignments decay: clergy
+-- move every summer, and there was no sweep re-checking them. The
+-- cadence (lib/reverify.js) processes verified-current assignments
+-- oldest-first in bounded batches, on a seasonal post-appointment-
+-- season window plus an owner trigger, re-checking each against
+-- official sources through the auto-verification pipeline's
+-- evidence hierarchy (lib/auto-verify.js verifyAssignment).
+--
+-- No new table: each check writes one auto_verification_log row
+-- with kind='reverification' (classification verified /
+-- contradicted / unresolved; evidence carries the fact id, the
+-- fact's prior verification date, the confirming/contradicting
+-- source, the pages checked, and notes). Progress is computed live
+-- from that log against the cycle start, so no second bookkeeping
+-- table can drift. The index below serves the cycle progress and
+-- flagged-item queries on /owner.
+--
+-- The cadence NEVER downgrades a badge on staleness alone and
+-- never supersedes a fact. Its only fact write, in apply mode, is
+-- refreshing the existing current assignment_current fact's
+-- verification date/provenance when a fresh official source
+-- confirms the assignment (no duplicate fact minted); the full
+-- before-state is on the log row and the owner can undo it.
+-- STALE-CONFLICT outcomes are logged with evidence and listed for
+-- the owner's ruling; nothing is applied for them in any mode.
+--
+-- Owner settings live in app_settings (see lib/reverify.js):
+--   reverify_mode 'research' (default) | 'apply'
+--   reverify_seasonal '1' = auto-run one batch a day in-window
+--   reverify_paused '1' = paused
+--   reverify_window_start / reverify_window_end 'MM-DD'
+--     (defaults 08-15 / 10-31, post-appointment-season)
+--   reverify_cycle_started_at, reverify_last_auto_run
+--
+-- Idempotent: safe to re-run on boot.
+CREATE INDEX IF NOT EXISTS auto_verification_log_reverify_idx
+  ON auto_verification_log (kind, created_at DESC);
