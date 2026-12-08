@@ -257,6 +257,14 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
 .owner-actions form{display:inline}
 .owner-actions button{margin-right:6px}
 .owner-missing{color:#b8452a;font-style:italic}
+/* Owner round 2 (Dec 7, 2026): stuck items, the apply flow, defer. */
+.owner-stuck{border:2px solid var(--gold);border-radius:12px;background:var(--surface-alt);padding:14px 18px;margin:14px 0 20px}
+.owner-stuck h2{margin-top:0}
+.owner-stuck .owner-item{background:var(--surface)}
+.owner-apply-what{margin:8px 0;padding:10px 14px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--border)}
+button.owner-apply-btn{background:linear-gradient(180deg,var(--gold-bright),var(--gold));color:#2e2205}
+button.owner-defer-btn{background:var(--surface);color:var(--text);border:1px solid var(--border);font-weight:500;box-shadow:none}
+.dq-evidence{display:block;margin-top:4px}
 
 /* Homepage fixes (Dec 7, 2026): the fixed chat button used to sit on
    the hero search box when the search was at the viewport bottom on
