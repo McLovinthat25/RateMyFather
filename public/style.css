@@ -265,6 +265,15 @@ body.season-red{--season-accent:#e06070;--season-accent-bright:#ea8593;--season-
 button.owner-apply-btn{background:linear-gradient(180deg,var(--gold-bright),var(--gold));color:#2e2205}
 button.owner-defer-btn{background:var(--surface);color:var(--text);border:1px solid var(--border);font-weight:500;box-shadow:none}
 .dq-evidence{display:block;margin-top:4px}
+/* Owner simplification (Dec 8, 2026): editable fields on every
+   card, collapsed parked/done/tools sections. */
+.owner-edit{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px 14px;margin:10px 0}
+.owner-edit label,.owner-item>form>label{display:block;font-size:.9rem}
+.owner-edit input,.owner-edit select,.owner-item textarea{width:100%;box-sizing:border-box;margin-top:2px}
+.owner-collapse{border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px 16px;margin:12px 0}
+.owner-collapse>summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
+.owner-more{display:inline-block;margin-left:6px}
+.owner-actions button{min-height:44px}
 
 /* Homepage fixes (Dec 7, 2026): the fixed chat button used to sit on
    the hero search box when the search was at the viewport bottom on

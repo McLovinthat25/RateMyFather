@@ -21,6 +21,7 @@ const { currentSeason } = require('./lib/liturgical');
 const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
+const ownerActions = require('./lib/owner-actions');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -3041,9 +3042,43 @@ app.get('/api/priests/batch', async (req, res) => {
 // active priest is always listed, even if the 2017 parish label says
 // Retired. Priests the sweep could not verify (life_status NULL) stay
 // listed as 2017 listings.
-const INACTIVE_LIFE = `'deceased','retired','laicized','removed','suspended','on_leave','bishop'`;
-const ACTIVE_WHERE = `(COALESCE(life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((parish IS DISTINCT FROM 'Retired' AND parish IS DISTINCT FROM 'Laicized' AND parish IS DISTINCT FROM 'Suspended' AND parish IS DISTINCT FROM 'Leave of Absence') OR life_status = 'active'))`;
-const ACTIVE_WHERE_P = `(COALESCE(p.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active'))`;
+// Bishop browse is an owner site choice (Dec 8, 2026): the persisted
+// app_settings value 'bishop_browse' = 'include' admits bishops to
+// browse/search; anything else keeps the long-standing exclusion.
+// Default is unchanged (bishops out) until the owner flips it on
+// /owner. The WHERE fragments are rebuilt when the setting changes
+// and refreshed from the database once a minute.
+let bishopBrowseInclude = false;
+let INACTIVE_LIFE = `'deceased','retired','laicized','removed','suspended','on_leave','bishop'`;
+let ACTIVE_WHERE = '';
+let ACTIVE_WHERE_P = '';
+function rebuildActiveWhere() {
+  INACTIVE_LIFE = bishopBrowseInclude
+    ? `'deceased','retired','laicized','removed','suspended','on_leave'`
+    : `'deceased','retired','laicized','removed','suspended','on_leave','bishop'`;
+  ACTIVE_WHERE = `(COALESCE(life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((parish IS DISTINCT FROM 'Retired' AND parish IS DISTINCT FROM 'Laicized' AND parish IS DISTINCT FROM 'Suspended' AND parish IS DISTINCT FROM 'Leave of Absence') OR life_status = 'active'))`;
+  ACTIVE_WHERE_P = `(COALESCE(p.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active'))`;
+}
+rebuildActiveWhere();
+async function refreshSiteChoices() {
+  try {
+    const { rows } = await pool.query(`SELECT key, value FROM app_settings WHERE key IN ('bishop_browse','auto_verify_mode')`);
+    const map = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    const inc = map.bishop_browse === 'include';
+    if (inc !== bishopBrowseInclude) { bishopBrowseInclude = inc; rebuildActiveWhere(); }
+    if (map.auto_verify_mode) autoVerifyModeSetting = map.auto_verify_mode;
+  } catch (e) { /* settings table may not exist before first migration */ }
+}
+// Automatic checker mode is likewise an owner site choice persisted
+// in app_settings ('auto_verify_mode': off|research|apply). Until
+// the owner sets it on /owner, the AUTO_VERIFY env flag decides,
+// exactly as before (absent = off). The owner switch never turns
+// itself on; only his click writes the setting.
+let autoVerifyModeSetting = null;
+function effectiveAutoVerifyMode() {
+  if (autoVerifyModeSetting === 'apply' || autoVerifyModeSetting === 'research' || autoVerifyModeSetting === 'off') return autoVerifyModeSetting;
+  return process.env.AUTO_VERIFY === 'on' ? 'apply' : (process.env.AUTO_VERIFY === 'research' ? 'research' : 'off');
+}
 const INACTIVE_LIFE_SET = new Set(['deceased', 'retired', 'laicized', 'removed', 'suspended', 'on_leave', 'bishop']);
 const FILTERS = { quick: 'pace', homily: 'homily', lovable: 'likability' };
 // Multi-word search helpers. A query like "Erie Saint George" is split into
@@ -7275,35 +7310,43 @@ app.post('/owner/logout', ownerCsrf, async (req, res) => {
 
 // Queue page: owner-only. Redirecting an unauthenticated browser to sign-in is
 // presentation only; all data reads/writes below still pass requireOwner.
+// Owner page (simplified Dec 8, 2026): one answer first — "Do I
+// need to do anything?" — then decision cards only. Every card
+// carries a working control to make the change, reject it, park
+// it, close it without applying, or undo after applying. Settled
+// items, logs, and technical queues sit collapsed below. Nothing
+// renders as information-only: a recommendation without a button
+// is a bug on this page.
 app.get('/owner', requireOwner, async (req, res) => {
   const pendingReviews = (await pool.query(`SELECT r.*, p.name AS priest_name FROM reviews r JOIN priests p ON p.id=r.priest_id WHERE r.status='pending' ORDER BY r.created_at DESC LIMIT 100`)).rows;
   const pendingPriests = (await pool.query(`SELECT * FROM priests WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const pendingReports = (await pool.query(`SELECT * FROM reports WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
-  const pendingCorrections = (await pool.query(`SELECT c.*, pa.name AS parish_name, pa.city AS parish_city, pa.state AS parish_state FROM corrections c LEFT JOIN parishes pa ON pa.id = c.parish_id WHERE c.status='pending' ORDER BY c.created_at DESC LIMIT 100`)).rows;
+  const pendingCorrections = (await pool.query(`SELECT c.*, pa.name AS parish_name, pa.city AS parish_city, pa.state AS parish_state, pa.diocese_code AS parish_diocese FROM corrections c LEFT JOIN parishes pa ON pa.id = c.parish_id WHERE c.status='pending' ORDER BY c.created_at DESC LIMIT 100`)).rows;
   const pendingLegal = (await pool.query(`SELECT * FROM legal_notices WHERE status='pending' ORDER BY created_at DESC LIMIT 100`)).rows;
   const dbQuery = (t, p) => pool.query(t, p);
   const avLog = (await pool.query(`SELECT * FROM auto_verification_log ORDER BY created_at DESC LIMIT 15`)).rows;
-  const avStuck = (await pool.query(`SELECT * FROM auto_verification_log WHERE status='applying' ORDER BY created_at ASC LIMIT 10`)).rows;
+  const avNeedsOwner = (await pool.query(`SELECT * FROM auto_verification_log WHERE status IN ('needs_owner','applying') ORDER BY created_at ASC LIMIT 10`)).rows;
   const avAddLatest = (await pool.query(`SELECT DISTINCT ON (priest_id) priest_id, classification, evidence FROM auto_verification_log WHERE kind='add_priest' ORDER BY priest_id, created_at DESC`)).rows;
   const avAddMap = new Map(avAddLatest.map((x) => [x.priest_id, x]));
-  // ---- Owner readability (Dec 7, 2026) ----
-  // Every queue item must name the priest it concerns: name, parish,
-  // city and state, diocese, and current status, plus the full context
-  // of the item itself. One bulk lookup covers every priest id the
-  // queues below reference; nothing here changes data or behaviour.
+  const decisions = new Map();
+  try {
+    (await pool.query(`SELECT key, value FROM owner_decisions`)).rows.forEach((r) => {
+      decisions.set(r.key, typeof r.value === 'string' ? JSON.parse(r.value) : r.value);
+    });
+  } catch (e) { /* table arrives with migration 022 */ }
+  let ownerActionsLog = [];
+  try {
+    ownerActionsLog = (await pool.query(`SELECT * FROM owner_action_log ORDER BY created_at DESC LIMIT 20`)).rows;
+  } catch (e) { /* table arrives with migration 022 */ }
+  const parked = (key) => { const d = decisions.get(key); return d && d.decision === 'parked'; };
+
   const priestIds = new Set();
   pendingCorrections.forEach((r) => { if (r.priest_id) priestIds.add(Number(r.priest_id)); });
   pendingReports.forEach((r) => { if (r.priest_id) priestIds.add(Number(r.priest_id)); });
   pendingReviews.forEach((r) => priestIds.add(Number(r.priest_id)));
   pendingPriests.forEach((p) => priestIds.add(Number(p.id)));
-  // ---- Stuck items (owner round 2, Dec 7, 2026) ----
-  // Items the checker could not settle for the owner: each needs
-  // the exact decision, the evidence, and the one-tap action.
-  // Computed live, so an item settled since the last visit stops
-  // showing as stuck. Nothing here writes, merges, or deletes.
-  const stuckUnresolved = pendingCorrections.filter((r) => !r.parish_id && r.av_status === 'unresolved');
-  // Identical star-only approved review clusters: 3+ reviews with
-  // the same stars, no written text, inside 24 hours.
+  avNeedsOwner.forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
+
   const starClusters = (await pool.query(
     `SELECT priest_id, pace, homily, likability, COUNT(*)::int AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at
      FROM reviews WHERE status='approved' AND (body IS NULL OR btrim(body)='')
@@ -7319,10 +7362,8 @@ app.get('/owner', requireOwner, async (req, res) => {
     clusterDetail.set(`${cl.priest_id}:${cl.pace}/${cl.homily}/${cl.likability}`, rs);
     if (cl.priest_id) priestIds.add(Number(cl.priest_id));
   }
-  // Variant-name pairs where BOTH profiles carry approved reviews:
-  // a merge here would move real reviews, so these are the pairs
-  // that need the owner's ruling. (Polache/Poloche is the only one
-  // today.)
+  // Duplicate pairs needing a ruling: variant-name pairs where both
+  // sides carry approved reviews, plus the Lucas pair by name.
   const variantPairs = (await pool.query(
     `SELECT a.id AS a_id, a.name AS a_name, b.id AS b_id, b.name AS b_name
      FROM priests a JOIN priests b ON a.id < b.id
@@ -7334,6 +7375,11 @@ app.get('/owner', requireOwner, async (req, res) => {
      AND EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id=a.id AND r.status='approved')
      AND EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id=b.id AND r.status='approved')
      ORDER BY a.id, b.id LIMIT 5`)).rows;
+  const lucasPair = (await pool.query(
+    `SELECT id, name FROM priests WHERE id IN (21901, 21902) AND status='approved' ORDER BY id`)).rows;
+  if (lucasPair.length === 2 && !variantPairs.some((p) => Number(p.a_id) === 21901 && Number(p.b_id) === 21902)) {
+    variantPairs.push({ a_id: lucasPair[0].id, a_name: lucasPair[0].name, b_id: lucasPair[1].id, b_name: lucasPair[1].name });
+  }
   const variantIds = [...new Set(variantPairs.flatMap((p) => [Number(p.a_id), Number(p.b_id)]))];
   variantIds.forEach((id) => priestIds.add(id));
   const variantReviewCounts = new Map();
@@ -7342,28 +7388,13 @@ app.get('/owner', requireOwner, async (req, res) => {
       `SELECT priest_id, COUNT(*)::int AS n FROM reviews WHERE priest_id = ANY($1) AND status='approved' GROUP BY priest_id`, [variantIds]);
     vrc.forEach((r) => variantReviewCounts.set(Number(r.priest_id), r.n));
   }
-  // The held test review (Dec 6): what happened to it since.
-  const testReview = (await pool.query(`SELECT id, priest_id, status FROM reviews WHERE id=70`)).rows[0] || null;
-  if (testReview) priestIds.add(Number(testReview.priest_id));
-  let testReviewSettledAt = null;
-  if (testReview && testReview.status !== 'pending') {
-    const a = (await pool.query(
-      `SELECT created_at, action FROM moderation_audit WHERE target_type='review' AND target_id=70 AND action IN ('review_approved','review_rejected','review_deleted') ORDER BY created_at DESC LIMIT 1`)).rows[0];
-    testReviewSettledAt = a ? { at: a.created_at, action: a.action } : null;
-  }
-  // Corrections settled in the last 7 days, so the owner can see
-  // where a stuck item went.
   const settledCorrections = (await pool.query(
     `SELECT a.created_at AS settled_at, a.action, a.detail, c.id AS corr_id, c.priest_id, p.name AS priest_name
      FROM moderation_audit a JOIN corrections c ON c.id = a.target_id AND a.target_type='correction'
      JOIN priests p ON p.id = c.priest_id
-     WHERE a.action IN ('correction_resolved','correction_applied') AND a.created_at >= NOW() - INTERVAL '7 days'
+     WHERE a.action IN ('correction_resolved','correction_applied','correction_applied_owner') AND a.created_at >= NOW() - INTERVAL '7 days'
      ORDER BY a.created_at DESC LIMIT 5`)).rows;
-  // Filled in below, after rvStatus is known, so the re-verification
-  // rows can be named too.
   const priestMap = new Map();
-  // Reports name a review, not a priest: resolve the review itself so
-  // the item can show who it is about, the stars, and the full text.
   const reportReviewMap = new Map();
   const reportReviewIds = pendingReports.map((r) => r.review_id).filter((x) => x != null);
   if (reportReviewIds.length) {
@@ -7373,7 +7404,6 @@ app.get('/owner', requireOwner, async (req, res) => {
     repReviews.forEach((r) => reportReviewMap.set(Number(r.id), r));
   }
   const priestById = (id) => priestMap.get(Number(id));
-  // Plain-language current status for a priest row.
   const priestStatusText = (p) => {
     if (!p) return '';
     if (p.life_status === 'bishop') return 'Bishop';
@@ -7383,68 +7413,41 @@ app.get('/owner', requireOwner, async (req, res) => {
     if (p.life_status === 'moved' || p.life_status === 'moved_out') return 'Moved — last listed in 2017';
     return 'Listed in the 2017 directory, not verified current';
   };
-  // One line identifying a priest: name, parish, city and state,
-  // diocese, and current status. Never a bare id.
   const priestLine = (p) => {
     if (!p) return '<span class="owner-missing">Priest record not found — it may have been removed since this item arrived.</span>';
     return `<a href="/priest/${p.id}">${esc(p.name)}</a> &mdash; ${assignment(p)}${p.diocese_code ? ` &middot; Diocese of ${esc(dioceseName(p.diocese_code))} (${esc(p.diocese_code)})` : ''} &middot; ${priestStatusText(p)}`;
   };
-  // Parishes the request text itself names (for unresolved
-  // corrections): active parishes in the priest's state whose
-  // distinctive name words all appear in the request text. Shown
-  // as checkable links, never as a decision — the checker never
-  // guesses between them. Same word rule as the checker's parish
-  // resolver (words of 4+ letters, generic parish words dropped).
-  // A parish needs at least two distinctive words to qualify, so a
-  // single common word like "john" can never match on its own.
-  // Where the same name exists in more than one city, the ones in a
-  // city the request names sort first; every match still shows its
-  // city, so the owner can tell them apart.
   const GENERIC_PARISH_WORDS_OWNER = new Set(['saint', 'st', 'church', 'parish', 'catholic', 'the', 'of', 'our', 'lady', 'holy', 'sacred', 'heart', 'christ', 'king', 'queen', 'school', 'center', 'centre', 'mission', 'chapel', 'cathedral', 'basilica']);
   const parishCandidates = async (corr, priest) => {
     if (!priest || !priest.state) return [];
     const text = ` ${String(corr.details || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ')} `;
-    const rows = (await pool.query(`SELECT id, name, city, state FROM parishes WHERE status='active' AND state=$1 ORDER BY id`, [priest.state])).rows;
+    const rows = (await pool.query(`SELECT id, name, city, state, diocese_code FROM parishes WHERE status='active' AND state=$1 ORDER BY id`, [priest.state])).rows;
     const cityInText = (c) => c ? text.includes(` ${String(c).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `) : false;
     return rows.filter((p) => {
       const toks = String(p.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w.length >= 4 && !GENERIC_PARISH_WORDS_OWNER.has(w));
       return toks.length >= 2 && toks.every((t) => text.includes(` ${t} `) || text.includes(` ${t}s `));
     }).sort((a, b) => Number(cityInText(b.city)) - Number(cityInText(a.city))).slice(0, 5);
   };
-  const parishCandidateLinks = (cands) => cands.map((p) => `<a href="/parish/${esc(p.state.toLowerCase())}/${esc(slugifyPlace(p.city))}/${esc(slugifyPlace(p.name))}">${esc(p.name)}, ${esc(p.city)}</a>`).join(' &middot; ');
   const starsLine = (r) => `Pace of Mass ${r.pace} &middot; Homily ${r.homily} &middot; Likability ${r.likability}${r.church_beauty ? ` &middot; Church beauty ${r.church_beauty}` : ''}`;
   const submittedLine = (r) => {
     const ageDays = Math.max(0, Math.floor((Date.now() - new Date(r.created_at).getTime()) / 86400000));
     return `Submitted ${new Date(r.created_at).toISOString().slice(0, 10)}, waiting ${ageDays} day${ageDays === 1 ? '' : 's'}`;
   };
-  // Plain-language reading of an auto-verification outcome. The badge
-  // keeps its colour; this sentence says what it means.
   const avPlain = (status) => ({
     verified: 'Checked: an official source confirms this change.',
     verified_no_change: 'Checked: the directory already matches the official source, so nothing needs to change.',
     verified_applied: 'Applied automatically by the checker (undo is listed below).',
     contradicted: 'Checked: an official source contradicts this request.',
-    verified_blocked: 'Checked and confirmed, but a rule stops the automatic change — read the note.',
-    unresolved: 'Checked: no official source confirms it either way.',
+    verified_blocked: 'Checked and confirmed, but a rule stops the automatic change — read the note. You can still apply it yourself below.',
+    unresolved: 'Checked: no official source confirms it either way. You can still make the change yourself below.',
     out_of_scope: 'The checker does not handle this kind of request; it stays with you.',
-  }[status] || 'The checker has not looked at this one yet.');
+  }[status] || 'The checker has not looked at this one yet. You can check it now, or decide it yourself below.');
   const avPaused = await autoVerify.isPaused(dbQuery);
   const rvStatus = await reverify.getStatus(dbQuery);
-  const avMode = process.env.AUTO_VERIFY === 'on' ? 'apply (auto-applies verified changes)' : (process.env.AUTO_VERIFY === 'research' ? 'research only (never applies)' : 'off (queue-only)');
-  const AV_LABELS = { verified_applied: ['AUTO-APPLIED', '#2e7d32'], verified_no_change: ['AUTO-VERIFIED, NO CHANGE NEEDED', '#2e7d32'], verified: ['AUTO-VERIFIED', '#2e7d32'], contradicted: ['CONTRADICTED BY OFFICIAL SOURCE', '#b8452a'], verified_blocked: ['VERIFIED, NEEDS YOUR RULING', '#b8860b'], unresolved: ['CHECKED, NEEDS YOUR RULING', '#666666'], out_of_scope: ['OWNER ONLY', '#666666'] };
-  const avBadgeFor = (status, findings) => {
-    if (!status) return '';
-    const b = AV_LABELS[status] || ['CHECKED', '#666666'];
-    const f = findings || {};
-    const note = f.notes && f.notes.length ? ` <span class="small">${esc(f.notes[f.notes.length - 1])}</span>` : '';
-    const src = f.confirming && f.confirming.url ? ` <a href="${esc(f.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
-    const contra = f.contradicting && f.contradicting.url ? ` <a href="${esc(f.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
-    const badgeCls = b[1] === '#2e7d32' ? 'av-badge-green' : b[1] === '#b8452a' ? 'av-badge-red' : b[1] === '#b8860b' ? 'av-badge-gold' : 'av-badge-grey';
-    return `<br><strong class="badge ${badgeCls}">AUTO-VERIFY: ${b[0]}</strong>${note}${src}${contra}`;
-  };
+  const avModeNow = effectiveAutoVerifyMode();
   const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
-  // Re-verification rows name priests too; add their ids to the bulk
-  // lookup before it runs.
+  const parkBtn = (key, label) => `<form action="/owner/park" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(label)}"><button type="submit" aria-label="Park ${esc(label)}">Park it</button></form>`;
+  const checkNowBtn = `<form action="/owner/check-now" method="post" class="inline-form"><button type="submit">Check now</button></form>`;
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
@@ -7453,13 +7456,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       [[...priestIds]]);
     priestRowsAll.forEach((p) => priestMap.set(Number(p.id), p));
   }
-  // ---- Round 2 precompute: what Apply would do, and the parishes
-  // an unresolved request names. A verified correction gets an
-  // Apply button only when the change can be stated in plain
-  // words; no line means no button — the page never applies a
-  // change it cannot state. Older findings without a recorded
-  // destination re-derive it from the request text (a database
-  // lookup only, never a web fetch).
+  // What the verified Apply would do, stated in plain words.
   const applyWhat = new Map();
   for (const r of pendingCorrections) {
     if (r.type !== 'correction' || r.av_status !== 'verified' || r.parish_id) continue;
@@ -7480,14 +7477,27 @@ app.get('/owner', requireOwner, async (req, res) => {
     }
     if (line) applyWhat.set(Number(r.id), line);
   }
-  const stuckCandidates = new Map();
-  for (const r of stuckUnresolved.slice(0, 5)) {
-    stuckCandidates.set(Number(r.id), await parishCandidates(r, priestById(r.priest_id)));
+  // Destination candidates named in each priest correction, offered
+  // as a select in the edit form (never auto-picked).
+  const corrCandidates = new Map();
+  for (const r of pendingCorrections) {
+    if (r.priest_id && !r.parish_id) corrCandidates.set(Number(r.id), await parishCandidates(r, priestById(r.priest_id)));
   }
-  const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag);
-  const regularReviews = pendingReviews.filter((r) => !r.abuse_flag);
-  // Plain rendering of what the checker found on one item: a sentence,
-  // the checker's own note, and links to the sources it used.
+  // Current schedule lines for Mass-times reports, prefilled for editing.
+  const scheduleLines = new Map();
+  for (const r of pendingCorrections) {
+    if (!r.parish_id) continue;
+    const site = (await pool.query('SELECT id FROM worship_sites WHERE parish_id=$1 ORDER BY is_primary DESC, id ASC LIMIT 1', [r.parish_id])).rows[0];
+    if (!site) { scheduleLines.set(Number(r.id), ''); continue; }
+    const rules = (await pool.query(
+      `SELECT sr.day_of_week, sr.start_time, sr.is_vigil FROM schedule_rules sr
+       JOIN schedule_versions sv ON sv.id = sr.schedule_version_id
+       WHERE sv.worship_site_id=$1 AND sv.status='current' AND sr.service_type='mass' AND sr.day_of_week IS NOT NULL
+       ORDER BY sr.day_of_week, sr.start_time`, [site.id])).rows;
+    scheduleLines.set(Number(r.id), ownerActions.formatScheduleLines(rules));
+  }
+  const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag && !parked(`review:${r.id}`));
+  const regularReviews = pendingReviews.filter((r) => !r.abuse_flag && !parked(`review:${r.id}`));
   const avFindingLine = (status, findings) => {
     const f = findings || {};
     const note = f.notes && f.notes.length ? ` ${esc(f.notes[f.notes.length - 1])}` : '';
@@ -7495,10 +7505,23 @@ app.get('/owner', requireOwner, async (req, res) => {
     const contra = f.contradicting && f.contradicting.url ? ` <a href="${esc(f.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
     return `<p class="owner-why"><strong>What the checker found:</strong> ${esc(avPlain(status))}${note}${src}${contra}</p>`;
   };
-  // A review card: who it is about (full identity line), the stars,
-  // the full text, why it was held, and a recommendation with its
-  // reasoning. The buttons are the same routes as before; the legend
-  // under each section says what each one does.
+  const LIFE_OPTS = [['active', 'Active'], ['retired', 'Retired'], ['deceased', 'Deceased'], ['moved', 'Moved'], ['on_leave', 'On leave'], ['suspended', 'Suspended'], ['removed', 'Removed from ministry'], ['laicized', 'Laicized'], ['bishop', 'Bishop']];
+  // The editable priest fields every correction/add/ruling card
+  // carries: name, destination parish select or custom entry, city,
+  // state, diocese, role, life status.
+  const editFields = (p, cands, idPrefix) => `
+    <div class="owner-edit">
+    <label>Name <input type="text" name="name" value="${esc(p ? p.name : '')}" maxlength="200"></label>
+    ${cands && cands.length ? `<label>Destination parish named in the request <select name="parish_id"><option value="">Type it myself below</option>${cands.map((c) => `<option value="${c.id}">${esc(c.name)}, ${esc(c.city)}, ${esc(c.state)}</option>`).join('')}</select></label>` : ''}
+    <label>Parish / listing <input type="text" name="parish" value="${esc(p ? p.parish || '' : '')}" maxlength="300"></label>
+    <label>City <input type="text" name="city" value="${esc(p ? p.city || '' : '')}" maxlength="120"></label>
+    <label>State <input type="text" name="state" value="${esc(p ? p.state || '' : '')}" maxlength="2" size="3"></label>
+    <label>Diocese code <input type="text" name="diocese_code" value="${esc(p ? p.diocese_code || '' : '')}" maxlength="10" size="6" list="owner-dioceses"></label>
+    <label>Role <input type="text" name="role" maxlength="120" placeholder="e.g. Pastor"></label>
+    <label>Life status <select name="life_status">${LIFE_OPTS.map(([v, l]) => `<option value="${v}"${p && p.life_status === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+    </div>`;
+  const dioceseDatalist = `<datalist id="owner-dioceses">${Object.entries(DIOCESE_NAMES).map(([code, name]) => `<option value="${esc(code)}">${esc(name)}</option>`).join('')}</datalist>`;
+
   const reviewCard = (r) => {
     const p = priestById(r.priest_id);
     const screen = screenBody(r.body || '');
@@ -7509,20 +7532,18 @@ app.get('/owner', requireOwner, async (req, res) => {
     let verdict = '';
     if (isAllegation) {
       why = 'This review was held because its text contains an unverified allegation — words suggesting misconduct, a crime, or improper behavior. Allegations are never auto-approved and are never published without proof.';
-      verdict = '<strong>Recommendation: Reject.</strong> Publishing this would put an unproven allegation on a public profile. Reject keeps it off the site and on record; Delete removes it entirely.';
+      verdict = '<strong>Recommendation: Reject.</strong> Publishing this would put an unproven allegation on a public profile.';
     } else if (r.flag_reason === 'spike' && screen.outcome === 'approve') {
       why = 'This review was held only because a lot of reviews of this priest arrived in one day. The text itself passed every check.';
-      verdict = '<strong>Recommendation: Approve if it reads genuine.</strong> Approve publishes it; Reject keeps it off the site.';
-    } else if (r.flag_reason === 'spike') {
-      why = 'This review was held for two reasons: a lot of reviews of this priest arrived in one day, and the text itself needed a human read.';
-      verdict = '<strong>Recommendation: read it, then decide.</strong> Approve publishes it; Reject keeps it off the site.';
+      verdict = '<strong>Recommendation: Approve if it reads genuine.</strong>';
     } else if ((r.body || '').trim().length > 500) {
       why = `This review was held only because the text is long (${(r.body || '').trim().length} characters). Length alone is not a problem.`;
-      verdict = '<strong>Recommendation: read it, then approve if it sounds like a genuine parishioner.</strong> Approve publishes it; Reject keeps it off the site.';
+      verdict = '<strong>Recommendation: read it, then approve if it sounds like a genuine parishioner.</strong>';
     } else {
       why = 'This review was held because its wording is borderline — critical or negative language that needs a human read before it goes public.';
       verdict = '<strong>Recommendation: read it carefully, then decide.</strong> Approve only if it reads as honest opinion with no unverified claims; otherwise Reject.';
     }
+    const dec = (mode, label, cls) => `<form action="/owner/review-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} review of ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
     return `<article class="owner-item">
     <h3>${esc(p ? p.name : 'Review')}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
@@ -7531,38 +7552,47 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${meta}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${act('review-approve', r.id, null, `Approve review of ${p ? p.name : 'this priest'}`)}Approve</button></form> ${act('review-reject', r.id, null, `Reject review of ${p ? p.name : 'this priest'}`)}Reject</button></form> ${act('review-delete', r.id, null, `Delete review of ${p ? p.name : 'this priest'}`)}Delete</button></form></div>
+    <div class="owner-actions">${isAllegation ? dec('reject', 'Reject', 'owner-apply-btn') : dec('approve', 'Approve', 'owner-apply-btn')} ${isAllegation ? dec('approve', 'Approve anyway') : dec('reject', 'Reject')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
+    <details class="owner-more"><summary>More</summary>${dec('delete', 'Delete review entirely')}</details></div>
     </article>`;
   };
-  const abuseRows = abuseFlagged.map(reviewCard).join('') || '<p>None</p>';
-  const reviewRows = regularReviews.map(reviewCard).join('') || '<p>None</p>';
-  const priestRows = pendingPriests.map((p) => {
+  const abuseRows = abuseFlagged.map(reviewCard).join('');
+  const reviewRows = regularReviews.map(reviewCard).join('');
+
+  const priestCards = pendingPriests.filter((p) => !parked(`add:${p.id}`)).map((p) => {
     const av = avAddMap.get(p.id);
     const canApply = av && av.classification === 'verified';
     let verdict = '';
-    if (!av) verdict = '<strong>Recommendation: your call.</strong> The checker has not looked at this one yet — press “Run auto-verification now” below, or check the diocese or parish site yourself. Approve only if you can confirm him.';
-    else if (av.classification === 'verified') verdict = '<strong>Recommendation: Apply.</strong> An official source confirms this priest and his assignment. Apply publishes the profile and records the verification; Approve publishes it without recording the verification.';
-    else if (av.classification === 'contradicted') verdict = '<strong>Recommendation: Reject.</strong> An official source contradicts this submission.';
-    else verdict = '<strong>Recommendation: your call.</strong> No official source confirms this priest yet. Check the diocese or parish site yourself; approve only if you can confirm him.';
+    if (!av) verdict = '<strong>Recommendation: your call.</strong> The checker has not looked at this one yet. Check now, or edit the fields and publish as owner approved.';
+    else if (av.classification === 'verified') verdict = '<strong>Recommendation: publish with verification.</strong> An official source confirms this priest and his assignment.';
+    else if (av.classification === 'contradicted') verdict = '<strong>Recommendation: Reject.</strong> An official source contradicts this submission. You can still edit and publish as owner approved if you know better.';
+    else verdict = '<strong>Recommendation: your call.</strong> No official source confirms this priest yet. Edit the fields and publish as owner approved, keep him unpublished, or reject.';
     return `<article class="owner-item">
     <h3>${esc(p.name)}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
     <p class="owner-meta small">Added by a visitor &middot; ${submittedLine(p)}</p>
-    ${av ? avFindingLine(av.classification, av.evidence) : '<p class="owner-why"><strong>What the checker found:</strong> The checker has not looked at this one yet.</p>'}
+    ${av ? avFindingLine(av.classification, av.evidence) : avFindingLine(null, null)}
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${canApply ? `${act('priest-apply', p.id, 'owner-apply-btn', `Apply and publish ${p.name} with verification`)}Apply — publish with verification</button></form> ` : ''}${act('priest-approve', p.id, null, `Approve ${p.name}`)}Approve</button></form> ${act('priest-reject', p.id, null, `Reject ${p.name}`)}Reject</button></form></div>
+    ${canApply ? `<div class="owner-actions">${act('priest-apply', p.id, 'owner-apply-btn', `Publish ${p.name} with verification`)}Publish with verification</button></form></div>` : ''}
+    <form action="/owner/priest-publish-owner/${p.id}" method="post">
+    ${editFields(p, null, `add-${p.id}`)}
+    <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish as owner approved</button></div>
+    </form>
+    <div class="owner-actions">${act('priest-reject-owner', p.id, null, `Reject ${p.name}`)}Reject</button></form> ${parkBtn(`add:${p.id}`, `add ${p.name}`)} ${checkNowBtn}</div>
     </article>`;
-  }).join('') || '<p>None</p>';
-  const reportRows = pendingReports.map((r) => {
+  }).join('');
+
+  const reportCards = pendingReports.filter((r) => !parked(`report:${r.id}`)).map((r) => {
     const p = priestById(r.priest_id);
     const rev = reportReviewMap.get(Number(r.review_id));
     const revLine = rev
       ? `<p class="owner-stars">${starsLine(rev)}</p><blockquote class="owner-quote">${rev.body ? esc(rev.body) : 'Star-only review (no written text).'}</blockquote><p class="owner-meta small">Review status: ${rev.status === 'approved' ? 'live on the site' : rev.status === 'pending' ? 'held, not public' : 'rejected, not public'}</p>`
       : '<p class="owner-why">The review this report is about is gone.</p>';
-    let verdict = '';
-    if (!rev) verdict = '<strong>Recommendation: Resolve.</strong> There is nothing left to act on.';
-    else if (rev.status === 'approved') verdict = '<strong>Recommendation: read it.</strong> If it breaks the rules, reject the review itself, then Resolve. If it is fine, just Resolve.';
-    else verdict = '<strong>Recommendation: Resolve.</strong> The review is already off the public site, so this report needs nothing more.';
+    const verdict = !rev
+      ? '<strong>Recommendation: close the report.</strong> There is nothing left to act on.'
+      : rev.status === 'approved'
+        ? '<strong>Recommendation: read it.</strong> Reject the review itself if it breaks the rules, or keep it and close the report.'
+        : '<strong>Recommendation: close the report.</strong> The review is already off the public site.';
     return `<article class="owner-item">
     <h3>Report — ${esc(p ? p.name : 'a review')}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
@@ -7570,134 +7600,238 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${revLine}
     <p class="owner-meta small">${submittedLine(r)}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${act('report-resolve', r.id, null, `Resolve report about ${p ? p.name : 'a review'}`)}Resolve</button></form></div>
+    <div class="owner-actions">${rev && rev.status === 'approved' ? `${act('report-review-reject', r.id, 'owner-apply-btn', `Reject reported review of ${p ? p.name : 'this priest'} and close report`)}Reject review and close report</button></form> ` : ''}${act('report-keep', r.id, rev && rev.status === 'approved' ? null : 'owner-apply-btn', `Keep review and close report about ${p ? p.name : 'a review'}`)}Keep review and close report</button></form> ${parkBtn(`report:${r.id}`, `report about ${p ? p.name : 'a review'}`)}</div>
     </article>`;
-  }).join('') || '<p>None</p>';
-  const corrTypeWord = (t) => ({ correction: 'Correction request', reply: 'Right of reply', removal: 'Removal request' }[t] || t);
-  const corrRows = pendingCorrections.map((r) => {
-    // Parish-targeted rows (wrong-time reports, migration 017): no
-    // priest actions apply; resolving is the only queue action, and
-    // any schedule fix itself happens by superseding the version.
+  }).join('');
+
+  const corrTypeWord = (t) => ({ correction: 'Correction request', reply: 'Right of reply', removal: 'Removal request', schedule: 'Mass times report' }[t] || t);
+  const corrCards = pendingCorrections.filter((r) => !parked(`correction:${r.id}`)).map((r) => {
     if (r.parish_id) {
       return `<article class="owner-item">
       <h3>Mass times report — ${esc(r.parish_name || 'a parish')}</h3>
-      <p class="owner-priest">${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}${r.schedule_version_id ? ` &middot; Schedule version ${r.schedule_version_id}` : ''}</p>
+      <p class="owner-priest">${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}${r.parish_diocese ? ` &middot; Diocese of ${esc(dioceseName(r.parish_diocese))}` : ''}</p>
       <blockquote class="owner-quote">${esc(r.details)}</blockquote>
       <p class="owner-meta small">${submittedLine(r)}</p>
       ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : ''}
-      <p class="owner-why"><strong>Why it needs you:</strong> Someone says the Mass times for this parish are wrong.</p>
-      <p class="owner-verdict"><strong>Recommendation: check the parish&rsquo;s Mass times; if they are wrong, fix the schedule, then Resolve.</strong> Resolve only closes this report.</p>
-      <div class="owner-actions">${act('correction-resolve', r.id, null, `Resolve Mass times report for ${r.parish_name || 'this parish'}`)}Resolve</button></form></div>
+      <p class="owner-why"><strong>Why it needs you:</strong> Someone says the Mass times for this parish are wrong. Edit the times below and apply, or close without applying.</p>
+      <form action="/owner/mass-schedule-apply/${r.id}" method="post">
+      <label>Mass times, one per line (current schedule shown)
+      <textarea name="schedule_lines" rows="6" cols="32">${esc(scheduleLines.get(Number(r.id)) || '')}</textarea></label>
+      <label>Source URL (optional) <input type="url" name="source_url" maxlength="500" placeholder="parish or diocese page you checked"></label>
+      <div class="owner-actions"><button type="submit" class="owner-apply-btn">Apply schedule</button></div>
+      </form>
+      <div class="owner-actions">${act('correction-close', r.id, null, `Close Mass times report for ${r.parish_name || 'this parish'} without applying`)}Close without applying</button></form> ${parkBtn(`correction:${r.id}`, `Mass times report for ${r.parish_name || 'a parish'}`)}</div>
       </article>`;
     }
     const p = priestById(r.priest_id);
-    let why = '';
-    let verdict = '';
     if (r.type === 'reply') {
-      why = 'This is a reply from the priest himself, asking for his own words to appear on his profile. Replies are never published automatically.';
-      verdict = '<strong>Recommendation: read it first.</strong> Publish response puts his words on his profile; Resolve closes it without publishing.';
-    } else if (r.type === 'removal') {
-      if (r.av_status === 'verified') {
-        why = 'A removal deletes the profile from the directory. The checker confirmed the reason with an official source.';
-        verdict = '<strong>Recommendation: carry the removal out, then Resolve.</strong> This page cannot delete a directory profile, so the removal itself happens in the data; Resolve only closes this request.';
-      } else {
-        why = 'A removal deletes the profile from the directory. Only do this when the reason is confirmed — a death with a date, or proof the person is not a priest.';
-        verdict = '<strong>Recommendation: your call.</strong> If the reason is confirmed, carry the removal out in the data, then Resolve. If not, Resolve to close it without removing anything. (This page cannot delete a directory profile.)';
-      }
-    } else if (r.av_status === 'verified') {
-      why = 'An official source confirms this change.';
-      verdict = '<strong>Recommendation: Apply this change.</strong> The Apply button updates the listing, backs up the old one, and the change can be undone below. Resolve only closes this request without changing anything.';
-    } else if (r.av_status === 'verified_no_change') {
-      why = 'An official source confirms the directory is already right — nothing needs to change.';
-      verdict = '<strong>Recommendation: Resolve.</strong> There is nothing to change.';
-    } else if (r.av_status === 'contradicted') {
-      why = 'An official source contradicts this request.';
-      verdict = '<strong>Recommendation: do not make this change.</strong> Resolve to close it.';
-    } else if (r.av_status === 'verified_blocked') {
-      why = 'An official source confirms it, but a rule stops the automatic change — read the note below.';
-      verdict = '<strong>Recommendation: read the note, then make the change by hand if you agree, and Resolve.</strong>';
-    } else if (r.av_status === 'out_of_scope') {
-      why = 'This is about pace of Mass, which is review content, not a directory fact. Only you decide pace questions, and the checker does not handle them.';
-      verdict = '<strong>Recommendation: your call.</strong> Pace is yours to judge. Resolve to close it.';
-    } else if (r.av_status === 'unresolved') {
-      why = 'No official source confirms it either way.';
-      verdict = '<strong>Recommendation: your call.</strong> If you can confirm it yourself (diocese or parish site), update the listing, then Resolve. Otherwise Resolve to close it without changing anything. There is no Apply button here because the checker could not verify a destination, so there is no determined change to apply.';
-    } else {
-      why = 'The checker has not looked at this one yet.';
-      verdict = '<strong>Recommendation: your call.</strong> Press “Run auto-verification now” below to have the checker look at it, or decide it yourself.';
+      return `<article class="owner-item">
+      <h3>Right of reply — ${esc(p ? p.name : 'a priest')}</h3>
+      <p class="owner-priest">${priestLine(p)}</p>
+      <p class="owner-meta small">${submittedLine(r)}</p>
+      <p class="owner-why"><strong>Why it needs you:</strong> The priest asks for his own words to appear on his profile. Edit if needed, then publish, or close without publishing.</p>
+      <form action="/owner/reply-publish/${r.id}" method="post">
+      <label>Reply text <textarea name="body" rows="5" cols="60" maxlength="5000">${esc(r.details)}</textarea></label>
+      <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish response</button></div>
+      </form>
+      <div class="owner-actions">${act('reply-close', r.id, null, `Close reply from ${p ? p.name : 'this priest'} without publishing`)}Keep unpublished and close</button></form> ${parkBtn(`correction:${r.id}`, `reply from ${p ? p.name : 'a priest'}`)}</div>
+      </article>`;
     }
-    const whatLine = (r.type === 'correction' && r.av_status === 'verified') ? (applyWhat.get(Number(r.id)) || null) : null;
-    const cands = stuckCandidates.get(Number(r.id));
-    const candLine = (r.av_status === 'unresolved' && cands !== undefined)
-      ? `<p class="owner-why"><strong>Parishes named in the request:</strong> ${cands.length ? `${parishCandidateLinks(cands)} — check the parish or diocese site; the checker cannot pick between them.` : 'none of them match a parish record.'}</p>`
-      : '';
+    if (r.type === 'removal') {
+      const verdict = r.av_status === 'verified'
+        ? '<strong>Recommendation: apply the removal.</strong> The checker confirmed the reason with an official source.'
+        : '<strong>Recommendation: your call.</strong> Apply the removal only if the reason is confirmed.';
+      return `<article class="owner-item">
+      <h3>Removal request — ${esc(p ? p.name : 'a priest')}</h3>
+      <p class="owner-priest">${priestLine(p)}</p>
+      <blockquote class="owner-quote">${esc(r.details)}</blockquote>
+      <p class="owner-meta small">${submittedLine(r)}</p>
+      ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : avFindingLine(null, null)}
+      <p class="owner-verdict">${verdict} Applying unpublishes the profile; reviews stay on record and the removal can be undone below.</p>
+      <form action="/owner/removal-apply/${r.id}" method="post">
+      <label>Record him as <select name="life_status">
+        <option value="removed">Removed / no longer in ministry (profile returns 410)</option>
+        <option value="deceased">Deceased</option>
+        <option value="laicized">Laicized (profile returns 410)</option>
+        <option value="retired">Retired (profile stays, labelled)</option>
+      </select></label>
+      <label><input type="checkbox" name="confirm" value="yes" required> Yes, remove ${esc(p ? p.name : 'this priest')} from the public directory</label>
+      <div class="owner-actions"><button type="submit" class="owner-apply-btn">Apply removal</button></div>
+      </form>
+      <div class="owner-actions">${act('correction-close', r.id, null, `Keep ${p ? p.name : 'this priest'} and close removal request`)}Keep profile and close</button></form> ${act('correction-reject', r.id, null, `Reject removal request for ${p ? p.name : 'this priest'}`)}Reject request</button></form> ${parkBtn(`correction:${r.id}`, `removal request for ${p ? p.name : 'a priest'}`)} ${checkNowBtn}</div>
+      </article>`;
+    }
+    let verdict = '';
+    if (r.av_status === 'verified') verdict = '<strong>Recommendation: apply this change.</strong> An official source confirms it.';
+    else if (r.av_status === 'verified_no_change') verdict = '<strong>Recommendation: close it.</strong> The directory already matches the official source. You can still edit and apply below if you know better.';
+    else if (r.av_status === 'contradicted') verdict = '<strong>Recommendation: do not make this change.</strong> An official source contradicts it. Reject or close it, or edit and apply anyway if you know better.';
+    else if (r.av_status === 'verified_blocked') verdict = '<strong>Recommendation: read the note, then apply it yourself below if you agree.</strong>';
+    else if (r.av_status === 'out_of_scope') verdict = '<strong>Recommendation: your call.</strong> This is about pace of Mass, which is review content, not a directory fact. Close it, or edit the listing below if a listing change is also needed.';
+    else if (r.av_status === 'unresolved') verdict = '<strong>Recommendation: your call.</strong> No official source confirms it either way. Edit the fields and apply the requested change as owner approved, or reject/close it.';
+    else verdict = '<strong>Recommendation: your call.</strong> Check now, or edit the fields and apply it yourself.';
+    const whatLine = applyWhat.get(Number(r.id)) || null;
+    const cands = corrCandidates.get(Number(r.id)) || [];
     return `<article class="owner-item">
     <h3>${esc(corrTypeWord(r.type))} — ${esc(p ? p.name : 'a priest')}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
     <blockquote class="owner-quote">${esc(r.details)}</blockquote>
     <p class="owner-meta small">${submittedLine(r)}</p>
-    ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : ''}
-    ${candLine}
-    ${whatLine ? `<p class="owner-apply-what"><strong>What Apply does:</strong> ${esc(whatLine)} The old listing is backed up and the change can be undone below.</p>` : ''}
-    <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
+    ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : avFindingLine(null, null)}
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${whatLine ? `${act('correction-apply', r.id, 'owner-apply-btn', `Apply this change for ${p ? p.name : 'this priest'}`)}Apply this change</button></form> ` : ''}${act('correction-resolve', r.id, null, `Resolve ${corrTypeWord(r.type).toLowerCase()} for ${p ? p.name : 'this priest'}`)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id, null, `Publish response from ${p ? p.name : 'this priest'}`)}Publish response</button></form>` : ''} ${r.priest_id ? ownerVerifyForm(r.priest_id, p ? p.name : 'this priest') : ''}</div>
+    ${whatLine ? `<p class="owner-apply-what"><strong>What verified Apply does:</strong> ${esc(whatLine)} The old listing is backed up and the change can be undone below.</p>
+    <div class="owner-actions">${act('correction-apply', r.id, 'owner-apply-btn', `Apply verified change for ${p ? p.name : 'this priest'}`)}Apply verified change</button></form></div>` : ''}
+    <form action="/owner/correction-apply-owner/${r.id}" method="post">
+    ${editFields(p, cands, `corr-${r.id}`)}
+    <div class="owner-actions"><button type="submit" class="${whatLine ? '' : 'owner-apply-btn'}">Apply requested change as owner approved</button></div>
+    </form>
+    <div class="owner-actions">${act('correction-reject', r.id, null, `Reject correction for ${p ? p.name : 'this priest'}`)}Reject request</button></form> ${act('correction-close', r.id, null, `Close correction for ${p ? p.name : 'this priest'} without applying`)}Close without applying</button></form> ${parkBtn(`correction:${r.id}`, `correction for ${p ? p.name : 'a priest'}`)} ${checkNowBtn} ${r.priest_id ? ownerVerifyForm(r.priest_id, p ? p.name : 'this priest') : ''}</div>
     </article>`;
-  }).join('') || '<p>None</p>';
-  const legalRows = pendingLegal.map((r) => `<article class="owner-item">
-  <h3>Legal notice</h3>
-  <blockquote class="owner-quote">${esc(r.details)}</blockquote>
-  <p class="owner-meta small">${submittedLine(r)}</p>
-  <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
-  <p class="owner-verdict"><strong>Recommendation: read it, then Resolve.</strong> Resolve only closes it.</p>
-  <div class="owner-actions">${act('legal-resolve', r.id, null, `Resolve legal notice submitted ${new Date(r.created_at).toISOString().slice(0, 10)}`)}Resolve</button></form></div>
-  </article>`).join('') || '<p>None</p>';
+  }).join('');
+
+  const legalCards = pendingLegal.filter((r) => !parked(`legal:${r.id}`)).map((r) => {
+    const d = decisions.get(`legal:${r.id}`);
+    const state = d && d.decision === 'hold' ? ' Held for counsel.' : d && d.decision === 'action-taken' ? ' Marked action taken.' : '';
+    const dec = (mode, label, cls) => `<form action="/owner/legal-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Legal notice</h3>
+    <blockquote class="owner-quote">${esc(r.details)}</blockquote>
+    <p class="owner-meta small">${submittedLine(r)}${state}</p>
+    <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
+    <div class="owner-actions">${dec('close', 'Close notice', 'owner-apply-btn')} ${dec('hold', 'Hold for counsel')} ${dec('action-taken', 'Mark action taken')} ${parkBtn(`legal:${r.id}`, 'legal notice')}</div>
+    </article>`;
+  }).join('');
+
+  const fmtShort = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const clusterCards = starClusters.filter((cl) => {
+    const d = decisions.get(`cluster:${cl.priest_id}:${cl.pace}/${cl.homily}/${cl.likability}`);
+    return !(d && (d.decision === 'keep' || d.decision === 'rejected' || d.decision === 'parked'));
+  }).map((cl) => {
+    const p = priestById(cl.priest_id);
+    const rs = clusterDetail.get(`${cl.priest_id}:${cl.pace}/${cl.homily}/${cl.likability}`) || [];
+    const srcHashes = new Set(rs.map((x) => x.source_token_hash).filter(Boolean)).size;
+    const brHashes = new Set(rs.map((x) => x.browser_token_hash).filter(Boolean)).size;
+    const spanMs = new Date(cl.last_at).getTime() - new Date(cl.first_at).getTime();
+    const spanH = Math.floor(spanMs / 3600000);
+    const spanM = Math.round((spanMs % 3600000) / 60000);
+    const dec = (mode, label, cls) => `<form action="/owner/cluster-decision" method="post" class="inline-form"><input type="hidden" name="priest_id" value="${cl.priest_id}"><input type="hidden" name="pace" value="${cl.pace}"><input type="hidden" name="homily" value="${cl.homily}"><input type="hidden" name="likability" value="${cl.likability}"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Identical reviews — ${esc(p ? p.name : 'a priest')}</h3>
+    <p class="owner-priest">${priestLine(p)}</p>
+    <p class="owner-why"><strong>What they are:</strong> ${cl.n} identical star-only reviews (Pace ${cl.pace}, Homily ${cl.homily}, Likability ${cl.likability}), no written text, arrived ${fmtShort(cl.first_at)} – ${fmtShort(cl.last_at)} (${spanH}h ${spanM}m apart), from ${srcHashes} different source hashes and ${brHashes} different browser hashes. They are live on the site.</p>
+    <p class="owner-verdict"><strong>Recommendation: reject them.</strong> Identical star-only ratings in a few hours reads as one person rating the same priest repeatedly.</p>
+    <div class="owner-actions">${dec('reject', `Reject all ${cl.n}`, 'owner-apply-btn')} ${dec('keep', 'Keep all')} ${parkBtn(`cluster:${cl.priest_id}:${cl.pace}/${cl.homily}/${cl.likability}`, `identical reviews of ${p ? p.name : 'a priest'}`)}</div>
+    </article>`;
+  }).join('');
+
+  const duplicateCards = variantPairs.filter((pr) => {
+    const d = decisions.get(`duplicate:${Math.min(pr.a_id, pr.b_id)}:${Math.max(pr.a_id, pr.b_id)}`);
+    return !(d && (d.decision === 'hold' || d.decision === 'not-merge' || d.decision === 'merged' || d.decision === 'parked'));
+  }).map((pr) => {
+    const pa = priestById(pr.a_id);
+    const pb = priestById(pr.b_id);
+    const na = variantReviewCounts.get(Number(pr.a_id)) || 0;
+    const nb = variantReviewCounts.get(Number(pr.b_id)) || 0;
+    const dec = (mode, label, cls, survivor) => `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="a_id" value="${pr.a_id}"><input type="hidden" name="b_id" value="${pr.b_id}"><input type="hidden" name="mode" value="${mode}">${survivor ? `<input type="hidden" name="survivor_id" value="${survivor}">` : ''}<button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Possible duplicate — ${esc(pr.a_name)} / ${esc(pr.b_name)}</h3>
+    <p class="owner-priest">${priestLine(pa)} &middot; ${na} approved review${na === 1 ? '' : 's'}</p>
+    <p class="owner-priest">${priestLine(pb)} &middot; ${nb} approved review${nb === 1 ? '' : 's'}</p>
+    <p class="owner-why"><strong>Why it needs you:</strong> The names look like variant spellings of one man, but no official source links them. A merge moves reviews and records to the surviving profile and unpublishes the other; it is backed up and can be undone below.</p>
+    <p class="owner-verdict"><strong>Recommendation: hold</strong> unless you have transfer evidence. Merge only if you are sure they are one man.</p>
+    <div class="owner-actions">${dec('hold', 'Hold for evidence', 'owner-apply-btn')} ${dec('not-merge', 'Do not merge')} ${dec('merge', `Merge into ${esc(pr.a_name)}`, null, pr.a_id)} ${dec('merge', `Merge into ${esc(pr.b_name)}`, null, pr.b_id)}</div>
+    </article>`;
+  }).join('');
+
+  const recoveryCards = avNeedsOwner.filter((l) => !parked(`recovery:${l.id}`)).map((l) => {
+    const p = priestById(l.priest_id);
+    const rec = (l.applied && l.applied.recovery) || null;
+    const dec = (mode, label, cls) => `<form action="/owner/recovery-ruling/${l.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Interrupted checker change — ${esc(l.priest_name || (p ? p.name : 'a priest'))}</h3>
+    <p class="owner-priest">${priestLine(p)}</p>
+    <p class="owner-why"><strong>Why it needs you:</strong> A checker change was interrupted (${esc(l.status)}) and recovery could not settle it safely.${rec && rec.note ? ` ${esc(rec.note)}` : ''}</p>
+    <div class="owner-actions">${dec('rollback', 'Roll back to before-state', 'owner-apply-btn')} ${dec('complete', 'Complete if it fully landed')} ${dec('park', 'Park it')}</div>
+    </article>`;
+  }).join('');
+
+  const rvFlaggedCards = (rvStatus.flagged || []).filter((l) => {
+    const d = decisions.get(`reverify:${l.id}`);
+    return !(d && (d.decision === 'keep' || d.decision === 'park' || d.decision === 'applied' || d.decision === 'parked'));
+  }).map((l) => {
+    const p = priestById(l.priest_id);
+    const ev = l.evidence || {};
+    const contra = ev.contradicting && ev.contradicting.url ? ` <a href="${esc(ev.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
+    const note = ev.notes && ev.notes.length ? ` ${esc(ev.notes[ev.notes.length - 1])}` : '';
+    const dec = (mode, label, cls) => `<form action="/owner/reverify-ruling/${l.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Stale-conflict — ${esc(p ? p.name : 'a priest')}</h3>
+    <p class="owner-priest">${priestLine(p)}</p>
+    <p class="owner-why"><strong>Why it needs you:</strong> An official source disagrees with the directory assignment.${contra}${note}</p>
+    <form action="/owner/reverify-ruling/${l.id}" method="post"><input type="hidden" name="mode" value="apply">
+    ${editFields(p, null, `rv-${l.id}`)}
+    <div class="owner-actions"><button type="submit" class="owner-apply-btn">Apply official-source position as entered</button></div>
+    </form>
+    <div class="owner-actions">${dec('keep', 'Keep current listing')} ${dec('park', 'Park it')}</div>
+    </article>`;
+  }).join('');
+
+  // Standing site choices: changeable any time, defaults unchanged
+  // until clicked. Not counted in "needs you".
+  const bishopNow = bishopBrowseInclude ? 'Bishops are included in search and browse.' : 'Bishops are kept out of search and browse (their profiles still open by link).';
+  const checkerNow = avModeNow === 'apply'
+    ? 'Automatic checker changes are ON: verified changes apply on their own and can be undone below.'
+    : avModeNow === 'research'
+      ? 'The checker researches only: it attaches findings and never applies.'
+      : 'Automatic checker changes are OFF: every change needs your hand.';
+  const legalPacket = decisions.get('legal_packet');
+  const siteChoice = (choice, label, cls) => `<form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="${choice}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+  const siteCards = `
+    <article class="owner-item"><h3>Bishops in search and browse</h3>
+    <p class="owner-why">${bishopNow} Recommendation: include bishops, keep retired priests out.</p>
+    <div class="owner-actions">${bishopBrowseInclude ? siteChoice('bishop-exclude', 'Keep bishops out', 'owner-apply-btn') : siteChoice('bishop-include', 'Include bishops in search and browse', 'owner-apply-btn')} ${bishopBrowseInclude ? siteChoice('bishop-include', 'Keep including bishops') : siteChoice('bishop-exclude', 'Keep bishops out')}</div></article>
+    <article class="owner-item"><h3>Automatic checker</h3>
+    <p class="owner-why">${checkerNow} ${avPaused ? 'The checker is currently paused.' : ''} It only ever applies changes an official source clearly verifies — never ratings, replies, duplicates, or anything ambiguous.</p>
+    <div class="owner-actions">${siteChoice('checker-apply', 'Turn automatic changes on', avModeNow === 'apply' ? '' : 'owner-apply-btn')} ${siteChoice('checker-research', 'Research only')} ${siteChoice('checker-off', 'Keep automatic changes off')}</div></article>
+    <article class="owner-item"><h3>Owner/legal packet</h3>
+    <p class="owner-why">The packet stays unpublished${legalPacket && legalPacket.decision === 'keep-unpublished' ? ' (you ruled keep unpublished)' : ''}. Publish is disabled: the packet still needs complete owner facts and legal approval before anything in it can go public. Exact next step: finish those facts and approval off-site, then this card can offer Publish.</p>
+    <div class="owner-actions">${siteChoice('legal-keep-unpublished', 'Keep unpublished', 'owner-apply-btn')} <button type="button" disabled aria-disabled="true">Publish (disabled: owner facts and legal approval incomplete)</button></div></article>`;
+
+  // Parked items, collapsed, each with Unpark.
+  const parkedEntries = [...decisions.entries()].filter(([, v]) => v && v.decision === 'parked');
+  const parkedHtml = parkedEntries.length ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(v.label || key)} <form action="/owner/unpark" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(v.label || key)}"><button type="submit">Unpark</button></form></li>`).join('')}</ul>` : '<p>Nothing parked.</p>';
+
+  // Done recently: settled corrections + owner actions with Undo.
+  const settledLines = [];
+  const settledSeen = new Set();
+  for (const sc of settledCorrections) {
+    const wording = sc.action === 'correction_applied' || sc.action === 'correction_applied_owner' ? 'applied by you' : (sc.detail === 'owner' ? 'closed by you without a change' : 'resolved by the checker');
+    const line = `<li>${fmtShort(sc.settled_at)}: ${esc(sc.priest_name)} — correction ${wording}.</li>`;
+    if (!settledSeen.has(line)) { settledSeen.add(line); settledLines.push(line); }
+  }
+  const ownerLogHtml = ownerActionsLog.length ? `<ul>${ownerActionsLog.map((l) => `<li>${fmtShort(l.created_at)}: ${esc(l.summary)}${l.undone_at ? ' (undone)' : ` <form action="/owner/action-undo/${l.id}" method="post" class="inline-form"><button type="submit" aria-label="Undo: ${esc(l.summary)}">Undo</button></form>`}</li>`).join('')}</ul>` : '<p>No owner actions recorded yet.</p>';
+
   const avRows = avLog.map((l) => {
     const ev = l.evidence || {};
     const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
     const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
-    // Crash-recovery dispositions (Dec 6, 2026): a stuck 'applying'
-    // row is recovered at the next pass or from the Recover button
-    // below. 'recovered' means the change had fully landed and is
-    // undoable exactly like an applied one; 'rolled_back' means it
-    // never or only partly landed and was restored from the
-    // before-state; 'needs_owner' means recovery could not decide
-    // safely and the owner must rule.
     const rec = (l.applied && l.applied.recovery) || null;
     const recNote = rec && rec.note ? ` <span class="small">${esc(rec.note)}</span>` : '';
     const state = l.undone_at ? ' (undone)'
       : l.status === 'applied' ? ' (applied)'
       : l.status === 'recovered' ? ' (applied, recovered after an interrupted apply)'
       : l.status === 'rolled_back' ? ' (interrupted apply rolled back)'
-      : l.status === 'needs_owner' ? ' (interrupted apply, needs your ruling)'
+      : l.status === 'needs_owner' ? ' (interrupted apply, needs your ruling above)'
       : l.status === 'applying' ? ' (apply interrupted, recovery pending)'
       : l.status === 'failed' ? ' (failed)' : '';
     const undoBtn = (l.status === 'applied' || l.status === 'recovered') && !l.undone_at ? ` ${act('auto-verify/undo', l.id, null, `Undo change for ${l.priest_name || 'this priest'}`)}Undo</button></form>` : '';
     const byOwner = l.process === autoVerify.OWNER_PROCESS ? ' <span class="small">(applied by you)</span>' : '';
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${byOwner}${note}${recNote}${src}${undoBtn}</li>`;
   }).join('') || '<li>No auto-verification activity yet.</li>';
-  const avStuckBlock = avStuck.length ? `<p><strong>${avStuck.length} interrupted appl${avStuck.length === 1 ? 'y' : 'ies'} need${avStuck.length === 1 ? 's' : ''} recovery.</strong> <span class="small">The process died mid-apply; nothing further was applied. Recovery checks each one against its stored before-state and either completes it (only if it fully landed), rolls it back exactly, or flags it for your ruling.</span></p>
-    <form action="/owner/auto-verify/recover" method="post" class="inline-form"><button type="submit">Recover interrupted applies now</button></form>` : '';
-  // Re-verification cadence (Dec 6, 2026): oldest-first sweep of
-  // verified-current assignments, post-appointment-season. Progress
-  // is computed live from the re-verification log rows, so the
-  // numbers here cannot drift from the underlying records. A
-  // STALE-CONFLICT item is never auto-applied in any mode; it waits
-  // for the owner's ruling, and the badge stays as it is.
   const RV_LABELS = { verified: 'CONFIRMED', contradicted: 'STALE-CONFLICT', unresolved: 'UNRESOLVED' };
   const rvOutcomeLine = rvStatus.cycleStart
-    ? `Checked ${rvStatus.checked} of ${rvStatus.total} verified-current assignments this cycle.`
-      + ` Outcomes: confirmed ${rvStatus.byOutcome.verified || 0}, stale-conflict ${rvStatus.byOutcome.contradicted || 0}, unresolved ${rvStatus.byOutcome.unresolved || 0}.`
-      + (rvStatus.oldestUnchecked ? ` Oldest unchecked verification date: ${rvStatus.oldestUnchecked}.` : ' Cycle complete: every verified-current assignment has been checked once.')
-    : `No sweep cycle has started yet. The first run starts one.`;
-  const rvFlaggedRows = rvStatus.flagged.map((l) => {
-    const ev = l.evidence || {};
-    const contra = ev.contradicting && ev.contradicting.url ? ` <a href="${esc(ev.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
-    const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
-    return `<li>${priestLine(priestById(l.priest_id))} &mdash; <strong>STALE-CONFLICT</strong>${contra}${note}<br><span class="small">Needs your ruling: an official source disagrees with the directory. Check the source, then rule on it.</span></li>`;
-  }).join('') || '<li>None this cycle.</li>';
-  // Latest 5 only; the rest is noise when a cycle runs 20 checks.
-  const rvRecentRows = rvStatus.recent.slice(0, 5).map((l) => {
+    ? `Checked ${rvStatus.checked} of ${rvStatus.total} verified-current assignments this cycle. Outcomes: confirmed ${rvStatus.byOutcome.verified || 0}, stale-conflict ${rvStatus.byOutcome.contradicted || 0}, unresolved ${rvStatus.byOutcome.unresolved || 0}.${rvStatus.oldestUnchecked ? ` Oldest unchecked verification date: ${rvStatus.oldestUnchecked}.` : ' Cycle complete.'}`
+    : 'No sweep cycle has started yet. The first run starts one.';
+  const rvRecentRows = (rvStatus.recent || []).slice(0, 5).map((l) => {
     const ev = l.evidence || {};
     const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
     const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
@@ -7705,173 +7839,62 @@ app.get('/owner', requireOwner, async (req, res) => {
     const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id, null, `Undo change for ${(priestById(l.priest_id) || {}).name || 'this priest'}`)}Undo</button></form>` : '';
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${priestLine(priestById(l.priest_id))} &mdash; <strong>${esc(RV_LABELS[l.classification] || l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
   }).join('') || '<li>No re-verification checks yet this cycle.</li>';
-  // ---- Stuck section rendering (round 2) ----
-  const fmtShort = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const stuckCards = [];
-  // Unresolved corrections (Marrano today).
-  for (const r of stuckUnresolved.slice(0, 5)) {
-    const p = priestById(r.priest_id);
-    const cands = stuckCandidates.get(Number(r.id)) || [];
-    const decision = cands.length > 1
-      ? 'The request names more than one possible destination, so the checker cannot pick one for you. Make the change the requester asked for, or close it with no change.'
-      : cands.length === 1
-        ? 'The request names one parish, but no official source confirms him there. Make the change the requester asked for, or close it with no change.'
-        : 'No destination could be confirmed from an official source. Make the change the requester asked for, or close it with no change.';
-    stuckCards.push(`<article class="owner-item">
-    <h3>Correction — ${esc(p ? p.name : 'a priest')}</h3>
-    <p class="owner-priest">${priestLine(p)}</p>
-    <blockquote class="owner-quote">${esc(r.details)}</blockquote>
-    <p class="owner-meta small">${submittedLine(r)}</p>
-    <p class="owner-why"><strong>The decision:</strong> No official source confirms it either way. ${decision}</p>
-    <p class="owner-why"><strong>Parishes named in the request:</strong> ${cands.length ? parishCandidateLinks(cands) : 'none of them match a parish record.'}</p>
-    <p class="owner-verdict"><strong>Recommendation: your call.</strong> If you can confirm it yourself (diocese or parish site), update the listing, then Resolve below in Corrections. There is no Apply button here because the checker could not verify a destination.</p>
-    <p class="small"><a href="#owner-corrections">See it in Corrections</a></p>
-    </article>`);
-  }
-  if (stuckUnresolved.length > 5) stuckCards.push(`<p class="small">And ${stuckUnresolved.length - 5} more unresolved correction${stuckUnresolved.length - 5 === 1 ? '' : 's'} below in Corrections.</p>`);
-  // Identical star-only clusters (Amthor today).
-  for (const cl of starClusters) {
-    const p = priestById(cl.priest_id);
-    const rs = clusterDetail.get(`${cl.priest_id}:${cl.pace}/${cl.homily}/${cl.likability}`) || [];
-    const srcHashes = new Set(rs.map((x) => x.source_token_hash).filter(Boolean)).size;
-    const brHashes = new Set(rs.map((x) => x.browser_token_hash).filter(Boolean)).size;
-    const first = rs[0] ? fmtShort(rs[0].created_at) : fmtShort(cl.first_at);
-    const last = rs.length ? fmtShort(rs[rs.length - 1].created_at) : fmtShort(cl.last_at);
-    const spanMs = new Date(cl.last_at).getTime() - new Date(cl.first_at).getTime();
-    const spanH = Math.floor(spanMs / 3600000);
-    const spanM = Math.round((spanMs % 3600000) / 60000);
-    stuckCards.push(`<article class="owner-item">
-    <h3>Identical reviews — ${esc(p ? p.name : 'a priest')}</h3>
-    <p class="owner-priest">${priestLine(p)}</p>
-    <p class="owner-why"><strong>What they are:</strong> ${cl.n} identical star-only reviews (Pace ${cl.pace}, Homily ${cl.homily}, Likability ${cl.likability}), no written text, arrived ${first} – ${last} (${spanH}h ${spanM}m apart), from ${srcHashes} different source hashes and ${brHashes} different browser hashes.</p>
-    <p class="owner-why"><strong>Why it needs you:</strong> These reviews are live on the site. Only you can take them down.</p>
-    <p class="owner-verdict"><strong>Recommendation: Reject them.</strong> ${cl.n} identical star-only ratings in a few hours reads as one person rating the same priest repeatedly. Reject keeps each one off the site and on record.</p>
-    <div class="owner-actions">${rs.map((x) => `${act('review-reject', x.id, null, `Reject review of ${p ? p.name : 'this priest'} from ${fmtShort(x.created_at)}`)}Reject review of ${fmtShort(x.created_at)}</button></form>`).join(' ')}</div>
-    </article>`);
-  }
-  // Variant-name pairs where both sides are rated (Polache/Poloche).
-  for (const pr of variantPairs) {
-    const pa = priestById(pr.a_id);
-    const pb = priestById(pr.b_id);
-    const na = variantReviewCounts.get(Number(pr.a_id)) || 0;
-    const nb = variantReviewCounts.get(Number(pr.b_id)) || 0;
-    stuckCards.push(`<article class="owner-item">
-    <h3>Possible duplicate — ${esc(pr.a_name)} / ${esc(pr.b_name)}</h3>
-    <p class="owner-priest">${priestLine(pa)} &middot; ${na} approved review${na === 1 ? '' : 's'}</p>
-    <p class="owner-priest">${priestLine(pb)} &middot; ${nb} approved review${nb === 1 ? '' : 's'}</p>
-    <p class="owner-why"><strong>Why it needs you:</strong> The names look like variant spellings of one man, but no official source links them. Both profiles carry approved reviews, so a merge would move real reviews.</p>
-    <p class="owner-verdict"><strong>Recommendation: hold.</strong> Merge only if transfer evidence appears. There is no merge button here; a merge happens in the data.</p>
-    <p class="small"><a href="/owner/data-quality">Data-quality queue</a> — park either profile there with Defer if you want to decide later.</p>
-    </article>`);
-  }
-  // Test review 70.
-  if (testReview && testReview.status === 'pending') {
-    const p = priestById(testReview.priest_id);
-    stuckCards.push(`<article class="owner-item">
-    <h3>Test review — ${esc(p ? p.name : 'a priest')}</h3>
-    <p class="owner-priest">${priestLine(p)}</p>
-    <p class="owner-why"><strong>Why it needs you:</strong> This review was submitted as a test of the review hold, not by a parishioner.</p>
-    <p class="owner-verdict"><strong>Recommendation: Reject.</strong> Reject keeps it off the site and on record; Delete removes it entirely.</p>
-    <div class="owner-actions">${act('review-reject', 70, null, `Reject test review of ${p ? p.name : 'this priest'}`)}Reject</button></form> ${act('review-delete', 70, null, `Delete test review of ${p ? p.name : 'this priest'}`)}Delete</button></form></div>
-    </article>`);
-  }
-  const settledLines = [];
-  if (testReview && testReview.status !== 'pending') {
-    const verb = testReviewSettledAt ? ({ review_approved: 'you approved it', review_rejected: 'you rejected it', review_deleted: 'you deleted it' }[testReviewSettledAt.action] || 'it was settled') : 'it was settled';
-    const when = testReviewSettledAt ? ` on ${fmtShort(testReviewSettledAt.at)}` : '';
-    const p = priestById(testReview.priest_id);
-    settledLines.push(`<li>Test review 70 (${esc(p ? p.name : 'a priest')}): ${verb}${when}, so it is ${testReview.status === 'approved' ? 'live on the site' : 'off the site'}. No action needed.</li>`);
-  }
-  // The same correction can carry more than one audit row for the same
-  // outcome (e.g. the checker and a resolve both logged it); collapse
-  // identical lines so the list reads once.
-  const settledSeen = new Set();
-  for (const sc of settledCorrections) {
-    const wording = sc.action === 'correction_applied' ? 'applied by you' : (sc.detail === 'owner' ? 'closed by you without a change' : 'resolved by the checker');
-    const line = `<li>${fmtShort(sc.settled_at)}: ${esc(sc.priest_name)} — correction ${wording}.</li>`;
-    if (!settledSeen.has(line)) { settledSeen.add(line); settledLines.push(line); }
-  }
-  const stuckCount = stuckUnresolved.length + starClusters.length + variantPairs.length + ((testReview && testReview.status === 'pending') ? 1 : 0);
-  const stuckHtml = stuckCards.length || settledLines.length
-    ? `${stuckCards.join('')}${settledLines.length ? `<h3>Settled since your last visit</h3><ul>${settledLines.join('')}</ul>` : ''}`
-    : '<p><strong>Nothing stuck right now.</strong> When the checker cannot settle an item, it shows up here with the decision, the evidence, and the action.</p>';
-  // Summary: how many decisions are waiting, with jump links.
-  // Stuck items count too, except the unresolved corrections, which
-  // are already inside pendingCorrections — counting them twice
-  // would inflate the headline.
-  const needCount = abuseFlagged.length + regularReviews.length + pendingPriests.length + pendingReports.length + pendingCorrections.length + pendingLegal.length + (stuckCount - stuckUnresolved.length);
+
+  const countCards = (html) => (html.match(/<article class="owner-item">/g) || []).length;
+  const needsNowCount = countCards(abuseRows) + countCards(legalCards) + countCards(reportCards);
+  const waitingCount = countCards(reviewRows) + countCards(priestCards) + countCards(corrCards);
+  const decisionCount = countCards(clusterCards) + countCards(duplicateCards) + countCards(recoveryCards) + countCards(rvFlaggedCards);
+  const needCount = needsNowCount + waitingCount + decisionCount;
   const s = (n) => (n === 1 ? '' : 's');
-  res.send(page('Owner moderation', `<h1>Owner moderation queue</h1>
-    <p><a href="/owner/audit">View auto-approved audit list</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
+  const section = (title, html, note) => html ? `<h2>${title}</h2>${note ? `<p class="small">${note}</p>` : ''}${html}` : '';
+  res.send(page('Owner moderation', `<h1>Owner page</h1>
+    ${dioceseDatalist}
     <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
-    <section class="owner-summary" aria-label="What needs you">
-    <h2>What needs you</h2>
+    <section class="owner-summary" aria-label="Do I need to do anything?">
+    <h2>Do I need to do anything?</h2>
     ${needCount === 0
-      ? '<p><strong>All clear — nothing needs a decision right now.</strong></p>'
-      : `<p><strong>${needCount} item${s(needCount)} need${needCount === 1 ? 's' : ''} a decision.</strong> Start at the top; the ones the checker could not settle for you are marked as your call.</p>
-    <ul>
-      <li><a href="#owner-stuck">Stuck items the checker could not settle: ${stuckCount}</a></li>
-      <li><a href="#owner-reviews-flagged">Abuse-flagged reviews: ${abuseFlagged.length}</a></li>
-      <li><a href="#owner-reviews">Reviews waiting: ${regularReviews.length}</a></li>
-      <li><a href="#owner-adds">Priests to add: ${pendingPriests.length}</a></li>
-      <li><a href="#owner-reports">Reports: ${pendingReports.length}</a></li>
-      <li><a href="#owner-corrections">Corrections, replies, removals: ${pendingCorrections.length}</a></li>
-      <li><a href="#owner-legal">Legal notices: ${pendingLegal.length}</a></li>
-    </ul>`}
+      ? '<p><strong>No. Nothing needs you.</strong> Standing site choices are below if you want to change one.</p>'
+      : `<p><strong>Yes. ${needCount} decision${s(needCount)} need${needCount === 1 ? 's' : ''} you.</strong> Start with the first card. Every card has the button that makes the change.</p>`}
     </section>
-    <section class="owner-stuck" id="owner-stuck" aria-label="Stuck items">
-    <h2>Stuck items — the ones the checker could not settle</h2>
-    <p class="small">Each of these needs your ruling, with the decision, the evidence, and the action in one place.${stuckUnresolved.length ? ' The Marrano correction is also listed under Corrections below;' : ''} The identical reviews are live on the site, so only you can take them down.</p>
-    ${stuckHtml}
-    </section>
-    <h2 id="owner-reviews-flagged">Abuse-flagged reviews — review these first</h2>
-    <p class="small">These reviews were held because they may contain an unverified factual allegation (misconduct, a crime, or improper behavior). They are never auto-approved and are not public.</p>
-    <ol class="small"><li>Do not publish.</li><li>Do not contact the priest or the parish about it.</li><li>The reviewer has been shown how to report abuse.</li><li>Keep the record unchanged until the owner has legal advice on retention.</li></ol>
-    <p class="small"><strong>What the buttons do:</strong> Approve publishes the review. Reject keeps it off the site and on record. Delete removes it entirely.</p>
-    ${abuseRows}
-    <h2 id="owner-reviews">Reviews waiting</h2>
-    <p class="small"><strong>What the buttons do:</strong> Approve publishes the review. Reject keeps it off the site and on record. Delete removes it entirely.</p>
-    ${reviewRows}
-    <h2 id="owner-adds">Priests to add</h2>
-    <p class="small">These are priests a visitor asked to add. <strong>What the buttons do:</strong> Apply publishes the profile and records the checker&rsquo;s verification. Approve publishes the profile without recording the verification. Reject keeps it off the site.</p>
-    ${priestRows}
-    <h2 id="owner-reports">Reports</h2>
-    <p class="small">Visitors reporting a review that worries them. <strong>What the button does:</strong> Resolve only closes the report — it does not change the review.</p>
-    ${reportRows}
-    <h2 id="owner-corrections">Corrections, replies, removals</h2>
-    <p class="small"><strong>What the buttons do:</strong> Apply this change updates the listing to what the checker verified — the old listing is backed up and the change can be undone below. Resolve only closes the request — it does not change any listing. Verify priest marks the priest&rsquo;s assignment as verified as of today; it does not change where he is listed. Publish response puts the priest&rsquo;s own reply on his profile.</p>
-    ${corrRows}
-    <h2 id="owner-legal">Legal notices</h2>
-    <p class="small"><strong>What the button does:</strong> Resolve only closes the notice.</p>
-    ${legalRows}
-    <h2 id="owner-auto">Automatic checker</h2>
-    <p class="small">The checker looks at new corrections and new priests, checks official sources (the diocese first, then the parish&rsquo;s own site), and attaches what it finds to the item above. Mode: <strong>${esc(avMode)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle; the checker will not run.' : 'Not paused.'} Run auto-verification now checks the waiting items once, right now; Pause stops the checker running on its own schedule.</p>
-    ${avMode.startsWith('off')
-      ? '<p class="notice"><strong>The one switch.</strong> Automatic changes are off. If you switch them on (in the Render dashboard, set AUTO_VERIFY=on), the checker would apply only changes an official source clearly verifies — a priest&rsquo;s move, a new priest, a retirement, a confirmed death — and never ratings, replies, duplicates, or anything ambiguous. Every automatic change can be undone below. Until then, every change needs your hand.</p>'
-      : '<p class="notice"><strong>Automatic changes are on.</strong> The checker applies only changes an official source clearly verifies — a priest&rsquo;s move, a new priest, a retirement, a confirmed death — and never ratings, replies, duplicates, or anything ambiguous. Every automatic change is listed below and can be undone.</p>'}
-    <form action="/owner/auto-verify/run" method="post" class="inline-form"><button type="submit">Run auto-verification now</button></form>
-    <form action="/owner/auto-verify/toggle" method="post" class="inline-form"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
-    ${avStuckBlock}
+    ${section('Needs you now', abuseRows + legalCards + reportCards)}
+    ${section('Checker could not verify it. You can still make the change.', corrCards + priestCards + reviewRows)}
+    ${section('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards)}
+    <h2>Site choices</h2>
+    ${siteCards}
+    <details class="owner-collapse"><summary>Parked (${parkedEntries.length})</summary>${parkedHtml}</details>
+    <details class="owner-collapse"><summary>Done recently</summary>
+    ${settledLines.length ? `<ul>${settledLines.join('')}</ul>` : ''}
+    <h3>Your actions (undoable)</h3>${ownerLogHtml}</details>
+    <details class="owner-collapse"><summary>Site tools</summary>
+    <p><a href="/owner/audit">Moderation audit</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
+    <h3>Automatic checker</h3>
+    <p class="small">Mode: <strong>${esc(avModeNow)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle.' : 'Not paused.'}</p>
+    <form action="/owner/auto-verify/run" method="post" class="inline-form"><button type="submit">Run checker now</button></form>
+    <form action="/owner/auto-verify/toggle" method="post" class="inline-form"><button type="submit">${avPaused ? 'Resume checker' : 'Pause checker'}</button></form>
+    <form action="/owner/auto-verify/recover" method="post" class="inline-form"><button type="submit">Recover interrupted applies</button></form>
     <ul>${avRows}</ul>
-    <h2 id="owner-reverify">Re-verification cadence</h2>
-    <p class="small">A sweep that re-checks verified-current assignments against official sources, oldest first. Mode: <strong>${esc(rvStatus.mode)}</strong>${rvStatus.mode === 'apply' ? ' &mdash; a confirmed assignment refreshes that fact&rsquo;s verification date (undoable above); nothing else is ever changed by the sweep.' : ' &mdash; research only: checks are logged and nothing is changed.'} A stale verification date alone never downgrades a badge; a contradicted assignment stays listed until you rule on it.</p>
-    <p class="small">${esc(rvOutcomeLine)}</p>
+    <h3>Re-verification cadence</h3>
+    <p class="small">Mode: <strong>${esc(rvStatus.mode)}</strong>. ${esc(rvOutcomeLine)}</p>
     <form action="/owner/reverify/run" method="post" class="inline-form"><button type="submit">Run re-verification now</button></form>
     <form action="/owner/reverify/toggle" method="post" class="inline-form"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
     <form action="/owner/reverify/mode" method="post" class="inline-form"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
     <form action="/owner/reverify/seasonal" method="post" class="inline-form"><button type="submit">${rvStatus.seasonal ? 'Turn off seasonal auto-run' : 'Turn on seasonal auto-run'}</button></form>
     <form action="/owner/reverify/new-cycle" method="post" class="inline-form"><button type="submit">Start new cycle</button></form>
-    <h3>Needs your ruling (stale-conflict)</h3>
-    <ul>${rvFlaggedRows}</ul>
-    <h3>Recent checks this cycle</h3>
+    <h4>Recent checks this cycle</h4>
     <ul>${rvRecentRows}</ul>
-    ${rvStatus.recent.length > 5 ? `<p class="small">Showing the latest 5 of ${rvStatus.recent.length} checks this cycle.</p>` : ''}
-    <p class="small">Directory profiles are never deleted. Delete controls appear only here, for the owner.</p>`));
+    <h3>Account setup</h3>
+    <p class="small">SESSION_SECRET is set in the Render dashboard, never on this page: Render &rarr; ratemyfather service &rarr; Environment &rarr; add SESSION_SECRET with a fresh random value of at least 32 characters, save, then Manual Deploy. Do not paste the secret here.</p>
+    </details>`));
 });
 app.get('/owner/audit', requireOwner, async (req, res) => {
   const rows = (await pool.query(`SELECT * FROM moderation_audit ORDER BY created_at DESC LIMIT 200`)).rows;
   const list = rows.map((r) => `<li>${esc(r.created_at.toISOString())} ${esc(r.action)} ${esc(r.target_type)} ${esc(r.target_id == null ? '' : String(r.target_id))} ${esc(r.detail || '')}</li>`).join('') || '<li>No audit entries yet.</li>';
-  res.send(page('Moderation audit', `<h1>Moderation audit</h1><p>Includes auto-approved reviews.</p><ul>${list}</ul><p><a href="/owner">Back to queue</a></p>`));
+  let actionList = '<li>No owner actions recorded yet.</li>';
+  try {
+    const actions = (await pool.query(`SELECT * FROM owner_action_log ORDER BY created_at DESC LIMIT 50`)).rows;
+    if (actions.length) actionList = actions.map((l) => `<li>${esc(l.created_at.toISOString())} ${esc(l.summary)}${l.undone_at ? ' (undone)' : ` <form action="/owner/action-undo/${l.id}" method="post" class="inline-form"><button type="submit">Undo</button></form>`}</li>`).join('');
+  } catch (e) { /* table arrives with migration 022 */ }
+  res.send(page('Moderation audit', `<h1>Moderation audit</h1><p>Includes auto-approved reviews.</p><h2>Your actions (undoable)</h2><ul>${actionList}</ul><h2>Audit rows</h2><ul>${list}</ul><p><a href="/owner">Back to queue</a></p>`));
 });
 // Directory integrity (initiative Part 4, Dec 1, 2026): the owner's
 // standing view of data quality, every figure computed live from the
@@ -7922,6 +7945,7 @@ app.get('/owner/integrity', requireOwner, async (req, res) => {
     ${figRow('Orphan reviews', orphans, 'reviews pointing at a priest who does not exist; must always be 0')}
     ${figRow('Stacked-review pairs', stacked, 'one source holding more than one live review of the same priest; must always be 0')}
     </table>
+    <p>Act on these in the <a href="/owner/data-quality">data-quality queue</a> (edit and apply, merge, do not merge, defer, dismiss) or on the <a href="/owner">owner page</a> decision cards.</p>
     <h2>Full battery</h2>
     ${lastRun}`));
 });
@@ -8073,7 +8097,20 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
       const evLine = ev.length ? `<br><span class="small dq-evidence">${ev.join('<br>')}</span>` : '';
       return `<li><strong>${r.score}</strong> &mdash; <a href="/priest/${r.id}">${esc(r.name)}</a> (${listingLine(r)})<br>
         <span class="small">${reasonLine(r)}</span>${dups}${evLine}<br>
-        <a href="/priest/${r.id}/correct">Correction flow</a> &middot;
+        <details class="owner-more"><summary>Edit and apply</summary>
+        <form action="/owner/priest-edit/${r.id}" method="post">
+        <div class="owner-edit">
+        <label>Name <input type="text" name="name" value="${esc(r.name)}" maxlength="200"></label>
+        <label>Parish / listing <input type="text" name="parish" value="${esc(r.parish || '')}" maxlength="300"></label>
+        <label>City <input type="text" name="city" value="${esc(r.city || '')}" maxlength="120"></label>
+        <label>State <input type="text" name="state" value="${esc(r.state || '')}" maxlength="2" size="3"></label>
+        <label>Diocese code <input type="text" name="diocese_code" value="${esc(r.diocese_code || '')}" maxlength="10" size="6"></label>
+        <label>Role <input type="text" name="role" maxlength="120" placeholder="e.g. Pastor"></label>
+        <label>Life status <select name="life_status"><option value="active">Active</option><option value="retired">Retired</option><option value="deceased">Deceased</option><option value="moved">Moved</option><option value="on_leave">On leave</option><option value="suspended">Suspended</option><option value="removed">Removed from ministry</option><option value="laicized">Laicized</option><option value="bishop">Bishop</option></select></label>
+        </div>
+        <button type="submit" class="owner-apply-btn">Apply edit as owner approved</button>
+        </form></details>
+        ${(r.dup_ids || []).map((id) => { const m = dupMap.get(Number(id)); return m ? `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="merge"><input type="hidden" name="survivor_id" value="${r.id}"><button type="submit">Merge ${esc(m.name)} into this profile</button></form> <form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="not-merge"><button type="submit">Do not merge with ${esc(m.name)}</button></form>` : ''; }).join(' ')}
         ${ownerVerifyForm(r.id, r.name)}
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><label class="sr-only" for="dq-note-${r.id}">Dismiss note for ${esc(r.name)} (optional)</label><input type="text" id="dq-note-${r.id}" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit" aria-label="Dismiss ${esc(r.name)} from the data-quality queue">Dismiss</button></form>
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn" aria-label="Defer ${esc(r.name)} in the data-quality queue">Defer — park it, decide later</button></form></li>`;
@@ -8187,7 +8224,7 @@ app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) 
 // an auto-applied action from its stored before-state, and the
 // owner pause toggle (app_settings 'auto_verify_paused' = '1').
 app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, async (req, res) => {
-  const mode = process.env.AUTO_VERIFY === 'on' ? 'apply' : 'research';
+  const mode = effectiveAutoVerifyMode() === 'apply' ? 'apply' : 'research';
   try { await autoVerify.processQueue((t, p) => pool.query(t, p), { mode, dioceseName }); }
   catch (e) { console.error('auto-verify manual run failed', e.message); }
   res.redirect('/owner');
@@ -8295,6 +8332,106 @@ app.post('/owner/legal-resolve/:id', ownerCsrf, requireOwner, async (req, res) =
   res.redirect('/owner');
 });
 
+// Owner page simplification (Dec 8, 2026): every card control posts
+// here. All writes go through lib/owner-actions.js (before-state
+// backup, audit row, undo). Auth and CSRF are the same gates as
+// every other owner route; nothing here runs without the owner's
+// click. A refused action (already settled, bad fields) simply
+// returns to the queue, where the card shows the current state.
+const ownerQ = (t, p) => pool.query(t, p);
+function ownerActionRoute(path, fn, back) {
+  app.post(path, ownerCsrf, requireOwner, async (req, res) => {
+    try {
+      const r = await fn(req);
+      if (r && r.ok === false) console.log('owner action refused', path, req.params.id || '', r.reason, r.message || '');
+    } catch (e) { console.error('owner action failed', path, e.message); }
+    res.redirect(back || '/owner');
+  });
+}
+ownerActionRoute('/owner/correction-apply-owner/:id', (req) => ownerActions.correctionApplyOwner(ownerQ, Number(req.params.id), req.body || {}));
+ownerActionRoute('/owner/correction-reject/:id', (req) => ownerActions.correctionClose(ownerQ, Number(req.params.id), 'reject'));
+ownerActionRoute('/owner/correction-close/:id', (req) => ownerActions.correctionClose(ownerQ, Number(req.params.id), 'close'));
+ownerActionRoute('/owner/removal-apply/:id', (req) => ownerActions.removalApply(ownerQ, Number(req.params.id), req.body || {}));
+ownerActionRoute('/owner/mass-schedule-apply/:id', (req) => ownerActions.scheduleApply(ownerQ, Number(req.params.id), req.body || {}));
+ownerActionRoute('/owner/reply-publish/:id', (req) => ownerActions.replyDecision(ownerQ, Number(req.params.id), 'publish', (req.body || {}).body));
+ownerActionRoute('/owner/reply-close/:id', (req) => ownerActions.replyDecision(ownerQ, Number(req.params.id), 'close'));
+ownerActionRoute('/owner/priest-publish-owner/:id', (req) => ownerActions.priestPublishOwner(ownerQ, Number(req.params.id), req.body || {}));
+ownerActionRoute('/owner/priest-reject-owner/:id', (req) => ownerActions.priestRejectOwner(ownerQ, Number(req.params.id)));
+ownerActionRoute('/owner/priest-edit/:id', (req) => ownerActions.priestEditOwner(ownerQ, Number(req.params.id), req.body || {}), '/owner/data-quality');
+ownerActionRoute('/owner/report-review-reject/:id', (req) => ownerActions.reportDecision(ownerQ, Number(req.params.id), 'reject-review'));
+ownerActionRoute('/owner/report-keep/:id', (req) => ownerActions.reportDecision(ownerQ, Number(req.params.id), 'keep'));
+ownerActionRoute('/owner/review-decision/:id', (req) => ownerActions.reviewDecision(ownerQ, Number(req.params.id), ['approve', 'reject', 'delete'].includes((req.body || {}).mode) ? req.body.mode : 'reject'));
+ownerActionRoute('/owner/cluster-decision', (req) => ownerActions.clusterDecision(ownerQ,
+  Number(req.body.priest_id), Number(req.body.pace), Number(req.body.homily), Number(req.body.likability),
+  req.body.mode === 'keep' ? 'keep' : 'reject'));
+ownerActionRoute('/owner/duplicate-decision', (req) => ownerActions.duplicateDecision(ownerQ,
+  Number(req.body.a_id), Number(req.body.b_id),
+  ['merge', 'hold', 'not-merge'].includes(req.body.mode) ? req.body.mode : 'hold',
+  Number(req.body.survivor_id)));
+ownerActionRoute('/owner/legal-decision/:id', (req) => ownerActions.legalDecision(ownerQ, Number(req.params.id),
+  ['close', 'hold', 'action-taken'].includes((req.body || {}).mode) ? req.body.mode : 'close'));
+ownerActionRoute('/owner/reverify-ruling/:id', (req) => ownerActions.reverifyRuling(ownerQ, Number(req.params.id),
+  ['keep', 'park', 'apply'].includes((req.body || {}).mode) ? req.body.mode : 'park', req.body || {}));
+ownerActionRoute('/owner/park', (req) => ownerActions.recordDecision(ownerQ,
+  String(req.body.key || ''), { decision: 'parked', at: new Date().toISOString().slice(0, 10), label: String(req.body.label || '').slice(0, 200) },
+  `parked: ${String(req.body.label || req.body.key || 'item').slice(0, 200)}`, 'decision', null));
+ownerActionRoute('/owner/unpark', (req) => ownerActions.recordDecision(ownerQ,
+  String(req.body.key || ''), null,
+  `unparked: ${String(req.body.label || req.body.key || 'item').slice(0, 200)}`, 'decision', null));
+ownerActionRoute('/owner/action-undo/:id', async (req) => {
+  const r = await ownerActions.undoOwnerAction(ownerQ, Number(req.params.id));
+  await refreshSiteChoices();
+  return r;
+});
+// Site choices: bishop browse and the automatic checker switch.
+// Persisted in app_settings with backup/audit/undo; defaults are
+// unchanged until the owner clicks.
+ownerActionRoute('/owner/site-choice', async (req) => {
+  const choice = String((req.body || {}).choice || '');
+  let r = { ok: false, reason: 'bad-choice' };
+  if (choice === 'bishop-include') r = await ownerActions.recordSetting(ownerQ, 'bishop_browse', 'include', 'site choice: include bishops in search and browse');
+  else if (choice === 'bishop-exclude') r = await ownerActions.recordSetting(ownerQ, 'bishop_browse', 'exclude', 'site choice: keep bishops out of search and browse');
+  else if (choice === 'checker-apply') r = await ownerActions.recordSetting(ownerQ, 'auto_verify_mode', 'apply', 'site choice: turn automatic checker changes on');
+  else if (choice === 'checker-research') r = await ownerActions.recordSetting(ownerQ, 'auto_verify_mode', 'research', 'site choice: checker research only, never applies');
+  else if (choice === 'checker-off') r = await ownerActions.recordSetting(ownerQ, 'auto_verify_mode', 'off', 'site choice: keep automatic checker changes off');
+  else if (choice === 'legal-keep-unpublished') r = await ownerActions.recordDecision(ownerQ, 'legal_packet', { decision: 'keep-unpublished', at: new Date().toISOString().slice(0, 10) }, 'site choice: keep owner/legal packet unpublished', 'decision', null);
+  await refreshSiteChoices();
+  return r;
+});
+// Checker recovery ruling: complete/roll back run the existing
+// recovery disposition for that log row; park records the decision.
+ownerActionRoute('/owner/recovery-ruling/:id', async (req) => {
+  const mode = String((req.body || {}).mode || 'park');
+  if (mode === 'park') {
+    return ownerActions.recordDecision(ownerQ, `recovery:${req.params.id}`,
+      { decision: 'parked', at: new Date().toISOString().slice(0, 10) },
+      'parked interrupted checker apply', 'decision', Number(req.params.id));
+  }
+  const row = (await pool.query('SELECT * FROM auto_verification_log WHERE id=$1', [req.params.id])).rows[0];
+  if (!row) return { ok: false, reason: 'not-found' };
+  if (mode === 'rollback' && row.before_state) {
+    const before = typeof row.before_state === 'string' ? JSON.parse(row.before_state) : row.before_state;
+    const applied = (typeof row.applied === 'string' ? JSON.parse(row.applied) : row.applied) || {};
+    if (before && before.priest) {
+      await autoVerify._internal.restoreFromBefore(ownerQ, { ...before, kind: row.kind }, applied,
+        'Withdrawn: owner ruled roll back on the interrupted apply.');
+      await pool.query(`UPDATE auto_verification_log SET status='rolled_back', undone_at=NOW() WHERE id=$1`, [row.id]);
+      await audit('auto_verify_rolled_back', 'priest', row.priest_id, `owner ruled roll back on interrupted apply for ${row.priest_name || 'this priest'}`);
+      return { ok: true };
+    }
+  }
+  // Complete: let recovery judge whether it fully landed; it marks
+  // recovered only when the change is provably complete.
+  const r = await autoVerify._internal.recoverOneApply(ownerQ, row);
+  return { ok: true, disposition: r.disposition };
+});
+// Per-card checker run: research pass over the waiting queue now.
+ownerActionRoute('/owner/check-now', async () => {
+  const mode = effectiveAutoVerifyMode() === 'apply' ? 'apply' : 'research';
+  await autoVerify.processQueue(ownerQ, { mode, dioceseName });
+  return { ok: true };
+});
+
 // Global error handler. Express 4 does not catch async route rejections, so
 // any error that escapes a route lands here as a 500 instead of hanging the
 // request or crashing the process on an unhandled rejection.
@@ -8370,16 +8507,23 @@ async function boot() {
   // then every 6 hours. The owner pause toggle in app_settings is
   // checked inside processQueue on every pass. With the flag absent
   // the system stays queue-only, exactly as before.
-  const AV_ENV = process.env.AUTO_VERIFY || '';
-  if (AV_ENV === 'on' || AV_ENV === 'research') {
-    const avMode = AV_ENV === 'on' ? 'apply' : 'research';
-    const runAv = () => autoVerify.processQueue((t, p) => pool.query(t, p), { mode: avMode, dioceseName })
-      .then((r) => { if (r && !r.paused && r.processed) console.log('auto-verify pass processed', r.processed, JSON.stringify(r.results)); })
-      .catch((e) => console.error('auto-verify pass failed', e.message));
-    setTimeout(runAv, 3 * 60 * 1000);
-    setInterval(runAv, 6 * 60 * 60 * 1000);
-    console.log(`auto-verification enabled (mode: ${avMode})`);
-  }
+  // Mode is read fresh on every pass: the owner's on-site switch
+  // (app_settings auto_verify_mode) wins; until he sets it, the
+  // AUTO_VERIFY env flag decides and absent means off, as before.
+  await refreshSiteChoices();
+  setInterval(() => refreshSiteChoices(), 60 * 1000);
+  const runAv = async () => {
+    await refreshSiteChoices();
+    const mode = effectiveAutoVerifyMode();
+    if (mode === 'off') return;
+    try {
+      const r = await autoVerify.processQueue((t, p) => pool.query(t, p), { mode, dioceseName });
+      if (r && !r.paused && r.processed) console.log('auto-verify pass processed', r.processed, JSON.stringify(r.results));
+    } catch (e) { console.error('auto-verify pass failed', e.message); }
+  };
+  setTimeout(runAv, 3 * 60 * 1000);
+  setInterval(runAv, 6 * 60 * 60 * 1000);
+  console.log(`auto-verification mode at boot: ${effectiveAutoVerifyMode()}`);
   // Re-verification cadence scheduler (Dec 6, 2026): the tick
   // itself is unconditional and cheap — maybeSeasonalRun returns
   // at once unless the owner enabled the seasonal cadence, today
