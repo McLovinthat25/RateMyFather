@@ -1,0 +1,107 @@
+-- Batch 5 Phase 2 trust/operations: STAGED schema (Dec 8, 2026).
+-- DO NOT MOVE INTO migrations/: server.js runs every migrations/*.sql
+-- on boot, so anything there alters production on the next deploy.
+-- Every statement below is commented out. Each block becomes a real
+-- migration only after: owner decision for that feature, a verified
+-- backup/restore path (docs/RUNBOOK.md O-3), a dry-run against a
+-- Neon branch, and post-E1 timing (E1 runs through Dec 17, 2026).
+-- All blocks are written idempotent (IF NOT EXISTS) for that day.
+
+-- T-1 verified priest replies: record the identity check behind a
+-- published response. No public "verified" label may render unless
+-- verification_method/verified_at/verified_by are all set AND the
+-- owner has approved the standard (lib/trust-operations.js
+-- canLabelReplyVerified). Official-domain claim stays staged.
+-- ALTER TABLE priest_responses ADD COLUMN IF NOT EXISTS verification_method text;
+-- ALTER TABLE priest_responses ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+-- ALTER TABLE priest_responses ADD COLUMN IF NOT EXISTS verified_by text;
+
+-- T-4 appeals: queue-only intake. An appeal row never publishes,
+-- un-holds, or re-rates anything; the owner decision is recorded
+-- here and applied through existing moderation routes only.
+-- CREATE TABLE IF NOT EXISTS appeals (
+--   id bigserial PRIMARY KEY,
+--   appeal_class text NOT NULL CHECK (appeal_class IN ('priest_or_parish','legal_notice')),
+--   priest_id bigint REFERENCES priests(id),
+--   correction_id bigint REFERENCES corrections(id),
+--   legal_notice_id bigint REFERENCES legal_notices(id),
+--   new_information text NOT NULL,
+--   contact text, -- owner-only, never published
+--   status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','upheld','changed')),
+--   created_at timestamptz NOT NULL DEFAULT now(),
+--   decided_at timestamptz
+-- );
+
+-- T-9 transparency archive: dated counts-only snapshots, same six
+-- counts /moderation computes live. No text columns by design, so
+-- held/allegation content and contact details cannot enter.
+-- CREATE TABLE IF NOT EXISTS transparency_snapshots (
+--   snapshot_date date PRIMARY KEY,
+--   reviews_published int NOT NULL CHECK (reviews_published >= 0),
+--   reviews_held int NOT NULL CHECK (reviews_held >= 0),
+--   reviews_rejected int NOT NULL CHECK (reviews_rejected >= 0),
+--   requests_received int NOT NULL CHECK (requests_received >= 0),
+--   requests_resolved int NOT NULL CHECK (requests_resolved >= 0),
+--   responses_published int NOT NULL CHECK (responses_published >= 0),
+--   created_at timestamptz NOT NULL DEFAULT now()
+-- );
+
+-- T-10 retention bookkeeping: one row per purge run (class, cutoff,
+-- count, actor) so deletions, once the owner sets periods, are
+-- auditable. The dry-run reporter is scripts/retention-dry-run.js.
+-- CREATE TABLE IF NOT EXISTS retention_runs (
+--   id bigserial PRIMARY KEY,
+--   data_class text NOT NULL,
+--   cutoff timestamptz NOT NULL,
+--   deleted_count int NOT NULL DEFAULT 0,
+--   dry_run boolean NOT NULL DEFAULT true,
+--   actor text NOT NULL,
+--   created_at timestamptz NOT NULL DEFAULT now()
+-- );
+
+-- O-6 field Core Web Vitals: daily aggregates only. No IP, no user
+-- agent, no per-visitor rows. Collection stays staged until the
+-- owner/privacy decision on consent basis is made; no tracker is
+-- added by Batch 5.
+-- CREATE TABLE IF NOT EXISTS vitals_daily (
+--   day date NOT NULL,
+--   template text NOT NULL CHECK (template IN ('home','browse','priest','games','place','other')),
+--   metric text NOT NULL CHECK (metric IN ('LCP','CLS','INP','TTFB')),
+--   samples int NOT NULL DEFAULT 0,
+--   p75 double precision,
+--   PRIMARY KEY (day, template, metric)
+-- );
+
+-- O-7 browse indexes: trigram support for normalized search.
+-- Requires EXPLAIN evidence on a branch copy first; CREATE INDEX
+-- CONCURRENTLY cannot run inside the boot migration pattern, so
+-- these need a deliberate maintenance step, not a boot migration.
+-- CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS priests_name_trgm_idx
+--   ON priests USING gin (lower(name) gin_trgm_ops);
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS priests_parish_trgm_idx
+--   ON priests USING gin (lower(parish) gin_trgm_ops);
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS priests_city_trgm_idx
+--   ON priests USING gin (lower(city) gin_trgm_ops);
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS priests_status_state_city_idx
+--   ON priests (status, state, city);
+
+-- O-8/T-3 second moderator + 2FA: individual accounts, TOTP secret
+-- stored hashed/encrypted per design in docs/RUNBOOK.md, recovery
+-- codes hashed, actor stamped on moderation_audit. Auth is NOT
+-- changed by Batch 5; this is staged design only.
+-- CREATE TABLE IF NOT EXISTS moderator_accounts (
+--   id bigserial PRIMARY KEY,
+--   label text NOT NULL UNIQUE,
+--   role text NOT NULL CHECK (role IN ('owner','moderator')),
+--   totp_secret_hash text,
+--   created_at timestamptz NOT NULL DEFAULT now(),
+--   disabled_at timestamptz
+-- );
+-- CREATE TABLE IF NOT EXISTS moderator_recovery_codes (
+--   id bigserial PRIMARY KEY,
+--   account_id bigint NOT NULL REFERENCES moderator_accounts(id),
+--   code_hash text NOT NULL,
+--   used_at timestamptz
+-- );
+-- ALTER TABLE moderation_audit ADD COLUMN IF NOT EXISTS actor_account_id bigint;

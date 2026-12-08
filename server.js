@@ -151,7 +151,12 @@ function makeRateLimiter({ windowMs, max, message }) {
 }
 // Global ceiling: 300 requests / 15 min / IP, reads included. Tight
 // per-endpoint limits below cover the public write endpoints.
-app.use(makeRateLimiter({ windowMs: 15 * 60 * 1000, max: 300 }));
+// /healthz is exempt (Batch 5, O-4) so an uptime monitor polling
+// frequently is never throttled; the handler itself is cheap and
+// its database ping is cached, so the exemption cannot be used to
+// amplify database load.
+const globalLimiter = makeRateLimiter({ windowMs: 15 * 60 * 1000, max: 300 });
+app.use((req, res, next) => (req.path === '/healthz' ? next() : globalLimiter(req, res, next)));
 // 5 submissions / hour / IP on each public write endpoint.
 const submitLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many submissions. Please try again later.' });
 // 30 chat messages / hour / IP.
@@ -5502,6 +5507,29 @@ app.get('/sitemap.xml', async (req, res) => {
     }
     res.type('application/xml').send(sitemapCache.xml);
   } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
+});
+// O-4 health endpoint (Batch 5, Dec 8, 2026): bare status only,
+// no version/counts/configuration. The database ping result is
+// cached for 30s so frequent monitoring cannot amplify Neon
+// wakeups; a failed ping reports degraded with 503 rather than
+// claiming health. Exempt from the global rate limiter (above).
+// Render's deploy health check is unchanged; uptime alerting on
+// this endpoint is an owner/account step (docs/RUNBOOK.md).
+let healthCache = { at: 0, ok: false };
+app.get('/healthz', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (Date.now() - healthCache.at > 30000) {
+    let ok = false;
+    try {
+      await Promise.race([
+        pool.query('SELECT 1'),
+        new Promise((_, reject) => setTimeout(() => reject(new Error('health ping timeout')), 2000)),
+      ]);
+      ok = true;
+    } catch (e) { ok = false; }
+    healthCache = { at: Date.now(), ok };
+  }
+  res.status(healthCache.ok ? 200 : 503).json({ status: healthCache.ok ? 'ok' : 'degraded' });
 });
 // R2-9 (Batch 1, Dec 8, 2026): RFC 9116 security contact. The
 // contact is the existing site mailbox (already sent as the

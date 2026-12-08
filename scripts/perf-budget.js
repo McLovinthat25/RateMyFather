@@ -1,0 +1,46 @@
+'use strict';
+// O-5 performance budgets (Batch 5, Dec 8, 2026). Offline only:
+// stats local public/ assets and gzips them in-process. No network,
+// no production fetch. Budgets are set from Batch 3 measured sizes
+// plus headroom; ratchet down only, raising one needs owner sign-off
+// recorded in docs/RUNBOOK.md. Homepage transfer estimate = gzip
+// (style.css + layout JS + trivia.js) + mural.avif + a documented
+// 12KB gzip HTML allowance (Batch 3 measured the real homepage at
+// 82,351 bytes total same-origin, implying roughly 4.4KB gzip HTML
+// at current asset sizes; 12KB keeps near-triple headroom while
+// holding the 100KB target).
+const fs = require('fs');
+const path = require('path');
+const zlib = require('zlib');
+const { evaluatePerfBudgets } = require('../lib/trust-operations');
+
+const PUB = path.join(__dirname, '..', 'public');
+const raw = (name) => fs.statSync(path.join(PUB, name)).size;
+const gz = (name) => zlib.gzipSync(fs.readFileSync(path.join(PUB, name))).length;
+const LAYOUT_JS = ['chat.js', 'places.js', 'saved.js', 'consent.js', 'suggest.js'];
+const HTML_ALLOWANCE_GZIP = 12 * 1024;
+
+const measurements = {
+  muralAvifBytes: raw('mural.avif'),
+  muralWebpBytes: raw('mural.webp'),
+  styleCssGzip: gz('style.css'),
+  layoutJsGzip: LAYOUT_JS.reduce((n, f) => n + gz(f), 0),
+  arcadeJsGzip: gz('arcade.js'),
+  homepageTransferEstimate:
+    gz('style.css') + LAYOUT_JS.reduce((n, f) => n + gz(f), 0)
+    + gz('trivia.js') + raw('mural.avif') + HTML_ALLOWANCE_GZIP,
+};
+const budgets = {
+  muralAvifBytes: 45 * 1024,
+  muralWebpBytes: 45 * 1024,
+  styleCssGzip: 22 * 1024,
+  layoutJsGzip: 14 * 1024,
+  arcadeJsGzip: 160 * 1024,
+  homepageTransferEstimate: 100 * 1024,
+};
+const { ok, results } = evaluatePerfBudgets(measurements, budgets);
+for (const r of results) {
+  console.log(`${r.ok ? 'ok' : 'OVER'} - ${r.name}: ${r.actual} bytes (budget ${r.limit})`);
+}
+if (!ok) { console.error('performance budget exceeded'); process.exit(1); }
+console.log('performance budgets: all within limits (offline estimate, no production fetch)');

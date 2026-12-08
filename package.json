@@ -14,7 +14,10 @@
   "scripts": {
     "seed": "node scripts/seed.js",
     "start": "node server.js",
-    "test": "node scripts/test-batch4-data-quality.js && node scripts/test-batch1-security.js && node scripts/test-batch2-seo-templates.js && node scripts/test-batch3-accessibility.js"
+    "perf:budget": "node scripts/perf-budget.js",
+    "scan:secrets": "node scripts/secret-scan.js",
+    "check:deps": "node scripts/dependency-check.js",
+    "test": "node scripts/test-batch5-trust-operations.js && node scripts/test-batch4-data-quality.js && node scripts/test-batch1-security.js && node scripts/test-batch2-seo-templates.js && node scripts/test-batch3-accessibility.js"
   },
   "version": "1.0.0"
 }
