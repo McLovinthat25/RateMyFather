@@ -13,11 +13,32 @@
 (function () {
   var KEY = 'rmf_consent';
   function stored() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
-  function save(v) { try { localStorage.setItem(KEY, v); } catch (e) {} }
+  function save(v) {
+    try { localStorage.setItem(KEY, v); } catch (e) {}
+    try { document.cookie = KEY + '=' + v + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
+  }
+  // Mirror a stored choice into the cookie the server reads, so an
+  // "Essential only" choice stops the analytics tag server-side too.
+  if (stored()) save(stored());
+  function loadGa() {
+    if (navigator.globalPrivacyControl) return;
+    if (document.querySelector('script[src*="googletagmanager.com/gtag/js"]')) return;
+    window.dataLayer = window.dataLayer || [];
+    if (typeof window.gtag !== 'function') {
+      window.gtag = function () { window.dataLayer.push(arguments); };
+      gtag('consent', 'default', { analytics_storage: 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' });
+    }
+    var sc = document.createElement('script');
+    sc.async = true;
+    sc.src = 'https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY';
+    document.head.appendChild(sc);
+    gtag('js', new Date());
+    gtag('config', 'G-40KVER82VY');
+  }
   function grant() {
     if (typeof gtag === 'function') gtag('consent', 'update', { analytics_storage: 'granted' });
   }
-  if (stored() === 'granted') grant();
+  if (stored() === 'granted' && !navigator.globalPrivacyControl) grant();
 
   var banner = document.getElementById('consent-banner');
   if (banner) {
@@ -32,7 +53,7 @@
       banner.hidden = true;
       if (open) open.focus();
     }
-    if (allow) allow.addEventListener('click', function () { save('granted'); grant(); closePanel(); });
+    if (allow) allow.addEventListener('click', function () { save('granted'); loadGa(); grant(); closePanel(); });
     if (essential) essential.addEventListener('click', function () { save('denied'); closePanel(); });
     if (open) open.addEventListener('click', function () {
       banner.hidden = false;

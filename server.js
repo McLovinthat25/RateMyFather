@@ -98,7 +98,7 @@ app.use((req, res, next) => {
   // includeSubDomains would break any http-only subdomain for a year
   // in browsers that saw it. Add it only after a DNS/subdomain
   // inventory; never add preload without a separate owner decision.
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   // R2-10 partial (Dec 8, 2026): cross-origin isolation headers. The
   // site has no window.opener flows (share uses navigator.share /
   // clipboard) and no cross-origin embeds of its own assets, so
@@ -122,7 +122,9 @@ app.use((req, res, next) => {
   if (!/\.(?:css|js|svg|png|jpg|webp|avif|ico|webmanifest)$/.test(req.path)) {
     res.setHeader('Cache-Control', 'private, no-cache');
   }
-  cspStore.run({ nonce, path: req.path }, next);
+  const gpc = req.headers['sec-gpc'] === '1';
+  const consentCookie = /(?:^|;\s*)rmf_consent=(denied|granted)(?:;|$)/.exec(req.headers.cookie || '');
+  cspStore.run({ nonce, path: req.path, gpc, consent: consentCookie ? consentCookie[1] : null }, next);
 });
 // Hand-rolled in-memory per-IP rate limiter (audit F-08, Iteration 1).
 // No new dependency. Single-instance caveat: state lives in this process
@@ -329,6 +331,22 @@ function assetUrl(name) {
   const h = ASSET_HASHES[name];
   return h ? `/${name}?v=${h}` : `/${name}`;
 }
+// Stylesheet mural URLs carry the same ?v= hash as every other asset
+// (P4-2): style.css is served through this route, which rewrites the
+// three mural references to their versioned forms. The stylesheet's
+// own ?v= hash is computed from the file on disk, unchanged.
+app.get('/style.css', (req, res) => {
+  try {
+    let css = fs.readFileSync(path.join(__dirname, 'public', 'style.css'), 'utf8');
+    for (const name of ['mural.avif', 'mural.webp', 'mural.jpg']) {
+      css = css.split(`/${name}`).join(assetUrl(name));
+    }
+    const q = req.query || {};
+    res.setHeader('Cache-Control', ASSET_HASHES['style.css'] && q.v === ASSET_HASHES['style.css']
+      ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+    res.type('text/css').send(css);
+  } catch (e) { res.status(404).type('text/plain').send('Not found'); }
+});
 app.use(express.static(path.join(__dirname, 'public'), {
   maxAge: '1d',
   setHeaders(res, filePath) {
@@ -908,7 +926,7 @@ const INTERNAL_SOURCE_MARKERS = [
 function publicSourceLabel(fact) {
   if (!fact || !fact.source_name) return null;
   let t = String(fact.source_name).replace(/https?:\/\/\S+/g, ' ').split('\n')[0].replace(/\s+/g, ' ').trim();
-  t = t.replace(/^\d+\)\s*/, '').replace(/[\s:;,\u2013-]+$/, '').trim();
+  t = t.replace(/^\d+\)\s*/, '').replace(/(\u2014|\u2013|-)\s*(\u2014|\u2013|-)\s*/g, '\u2014 ').replace(/[\s:;,\u2014\u2013-]+$/, '').trim();
   if (!t) return null;
   if (t.length > 140) {
     const cut = t.slice(0, 140);
@@ -975,8 +993,10 @@ function verificationHtml(p, facts) {
   const sourcesRow = sourceLines.length
     ? `<div><dt>${sourceLines.length === 1 ? 'Source' : 'Sources'}</dt><dd>${sourceLines.join('<br>')}</dd></div>`
     : '';
-  const vdate = (vs === 'verified') ? fmtVerifiedDate(p.verified_at) : '';
-  const dateRow = vdate ? `<div><dt>Verified on</dt><dd>${esc(vdate)}</dd></div>` : '';
+  const assignFact = ordered.find((f) => f.fact_type === 'assignment_current');
+  const vdate = (vs === 'verified') ? (fmtVerifiedDate(p.verified_at) || (assignFact ? fmtVerifiedDate(assignFact.source_date) : '')) : '';
+  const vsource = assignFact ? (publicSourceLabel(assignFact) || EVIDENCE_CLASS_LABELS[assignFact.evidence_class] || '') : '';
+  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</dd></div>` : '';
   const detailParts = ordered
     .map((f) => ({ label: FACT_TYPE_LABELS[f.fact_type] || 'Verification', claim: plainFactClaim(f) }))
     .filter((d) => d.claim)
@@ -989,7 +1009,7 @@ function verificationHtml(p, facts) {
   const statusRow = (ddText, withSources = true) => `<div><dt>Listing status</dt><dd>${ddText}${withSources ? details : ''}</dd></div>${withSources ? sourcesRow : ''}${dateRow}`;
   if (vs === 'verified' && isVerifiedCurrent(p)) {
     return {
-      badge: '<span class="badge badge-verified">Verified current assignment</span>',
+      badge: `<span class="badge badge-verified">Verified current assignment</span>${vdate ? ` <span class="small">Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</span>` : ''}`,
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
@@ -1003,12 +1023,12 @@ function verificationHtml(p, facts) {
     return { badge: '', fact: statusRow('This listing has been checked against a current source.') };
   }
   if (vs === 'verified_2017_only') {
-    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: statusRow('Retired in the 2017 directory. This has not been checked against a current source.') };
+    return { badge: '<span class="badge badge-historical">Unverified 2017 listing</span>', fact: statusRow('Retired in the 2017 directory. This has not been checked against a current source.') };
   }
   if (vs === 'unknown') {
-    return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: statusRow('We checked for a current assignment but could not confirm one. The assignment shown is from 2017.') };
+    return { badge: '<span class="badge badge-historical">Unverified 2017 listing</span>', fact: statusRow('We checked for a current assignment but could not confirm one. The assignment shown is from 2017.') };
   }
-  return { badge: '<span class="badge badge-historical">2017 directory listing</span>', fact: statusRow('This listing is from the 2017 Official Catholic Directory and has not been checked yet.', false) };
+  return { badge: '<span class="badge badge-historical">Unverified 2017 listing</span>', fact: statusRow('This listing is from the 2017 Official Catholic Directory and has not been checked yet.', false) };
 }
 // Structured-data safety (S-4, Batch 2). A 2017 listing is never a
 // current employer, address, or affiliation claim: worksFor appears
@@ -1100,7 +1120,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
-      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : ''}
+      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : (!p.user_added ? '<span class="badge badge-historical">Unverified 2017 listing</span>' : '')}
       ${avg == null ? '' : avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -1358,12 +1378,10 @@ function layout(title, body, extraHead = '', opts = {}) {
   <link rel="icon" href="${assetUrl('favicon.ico')}" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="${assetUrl('apple-touch-icon.png')}">
   <link rel="manifest" href="${assetUrl('site.webmanifest')}">${reqPath === '/' ? `
-  <link rel="preload" as="image" href="/mural.avif" type="image/avif" fetchpriority="high">` : ''}
+  <link rel="preload" as="image" href="${assetUrl('mural.avif')}" type="image/avif" fetchpriority="high">` : ''}
   <title>${esc(fullTitle)}</title>
   <link rel="stylesheet" href="${assetUrl('style.css')}">${extraHead}
-  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});</script>
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY"></script>
-  <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
+  ${(cspStore.getStore() || {}).gpc || (cspStore.getStore() || {}).consent === 'denied' ? '' : `<script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});(function(){try{if(localStorage.getItem('rmf_consent')==='denied'||navigator.globalPrivacyControl)return;}catch(e){}var sc=document.createElement('script');sc.async=true;sc.src='https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY';document.head.appendChild(sc);gtag('js',new Date());gtag('config','G-40KVER82VY');})();</script>`}</head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
@@ -1373,7 +1391,8 @@ function layout(title, body, extraHead = '', opts = {}) {
   <footer class="wrap site-footer">${glassStrip('gs-7')}
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
   <p class="footer-tagline small">Anonymous ratings.</p>
-  <nav class="footer-nav" aria-label="Site"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
+  <p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order.</p>
+  <nav class="footer-nav" aria-label="Site"><a href="/contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/accessibility">Accessibility</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
@@ -2165,22 +2184,37 @@ function dioceseName(code) { return DIOCESE_NAMES[code] || EPARCHY_NAMES[code] |
 // evidence supports a current claim; every other profile keeps
 // directory/2017 wording. A section code is labelled as a directory
 // listing so no visitor is told a section is a diocese.
-function dioceseFactHtml(p) {
+function servingDioceseName(p, facts) {
+  if (!p || p.user_added || !isVerifiedCurrent(p)) return null;
+  const list = (Array.isArray(facts) ? facts : []).filter((f) => f && f.status === 'current'
+    && (f.fact_type === 'assignment_current' || f.fact_type === 'affiliation'));
+  const names = Object.values(DIOCESE_NAMES).sort((a, b) => b.length - a.length);
+  for (const f of list) {
+    const hay = `${f.source_name || ''} ${f.claim || ''}`;
+    const m = hay.match(/(?:Archdiocese|Diocese) of ([A-Z][A-Za-z.\u2019' -]+?)(?=[,.;:)]|$|\s+-\s|\s+\u2014)/);
+    if (m) {
+      const found = names.find((n) => n.toLowerCase() === m[1].trim().toLowerCase());
+      if (found) return found;
+    }
+  }
+  return null;
+}
+function dioceseFactHtml(p, facts) {
   const code = p.diocese_code;
-  if (!code) return '';
-  const serving = !p.user_added && isVerifiedCurrent(p);
+  const rows = [];
+  const serving = servingDioceseName(p, facts);
+  if (serving) rows.push(`<div><dt>Serving diocese</dt><dd>${esc(serving)}</dd></div>`);
+  if (!code) return rows.join('');
   if (DIOCESE_NAMES[code]) {
-    return serving
-      ? `<div><dt>Serving diocese</dt><dd>${esc(DIOCESE_NAMES[code])} (${esc(code)}), verified current assignment</dd></div>`
-      : `<div><dt>Directory diocese</dt><dd>${esc(DIOCESE_NAMES[code])} (${esc(code)})${p.user_added ? ', user-added listing' : ', 2017 listing'}</dd></div>`;
+    rows.push(`<div><dt>2017 directory diocese</dt><dd>${esc(DIOCESE_NAMES[code])} (${esc(code)})${p.user_added ? ', user-added listing' : ''}</dd></div>`);
+  } else if (EPARCHY_NAMES[code]) {
+    rows.push(`<div><dt>2017 directory jurisdiction</dt><dd>${esc(EPARCHY_NAMES[code])} (${esc(code)})${p.user_added ? ', user-added listing' : ''}</dd></div>`);
+  } else if (SECTION_CODE_LABELS[code]) {
+    rows.push(`<div><dt>Directory listing</dt><dd>${esc(SECTION_CODE_LABELS[code])} (code ${esc(code)})</dd></div>`);
+  } else {
+    rows.push(`<div><dt>Directory code</dt><dd>${esc(code)}${p.user_added ? ' (user-added listing)' : ' (2017 listing)'}</dd></div>`);
   }
-  if (EPARCHY_NAMES[code]) {
-    return serving
-      ? `<div><dt>Serving jurisdiction</dt><dd>${esc(EPARCHY_NAMES[code])} (${esc(code)}), verified current assignment</dd></div>`
-      : `<div><dt>Directory jurisdiction</dt><dd>${esc(EPARCHY_NAMES[code])} (${esc(code)})${p.user_added ? ', user-added listing' : ', 2017 listing'}</dd></div>`;
-  }
-  if (SECTION_CODE_LABELS[code]) return `<div><dt>Directory listing</dt><dd>${esc(SECTION_CODE_LABELS[code])} (code ${esc(code)})</dd></div>`;
-  return `<div><dt>Directory code</dt><dd>${esc(code)}${p.user_added ? ' (user-added listing)' : ' (2017 listing)'}</dd></div>`;
+  return rows.join('');
 }
 
 // Full state names for the "Be the first to rate" section, which names the
@@ -3561,9 +3595,9 @@ app.get('/browse', async (req, res) => {
     if (winEnd < pageCount - 1) nums.push('<span class="pager-ellipsis" aria-hidden="true">&hellip;</span>');
     if (winEnd < pageCount) nums.push(`<a class="pager-num" href="${pageQs(pageCount)}">${pageCount}</a>`);
     pagerHtml = `<nav class="pager" aria-label="More priests">
-      ${pageNum > 1 ? `<a class="pager-btn" href="${pageQs(pageNum - 1)}">&larr; Previous</a>` : '<span class="pager-btn pager-disabled" aria-hidden="true">&larr; Previous</span>'}
+      ${pageNum > 1 ? `<a class="pager-btn" href="${pageQs(pageNum - 1)}">&larr; Previous</a>` : '<span class="pager-btn pager-disabled" aria-disabled="true">&larr; Previous</span>'}
       <span class="pager-pages">${nums.join('')}</span>
-      ${pageNum < pageCount ? `<a class="pager-btn" href="${pageQs(pageNum + 1)}">Next &rarr;</a>` : '<span class="pager-btn pager-disabled" aria-hidden="true">Next &rarr;</span>'}
+      ${pageNum < pageCount ? `<a class="pager-btn" href="${pageQs(pageNum + 1)}">Next &rarr;</a>` : '<span class="pager-btn pager-disabled" aria-disabled="true">Next &rarr;</span>'}
     </nav>`;
   }
   // The page lede: what this list is, in one line.
@@ -4013,6 +4047,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}"${val('attendance_duration') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'attendance_duration')}</p>
       <p><label for="f-mass_context">Mass context (optional):</label> <input id="f-mass_context" name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass" value="${esc(val('mass_context'))}"></p>
       <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
+      ${abuseReportHtml(false)}
       <div class="small"><p>Written review rules:</p><ul>
         <li>Keep it to your own experience and opinion.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
@@ -4129,7 +4164,7 @@ app.get('/priest/:id', async (req, res) => {
   // assignment(), worded exactly as before ("Listed at ..." is a historical
   // listing from the directory, not a claim about today).
   const factRows = [];
-  if (p.diocese_code) factRows.push(dioceseFactHtml(p));
+  factRows.push(dioceseFactHtml(p, verifFacts));
   if (p.ordination_year) factRows.push(`<div><dt>Ordination year</dt><dd>${esc(p.ordination_year)} (as listed)</dd></div>`);
   // No separate Source row for directory profiles: the listing-status
   // sentence and its deduped source list already say it (P1-8).
@@ -4456,7 +4491,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   if (status === 'approved') {
     res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -4481,6 +4516,7 @@ function reportFormHtml(values = {}, errors = []) {
   const v = (k) => esc(values[k] == null ? '' : String(values[k]));
   return `<h1>Report a review</h1>
   <p>Reporting only flags the review for the moderation queue. It does not remove anything by itself.</p>
+  ${abuseReportHtml(false)}
   <form action="/report" method="post">${formGuardFields()}
     ${formErrorsHtml(errors)}
     <input type="hidden" name="review_id" value="${v('review_id')}">
@@ -4520,7 +4556,8 @@ function scheduleReportFormHtml(ent, values = {}, errors = []) {
 function legalFormHtml(values = {}, errors = []) {
   const v = (k) => esc(values[k] == null ? '' : String(values[k]));
   return `<h1>Legal notices</h1>
-  <p>Use this form to submit a legal notice. Notices go to the moderation queue. No personal email is published on this site.</p>
+  ${statusLineHtml()}
+  <p>Use this form, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with "Legal" in the subject line. Notices go to the moderation queue. We acknowledge them within 2 business days and decide them within 10 days.</p>
   <form action="/legal" method="post">${formGuardFields()}
     ${formErrorsHtml(errors)}
     <p><label for="f-details">Notice (required):</label><br><textarea id="f-details" name="details" rows="6" maxlength="5000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
@@ -4621,7 +4658,21 @@ app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) 
 });
 
 // ---------- informational pages ----------
-function infoPage(title, inner, opts = {}) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${inner}</div>`, '', opts); }
+
+// Phase 3 trust copy (Dec 8, 2026): exact copy blocks A and F from the
+// brief, shared so every surface says the same words.
+const CONTACT_EMAIL = 'ratemyfather@gmail.com';
+function statusLineHtml() {
+  return `<p class="small">Last updated: December 8, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
+}
+function abuseReportHtml(heading) {
+  const title = heading
+    ? '<h2>To report abuse</h2>'
+    : '<p><strong>To report abuse</strong></p>';
+  return `${title}
+  <p>RateMyFather cannot investigate abuse, and a review is not a report. If anyone is in immediate danger, call 911. To report suspected abuse of a child, contact local law enforcement or your state's child protective services. The Childhelp National Child Abuse Hotline takes calls and texts at 1-800-422-4453. Each diocese also has a victim assistance coordinator, listed by the United States Conference of Catholic Bishops at <a href="https://www.usccb.org/offices/child-and-youth-protection/victim-assistance">https://www.usccb.org/offices/child-and-youth-protection/victim-assistance</a>. A review that makes an allegation is held for moderation and is not a way to report it.</p>`;
+}
+function infoPage(title, inner, opts = {}) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${opts.statusLine ? statusLineHtml() : ''}${inner}</div>`, '', opts); }
 // ---------- place & diocese landing pages (audit items 10, 11) ----------
 // Path-based landing pages exist only where the directory has real
 // content: a city page needs at least CITY_PAGE_MIN listed priests
@@ -5214,7 +5265,7 @@ app.get('/place/:state/:city', async (req, res) => {
   res.send(page(`Priests in ${city}, ${state}`, `
     ${breadcrumbsHtml(cityCrumbs)}
     <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
-    <p class="lede">${match.n} priests are listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
+    <p class="lede">${match.n} ${match.n === 1 ? 'priest is' : 'priests are'} listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     ${dioLinks ? `<p class="small">Dioceses and jurisdictions: ${dioLinks}</p>` : ''}
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p>
     <p class="small">Know ${esc(city)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: cityLandingPath(state, city), medium: 'place', text: `Catholic priests in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${city}, ${state}` })}</p></div>
@@ -5224,7 +5275,7 @@ app.get('/place/:state/:city', async (req, res) => {
   `, '', {
     canonical: cityLandingPath(state, city),
     jsonLd: cityLd,
-    description: metaDescription(`${match.n} Catholic priests listed in ${city}, ${state} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${match.n} Catholic ${match.n === 1 ? 'priest' : 'priests'} listed in ${city}, ${state} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
   }));
 });
 app.get('/diocese/:code', async (req, res) => {
@@ -5297,7 +5348,7 @@ app.get('/diocese/:code', async (req, res) => {
   res.send(page(`${kindLabel} priests`, `
     ${breadcrumbsHtml(dioceseCrumbs)}
     <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
-    <p class="lede">${count} priests are listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.${scheduleSentence}</p>
+    <p class="lede">${count} ${count === 1 ? 'priest is' : 'priests are'} listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.${scheduleSentence}</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p>
     <p class="small">Know this diocese? Share its page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: dioceseLandingPath(code), medium: 'diocese', text: `Priests of the ${kindLabel} — ratings and reviews from the pews on RateMyFather`, title: `${kindLabel} priests` })}</p></div>
     ${topHtml}
@@ -5311,10 +5362,7 @@ app.get('/diocese/:code', async (req, res) => {
     // E1 (to Dec 17, 2026): the Erie diocese page keeps its exact
     // pre-Batch-2 meta description; every other diocese uses the
     // capped builder. URL, canonical, and title are unchanged.
-    preserveDescription: code === 'E',
-    description: code === 'E'
-      ? `${count} Catholic priests listed under the ${kindLabel} on RateMyFather, with ratings and reviews from the pews where they exist. ${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`
-      : metaDescription(`${count} Catholic priests listed under the ${kindLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${count} Catholic ${count === 1 ? 'priest' : 'priests'} listed under the ${kindLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
   }));
 });
 app.get('/state/:state', async (req, res) => {
@@ -5363,7 +5411,7 @@ app.get('/state/:state', async (req, res) => {
   res.send(page(`Priests in ${name}`, `
     ${breadcrumbsHtml(stateCrumbs)}
     <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(name)}</h1>
-    <p class="lede">${count} priests are listed in ${esc(name)} across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
+    <p class="lede">${count} ${count === 1 ? 'priest is' : 'priests are'} listed in ${esc(name)} across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}">Browse ${esc(name)} priests</a></p>
     <p class="small">Know ${esc(name)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: stateLandingPath(state), medium: 'state', text: `Catholic priests in ${name} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${name}` })}</p></div>
     ${topHtml}
@@ -5372,7 +5420,7 @@ app.get('/state/:state', async (req, res) => {
   `, '', {
     canonical: stateLandingPath(state),
     jsonLd: stateLd,
-    description: metaDescription(`${count} Catholic priests listed in ${name} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${count} Catholic ${count === 1 ? 'priest' : 'priests'} listed in ${name} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
   }));
 });
 app.get('/parish/:state/:city/:parish', async (req, res) => {
@@ -5430,7 +5478,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     const avg = overallAvg(q);
     const tag = isVerifiedCurrent(q)
       ? '<span class="badge badge-verified">Verified current assignment</span>'
-      : '<span class="badge badge-historical">2017 directory listing</span>';
+      : '<span class="badge badge-historical">Unverified 2017 listing</span>';
     return `<li class="parish-priest"><a href="/priest/${q.id}">${esc(q.name)}</a> ${tag} ${avg != null ? `<span class="scores">Overall ${avg.toFixed(1)} of 5 &middot; ${q.n} review${q.n === 1 ? '' : 's'}</span>` : `<span class="unrated">${UNRATED_LABEL}</span>`} <a class="btn btn--ghost btn--sm" href="/priest/${q.id}/review">${REVIEW_CTA_LABEL}</a></li>`;
   }).join('');
   const stateCount = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n;
@@ -5456,7 +5504,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
   res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
     <div class="section-head"><p class="eyebrow">Parish directory</p><h1>${esc(parish)}</h1>
-    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? 'No priests are currently listed at this parish.' : `${info.n} priests are listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.`}</p>
+    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? 'No priests are currently listed at this parish.' : `${info.n} ${info.n === 1 ? 'priest is' : 'priests are'} listed at this parish: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}. The rest are 2017 directory listings, labelled as such below.`}</p>
     <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: parishLandingPath(state, city, parish), medium: 'parish', text: `The priests of ${parishInLabel} — ratings and reviews from the pews on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
@@ -5467,7 +5515,7 @@ app.get('/parish/:state/:city/:parish', async (req, res) => {
     canonical: parishLandingPath(state, city, parish),
     jsonLd: parishLd,
     noindex: info.indexable ? undefined : true,
-    description: metaDescription(`${info.n} Catholic priests listed at ${parishInLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${info.rated} rated, ${info.vc} with a verified current assignment.`]),
+    description: metaDescription(`${info.n} Catholic ${info.n === 1 ? 'priest' : 'priests'} listed at ${parishInLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${info.rated} rated, ${info.vc} with a verified current assignment.`]),
   }));
 });
 
@@ -5576,6 +5624,34 @@ function aboutBucketRows(r) {
     { key: 'unchecked_not_browse', label: 'Not checked yet, outside browse', count: n(r.bucket_unchecked_not_browse), definition: 'Not in the browse directory and not yet checked.' },
   ];
 }
+
+app.get('/contact', (req, res) => res.send(infoPage('Contact', `
+  <p>RateMyFather is an independent website run by a private operator. Email is the only contact route, and a person reads every message.</p>
+  <p>Email: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  <p>Put one of these words in the subject line so your message reaches the right queue:</p>
+  <ul>
+    <li>Correction: a listing is wrong or out of date. The correction form on each profile is faster.</li>
+    <li>Legal: a legal notice, a reply to a review or a removal request. You can also use the <a href="/legal">Legal notices</a> form.</li>
+    <li>Privacy: a request about your personal information.</li>
+    <li>Security: a vulnerability report. See <a href="/.well-known/security.txt">/.well-known/security.txt</a>.</li>
+    <li>Accessibility: a problem using the site.</li>
+  </ul>
+  <h2>Response times</h2>
+  <p>We acknowledge legal notices, replies and removal requests within 2 business days and decide them within 10 days. We review reports on reviews within 3 days and corrections within 7 days. We answer privacy requests within 30 days.</p>
+  <h2>What we cannot do</h2>
+  <p>We do not pass messages to priests or parishes, and we cannot give pastoral, legal or medical advice.</p>
+  ${abuseReportHtml(false)}`, { canonical: '/contact', statusLine: true, description: 'Contact RateMyFather by email for corrections, legal notices, privacy, security and accessibility.' })));
+app.get('/accessibility', (req, res) => res.send(infoPage('Accessibility', `
+  <p>RateMyFather aims to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at level AA.</p>
+  <h2>How we check</h2>
+  <p>The site was last tested with automated accessibility checks on December 8, 2026. Keyboard use of the search, the review form, the chat and the privacy panel is tested by hand.</p>
+  <h2>Known gaps</h2>
+  <ul>
+    <li>The site has not yet had a full test by a person using a screen reader.</li>
+    <li>The games on the Games page need a keyboard or a pointer and have not been tested with assistive technology.</li>
+  </ul>
+  <h2>Tell us about a problem</h2>
+  <p>Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with "Accessibility" in the subject line. Tell us the page and what happened. We answer within 7 days.</p>`, { canonical: '/accessibility', statusLine: true, description: 'Accessibility statement for RateMyFather: WCAG 2.2 AA aim, how the site is checked, known gaps, and how to report a problem.' })));
 app.get('/about', async (req, res) => {
   // The verification statistics are computed from the database at
   // render time, with the definitions the page itself states, so the
@@ -5594,7 +5670,7 @@ app.get('/about', async (req, res) => {
       COUNT(*) FILTER (WHERE ${checkedSql} AND NOT COALESCE(vf_assignment_current, false) AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
       COUNT(*) FILTER (WHERE ${checkedSql} AND NOT COALESCE(vf_assignment_current, false) AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
-      COUNT(*) FILTER (WHERE NOT ${checkedSql} AND NOT ${ACTIVE_WHERE})::int AS bucket_unchecked_not_browse,
+      COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
       (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count
       FROM priests WHERE status='approved'`)).rows[0];
@@ -5604,16 +5680,17 @@ app.get('/about', async (req, res) => {
     statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
-      + `<tr data-bucket="total" data-count="${r.total}"><th scope="row">Total records</th><td>${fmt(r.total)}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
+      + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
   } catch (e) { console.error('about stats failed', e.message); }
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
     <p class="eyebrow">About RateMyFather</p>
     <h1>About</h1>
+    ${statusLineHtml()}
     <p class="lede">Anonymous ratings of pace of Mass, homily, and likability.</p>
   </div>
   <section class="about-section"><h2>What this is</h2>
-  <p>RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Every priest is rated on three things: pace of Mass (how quickly Mass moves), the homily, and likability. The idea is simple. If you are new to a town, travelling, or looking for a parish that fits you better, you can see what other people in the pews actually thought, and find a priest and a parish that suit you.</p></section>
+  <p>RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Every priest is rated on three things: pace of Mass (how quickly Mass moves), the homily, and likability. The idea is simple. If you are new to a town, travelling, or looking for a parish that fits you better, you can see what other people in the pews actually thought, and find a priest and a parish that suit you.</p><p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section band"><h2>How the ratings work</h2>
   <p>Reviews are anonymous. No name or email is collected, and every rating is 1 to 5 on pace of Mass, homily, and likability only. Pace of Mass measures speed alone, not quality: a slow Mass is not a bad Mass. Every average is shown with its review count, so you can see how many people stand behind a score.</p>
@@ -5695,7 +5772,13 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>The owner may approve, hold, reject, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to stay published.</p>
   <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the correction form on a priest's profile to request a correction, a right of reply, or a removal. The Legal notices link is in the footer of every page; the correction form is on the priest's profile.</p>
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
-  <p>This site does not claim that the site or its owner is immune from suit.</p>`, { canonical: '/terms', description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
+  <p>This site does not claim that the site or its owner is immune from suit.</p>
+  <h2>Who operates this site</h2>
+  <p>RateMyFather is an independent website run by a private operator. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  <h2>Governing law</h2>
+  <p>These terms are governed by the laws of the State of New York, without regard to its conflict of law rules.</p>
+  <h2>Changes to these terms</h2>
+  <p>We may update these terms. The date at the top of this page shows the latest change.</p>`, { canonical: '/terms', statusLine: true, description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points, how many questions you answered correctly, and how long the round took. No account, no email.</li>
@@ -5706,17 +5789,35 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
   <li><strong>Search misses:</strong> when a directory search returns no results, the search text is stored on its own, with no source token and nothing that identifies the searcher, so the owner can see which priests, parishes, or places people looked for and did not find.</li>
   <li><strong>Directory chat:</strong> questions you type into the directory chat assistant are processed to answer them and are not stored. The abuse-prevention token above is used only to enforce the chat's hourly rate limit.</li>
-  <li><strong>How long things are kept:</strong> reviews are kept for as long as they are published. Moderation submissions (reports, corrections, replies, removal requests, and legal notices) and search-miss terms are kept in the owner's records until the owner deletes them; there is no automatic expiry. Game and trivia scores are kept as the leaderboards' history. Failed owner sign-in attempts are recorded in the server's logs with a hash of the IP address, never the raw address, to slow guessing.</li>
+  <li><strong>How long things are kept:</strong> see "How long data is kept" below. Failed owner sign-in attempts are recorded in the server's logs with a hash of the IP address, never the raw address, to slow guessing.</li>
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
-  <li><strong>Visit statistics:</strong> aggregate counts of page views via Google Analytics 4. Analytics cookies stay off unless you allow them through the Privacy &amp; cookies control in the site footer, and no analytics cookie is set when you simply arrive at the site. The analytics script itself loads on each page, and until you allow it, Google receives only the limited, cookie-less measurement pings that Consent Mode permits (which include your IP address and browser details, as any web request does); it is not given your name or email, and the counts are used only to see which pages are visited.</li></ul>
+  <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4 in cookieless mode. No analytics cookie is set unless you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Before you make a choice, Google receives cookieless measurement pings, which include your IP address and browser details, as any web request does.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
-  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>`, { canonical: '/privacy', description: 'Privacy Policy for RateMyFather: what is collected (very little), the abuse-prevention review token, analytics consent, and how to request removal.' })));
+  <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>
+  <h2>Children</h2>
+  <p>RateMyFather is not directed to children under 13, and we do not knowingly collect personal information from them. Only people aged 18 or older may submit a review. If you believe a child has sent us personal information, email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will delete it.</p>
+  <h2>How long data is kept</h2>
+  <ul>
+    <li>Published reviews, and the abuse-prevention hash stored with each one: for as long as the review is published. Both are deleted when the review is deleted.</li>
+    <li>Contact details you give in a report or a correction: deleted 12 months after the request is resolved.</li>
+    <li>Legal notices and removal requests: deleted 3 years after the request is resolved.</li>
+    <li>Search terms that returned no result: deleted after 90 days.</li>
+    <li>Game and trivia scores and display names: deleted after 12 months.</li>
+    <li>The log of refused review submissions: deleted after 12 months.</li>
+    <li>Server logs: deleted after 30 days.</li>
+  </ul>
+  <p>A scheduled job deletes these records every day.</p>
+  <h2>Your privacy rights</h2>
+  <p>You can ask what personal information we hold about you, ask for a copy, ask us to correct it or ask us to delete it. Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with "Privacy" in the subject line. We answer within 30 days, and we may need to confirm that the request comes from you. Reviews are anonymous, so to find a review you wrote we need the priest's name and the approximate date. We do not sell personal information or share it for advertising. Making a request never changes how you can use the site.</p>
+  <h2>If you are a listed priest</h2>
+  <p>Profiles come from a published 2017 directory and from public diocesan assignment lists. If you are listed, you can ask us to correct your listing, publish your reply to a review or remove your profile. Use the correction form on your profile, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> from a parish or diocesan address. We acknowledge these requests within 2 business days and decide them within 10 days.</p>`, { canonical: '/privacy', statusLine: true, description: 'Privacy Policy for RateMyFather: what is collected (very little), the abuse-prevention review token, analytics consent, and how to request removal.' })));
 app.get('/moderation', async (req, res) => {
   // Public transparency counts (audit item 14): moderation work only —
   // reviews and requests — never directory size. Computed live so they
   // cannot drift; on failure the page renders without them.
   let countsHtml = '';
+  var responseTimesHtml = '';
   try {
     const r = (await pool.query(`SELECT
       (SELECT COUNT(*) FROM reviews WHERE status='approved')::int AS published,
@@ -5725,6 +5826,21 @@ app.get('/moderation', async (req, res) => {
       (SELECT COUNT(*) FROM corrections)::int AS corr_received,
       (SELECT COUNT(*) FROM corrections WHERE status='resolved')::int AS corr_resolved,
       (SELECT COUNT(*) FROM priest_responses)::int AS responses`)).rows[0];
+    const med = (await pool.query(`SELECT
+      (SELECT COUNT(*)::int FROM reports rp JOIN moderation_audit a ON a.action='report_resolved' AND a.target_id=rp.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS report_n,
+      (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.created_at - rp.created_at))/86400) FROM reports rp JOIN moderation_audit a ON a.action='report_resolved' AND a.target_id=rp.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS report_med,
+      (SELECT COUNT(*)::int FROM corrections c JOIN moderation_audit a ON a.action='correction_resolved' AND a.target_id=c.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS corr_n,
+      (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.created_at - c.created_at))/86400) FROM corrections c JOIN moderation_audit a ON a.action='correction_resolved' AND a.target_id=c.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS corr_med,
+      (SELECT COUNT(*)::int FROM legal_notices l JOIN moderation_audit a ON a.action='legal_resolved' AND a.target_id=l.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS legal_n,
+      (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.created_at - l.created_at))/86400) FROM legal_notices l JOIN moderation_audit a ON a.action='legal_resolved' AND a.target_id=l.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS legal_med`)).rows[0];
+    const medCell = (n, v) => (Number(n) < 5 || v == null) ? 'Fewer than 5 requests' : `${Number(v).toFixed(1)} days`;
+    responseTimesHtml = `<h2>Response times</h2>
+  <table><thead><tr><th scope="col">Request</th><th scope="col">Target</th><th scope="col">Median over the last 90 days</th></tr></thead><tbody>
+  <tr><th scope="row">Report on a review</th><td>3 days</td><td>${medCell(med.report_n, med.report_med)}</td></tr>
+  <tr><th scope="row">Correction request</th><td>7 days</td><td>${medCell(med.corr_n, med.corr_med)}</td></tr>
+  <tr><th scope="row">Legal notice, reply or removal request</th><td>acknowledged in 2 business days, decided in 10 days</td><td>${medCell(med.legal_n, med.legal_med)}</td></tr>
+  <tr><th scope="row">Privacy request</th><td>30 days</td><td>Fewer than 5 requests</td></tr>
+  </tbody></table>`;
     countsHtml = `<h2>Moderation counts</h2>
   <p>Computed from the moderation records each time this page loads (today: ${new Date().toISOString().slice(0, 10)}):</p>
   <ul>
@@ -5739,7 +5855,31 @@ app.get('/moderation', async (req, res) => {
   res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
   <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations are force-held with an abuse flag and never auto-approved. Reviews with private contact details are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted through moderation.</p>
-  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>${countsHtml}`, { canonical: '/moderation', description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
+  <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>
+  <h2>Prohibited content</h2>
+  <p>A review is refused, held or removed if it contains any of these:</p>
+  <ul>
+    <li>An allegation of a crime, abuse or misconduct. See "To report abuse" on this page.</li>
+    <li>A statement presented as fact that cannot be checked, about any identifiable person.</li>
+    <li>Personal information: a home address, phone number, email address, photo or vehicle detail, or the name of a parishioner, staff member or child.</li>
+    <li>Threats, harassment, slurs, hate speech, sexual content or bad language.</li>
+    <li>Comments on a person's appearance, accent, ethnicity, age, health or disability.</li>
+    <li>A review by the priest himself, or by someone who has not attended a Mass he celebrated.</li>
+    <li>Advertising, links or copied text.</li>
+    <li>A second review of the same priest by the same person.</li>
+  </ul>
+  <h2>How requests are handled</h2>
+  <p>Reports, corrections, replies, removal requests and legal notices go to one moderation queue, and a person reads each one. Public buttons only flag an item. They never approve, reject or delete anything. If you give a contact address, you get an answer by email.</p>
+  ${responseTimesHtml || '<h2>Response times</h2><p>Report on a review: 3 days. Correction request: 7 days. Legal notice, reply or removal request: acknowledged in 2 business days, decided in 10 days. Privacy request: 30 days.</p>'}
+  <h2>Verifying a priest or parish</h2>
+  <p>To correct a listing, reply to a review or ask for removal as a listed priest or as parish staff, write from an email address on the official domain of the parish or diocese. If you do not have one, we confirm through the contact address published on the parish or diocese website. Do not send identity documents.</p>
+  <h2>Published replies</h2>
+  <p>A listed priest, or his parish office, may send one reply to each review. After the sender is verified, the reply is published under the review and labelled as a response from the priest or the parish. Replies follow the same content rules as reviews.</p>
+  <h2>Status of listed priests</h2>
+  <p>A priest who has retired keeps his profile, labelled "Retired", and his reviews stay. A priest who has died keeps his profile, labelled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
+  <h2>Appeals</h2>
+  <p>If your review was refused or removed, or your request was declined, you can appeal once within 30 days. Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with 'Appeal' in the subject line. The decision is reviewed again and you get an answer within 10 days.</p>
+  ${abuseReportHtml(true)}${countsHtml}`, { canonical: '/moderation', statusLine: true, description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
 });
 
 // ---------- chatbot: site data only, aggregated approved scores with counts ----------
@@ -6609,7 +6749,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
             else if (historical) text = `${first.name} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
             else text = `${first.name} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
           } else {
-            text = `${rows.length} priests are listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : dioceseHit ? ` in ${dioceseChatLabel(dioceseHit)}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
+            text = `${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : dioceseHit ? ` in ${dioceseChatLabel(dioceseHit)}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
           }
           return res.json({ text, cards });
         }
@@ -7869,7 +8009,7 @@ app.post('/owner/priest-verify/:id', ownerCsrf, requireOwner, async (req, res) =
   res.redirect('/owner');
 });
 app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
-  await pool.query(`UPDATE reports SET status='resolved' WHERE id=$1`, [req.params.id]);
+  await pool.query(`UPDATE reports SET status='resolved', resolved_at=NOW() WHERE id=$1`, [req.params.id]);
   await audit('report_resolved', 'report', Number(req.params.id), 'owner');
   res.redirect('/owner');
 });
@@ -7940,7 +8080,7 @@ app.post('/owner/reverify/new-cycle', ownerCsrf, requireOwner, async (req, res) 
   res.redirect('/owner');
 });
 app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
-  await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [req.params.id]);
+  await pool.query(`UPDATE corrections SET status='resolved', resolved_at=NOW() WHERE id=$1`, [req.params.id]);
   await audit('correction_resolved', 'correction', Number(req.params.id), 'owner');
   res.redirect('/owner');
 });
@@ -7974,13 +8114,13 @@ app.post('/owner/correction-publish-response/:id', ownerCsrf, requireOwner, asyn
   const c = (await pool.query(`SELECT * FROM corrections WHERE id=$1`, [req.params.id])).rows[0];
   if (c && c.type === 'reply' && c.status !== 'resolved') {
     await pool.query(`INSERT INTO priest_responses (priest_id, body, correction_id) VALUES ($1,$2,$3)`, [c.priest_id, c.details, c.id]);
-    await pool.query(`UPDATE corrections SET status='resolved' WHERE id=$1`, [c.id]);
+    await pool.query(`UPDATE corrections SET status='resolved', resolved_at=NOW() WHERE id=$1`, [c.id]);
     await audit('correction_response_published', 'correction', c.id, 'owner');
   }
   res.redirect('/owner');
 });
 app.post('/owner/legal-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {
-  await pool.query(`UPDATE legal_notices SET status='resolved' WHERE id=$1`, [req.params.id]);
+  await pool.query(`UPDATE legal_notices SET status='resolved', resolved_at=NOW() WHERE id=$1`, [req.params.id]);
   await audit('legal_resolved', 'legal_notice', Number(req.params.id), 'owner');
   res.redirect('/owner');
 });
@@ -8029,6 +8169,31 @@ async function boot() {
       }
     }
   }
+
+  // Retention job (Phase 3 T-10, Dec 8, 2026): daily deletion of
+  // records past the K-11 periods published on /privacy. Each run is
+  // logged to retention_runs and the console with per-class counts.
+  async function runRetention() {
+    const counts = {};
+    const del = async (key, sql) => {
+      try { counts[key] = (await pool.query(sql)).rowCount; }
+      catch (e) { counts[key] = `error: ${e.message}`; }
+    };
+    await del('correction_contacts_cleared', `UPDATE corrections SET contact=NULL WHERE status='resolved' AND resolved_at < NOW() - INTERVAL '12 months' AND contact IS NOT NULL`);
+    await del('legal_notices_deleted', `DELETE FROM legal_notices WHERE status='resolved' AND resolved_at < NOW() - INTERVAL '3 years'`);
+    await del('removal_requests_deleted', `DELETE FROM corrections WHERE type='removal' AND status='resolved' AND resolved_at < NOW() - INTERVAL '3 years'`);
+    await del('search_misses_deleted', `DELETE FROM search_misses WHERE created_at < NOW() - INTERVAL '90 days'`);
+    await del('trivia_scores_deleted', `DELETE FROM trivia_daily_scores WHERE created_at < NOW() - INTERVAL '12 months'`);
+    await del('parish_scores_deleted', `DELETE FROM parish_scores WHERE updated_at < NOW() - INTERVAL '12 months'`);
+    await del('refused_log_deleted', `DELETE FROM moderation_audit WHERE action IN ('review_refused','review_validation_failed') AND created_at < NOW() - INTERVAL '12 months'`);
+    try {
+      await pool.query(`INSERT INTO retention_runs (summary) VALUES ($1)`, [JSON.stringify(counts)]);
+    } catch (e) { console.error('retention log failed', e.message); }
+    console.log('retention run', new Date().toISOString(), JSON.stringify(counts));
+    return counts;
+  }
+  setTimeout(() => runRetention().catch((e) => console.error('retention failed', e.message)), 60 * 1000);
+  setInterval(() => runRetention().catch((e) => console.error('retention failed', e.message)), 24 * 60 * 60 * 1000);
   // Auto-verification scheduler (Dec 6, 2026): only when the
   // AUTO_VERIFY env flag enables it ('on' = apply verified changes,
   // 'research' = findings only). First pass ~3 minutes after boot,

@@ -24,7 +24,7 @@ function ratio(a, b) {
 const LIGHT = {
   bg: '#faf6ec', surface: '#fffdf7', surfaceAlt: '#f1e8d8', text: '#2a211a',
   dim: '#6e5d4b', accent: '#6e1a26', accentSoft: '#f5e6e2', accentHover: '#521219',
-  gold: '#b28a2e', goldInk: '#8a6a1f', green: '#2e5e4e', red: '#b8452a',
+  gold: '#b28a2e', goldInk: '#7a5c18', green: '#2e5e4e', red: '#b8452a',
   onAccent: '#ffffff', borderStrong: '#8a7a5c', glassLead: '#33261a',
 };
 const DARK = {
