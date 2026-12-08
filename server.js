@@ -7,6 +7,7 @@
 // Directory profiles can NEVER be deleted: delete routes refuse user_added=false rows.
 
 const express = require('express');
+const dns = require('dns');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -152,14 +153,45 @@ function makeRateLimiter({ windowMs, max, message }) {
     next();
   };
 }
-// Global ceiling: 300 requests / 15 min / IP, reads included. Tight
-// per-endpoint limits below cover the public write endpoints.
+// Global ceiling (Round 3 A1): 120 HTML/API requests / min / IP.
+// Tight per-endpoint limits below cover the public write endpoints.
 // /healthz is exempt (Batch 5, O-4) so an uptime monitor polling
 // frequently is never throttled; the handler itself is cheap and
 // its database ping is cached, so the exemption cannot be used to
 // amplify database load.
-const globalLimiter = makeRateLimiter({ windowMs: 15 * 60 * 1000, max: 300 });
-app.use((req, res, next) => (req.path === '/healthz' ? next() : globalLimiter(req, res, next)));
+const globalLimiter = makeRateLimiter({ windowMs: 60 * 1000, max: 120 });
+// Round 3 A1: static assets, robots.txt, favicon and every sitemap are
+// exempt; only HTML/API routes are limited (120/min/IP, <=60s penalty).
+// Verified search crawlers are never limited: a crawler user-agent is
+// confirmed by reverse DNS (hostname must end in the crawler's domain)
+// and cached per IP for a day; unverified claims get the normal limit.
+const RATE_EXEMPT_RE = /\.(?:css|js|mjs|svg|png|jpg|jpeg|gif|webp|avif|ico|woff|woff2|ttf|otf|webmanifest|xml)$/i;
+const CRAWLER_DOMAINS = [
+  [/googlebot|google-inspectiontool|adsbot-google/i, ['.googlebot.com', '.google.com']],
+  [/bingbot|adidxbot|bingpreview/i, ['.search.msn.com']],
+  [/duckduckbot/i, ['.duckduckgo.com']],
+  [/yandexbot/i, ['.yandex.ru', '.yandex.net', '.yandex.com']],
+  [/baiduspider/i, ['.baidu.com', '.baidu.jp']],
+  [/applebot/i, ['.applebot.apple.com']],
+];
+const crawlerCache = new Map(); // ip -> { ok, at }
+function isVerifiedCrawler(req, cb) {
+  const ua = String(req.headers['user-agent'] || '');
+  const hit = CRAWLER_DOMAINS.find(([re]) => re.test(ua));
+  if (!hit) return cb(false);
+  const ip = realClientIp(req);
+  const cached = crawlerCache.get(ip);
+  if (cached && Date.now() - cached.at < 24 * 3600 * 1000) return cb(cached.ok);
+  dns.reverse(ip, (err, hosts) => {
+    const ok = !err && (hosts || []).some((h) => hit[1].some((d) => h.toLowerCase().endsWith(d)));
+    crawlerCache.set(ip, { ok, at: Date.now() });
+    cb(ok);
+  });
+}
+app.use((req, res, next) => {
+  if (req.path === '/healthz' || req.path === '/robots.txt' || RATE_EXEMPT_RE.test(req.path)) return next();
+  isVerifiedCrawler(req, (ok) => (ok ? next() : globalLimiter(req, res, next)));
+});
 // 5 submissions / hour / IP on each public write endpoint.
 const submitLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many submissions. Please try again later.' });
 // 30 chat messages / hour / IP.
@@ -741,9 +773,34 @@ function listingKindSql(col) {
 // the legacy test alone decides, exactly as before migration 016.
 // Every surface that says "currently" or "verified current
 // assignment" must go through this.
-function isVerifiedCurrent(p) {
-  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p)) && p.vf_assignment_current !== false;
+// Round 3 A2: "Verified current assignment" only on evidence dated
+// within the last 12 months. vf_source_date (migration 023) is the
+// source date of the current assignment_current fact. Stale dated
+// evidence reads "Assignment confirmed as of {date}"; undated gets
+// no verified badge at all.
+function vfSourceDate(p) {
+  const v = p && p.vf_source_date;
+  if (!v) return null;
+  const d = v instanceof Date ? v : new Date(String(v).slice(0, 10) + 'T00:00:00Z');
+  return isNaN(d.getTime()) ? null : d;
 }
+function hasFreshEvidence(p) {
+  const d = vfSourceDate(p);
+  return !!d && d.getTime() >= Date.now() - 365.25 * 24 * 3600 * 1000;
+}
+function isVerifiedCurrent(p) {
+  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p)) && p.vf_assignment_current === true && hasFreshEvidence(p);
+}
+// Checked assignment whose evidence is stale or undated (never
+// "current"): dated -> confirmed-as-of wording, undated -> neutral.
+function staleAssignmentBadge(p) {
+  if (!p || p.user_added || isVerifiedCurrent(p)) return '';
+  if (p.life_status !== 'active' || p.verification_status !== 'verified' || p.vf_assignment_current !== true) return '';
+  const d = vfSourceDate(p);
+  if (d) return `<span class="badge badge-historical">Assignment confirmed as of ${esc(fmtVerifiedDate(d))}</span>`;
+  return '<span class="badge badge-historical">Assignment checked, source undated</span>';
+}
+const FRESH_VF_SQL = (alias) => `(${alias}vf_assignment_current AND ${alias}vf_source_date IS NOT NULL AND ${alias}vf_source_date >= CURRENT_DATE - INTERVAL '12 months')`;
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
 // such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
@@ -1040,6 +1097,11 @@ function verificationHtml(p, facts) {
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
+  if (vs === 'verified' && p.vf_assignment_current && !isVerifiedCurrent(p) && p.life_status === 'active' && WORKPLACE_KINDS.has(assignmentKind(p))) {
+    const d = vfSourceDate(p);
+    if (d) return { badge: staleAssignmentBadge(p), fact: statusRow(`The assignment shown was confirmed as of ${esc(fmtVerifiedDate(d))}. That evidence is more than 12 months old, so it is not shown as a verified current assignment.`) };
+    return { badge: staleAssignmentBadge(p), fact: statusRow('The assignment shown was checked, but the source has no date, so it is not shown as a verified current assignment.') };
+  }
   if (vs === 'verified') {
     // Where the facts model confirms life but not the assignment
     // (life-only evidence, or a non-workplace listing), say exactly
@@ -1150,7 +1212,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
-      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : (!p.user_added ? '<span class="badge badge-historical">Unverified 2017 listing</span>' : '')}
+      ${!p.user_added && isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : (!p.user_added ? (staleAssignmentBadge(p) || '<span class="badge badge-historical">Unverified 2017 listing</span>') : '')}
       ${avg == null ? '' : avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -2503,7 +2565,7 @@ app.get('/api/search/suggest', async (req, res) => {
       }
     }
     const priestRows = (await pool.query(
-      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_life_verified FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_life_verified FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
     const cityRows = await cityPromise;
     const payload = {
@@ -3020,7 +3082,7 @@ app.get('/api/priests/batch', async (req, res) => {
   if (!unique.length) return res.json([]);
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_life_verified,
+      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_source_date, p.vf_life_verified,
               COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
@@ -3464,7 +3526,7 @@ app.get('/browse', async (req, res) => {
   const assignExplicit = ['current', 'listing', 'all'].includes(String(req.query.assign || '')) ? String(req.query.assign) : '';
   const assignParam = assignExplicit || ((q || FILTERS[filter] || ratedParam) ? 'all' : 'current');
   const kindParam = LISTING_KINDS.includes(String(req.query.kind || '')) ? String(req.query.kind) : '';
-  const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef) => {
+  const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef, dateRef) => {
     const conds = [];
     const existsRv = `EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
     const countRv = `(SELECT COUNT(*) FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
@@ -3476,13 +3538,14 @@ app.get('/browse', async (req, res) => {
     // (vf_assignment_current): the legacy life/verification test is
     // retained inside the vf derivation, and the kind test stays as
     // the SQL mirror of the card label.
-    if (assignParam === 'current') conds.push(`${vfRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
-    if (assignParam === 'listing') conds.push(`NOT (${vfRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
+    const freshRef = `(${vfRef} AND ${dateRef} IS NOT NULL AND ${dateRef} >= CURRENT_DATE - INTERVAL '12 months')`;
+    if (assignParam === 'current') conds.push(`${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
+    if (assignParam === 'listing') conds.push(`NOT (${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
     return conds;
   };
-  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current');
-  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current');
+  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current', 'priests.vf_source_date');
+  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current', 'p.vf_source_date');
   const whereAll = [...where, ...dirConds];
   let cards = [];
   let totalCount = 0;
@@ -4366,7 +4429,7 @@ app.get('/priest/:id', async (req, res) => {
   // Owner extension, Dec 3, 2026: a verified Retired-section listing
   // with no city or state (isRetiredSectionListing) is thin for the
   // same reason and joins the rule despite being verified.
-  const profileNoindex = !(st && st.n > 0) && !p.vf_assignment_current;
+  const profileNoindex = !(st && st.n > 0) && !isVerifiedCurrent(p);
   // Structured data (audit item 5; S-4 safety pass, Batch 2): the
   // Person entity is built by profilePersonLd, which gates jobTitle
   // and worksFor on status and verified-current evidence and never
@@ -4747,6 +4810,17 @@ app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) 
 // Phase 3 trust copy (Dec 8, 2026): exact copy blocks A and F from the
 // brief, shared so every surface says the same words.
 const CONTACT_EMAIL = 'ratemyfather@gmail.com';
+// Round 3 A5 / Phase 3 K-1: operator shown as RateMyFather, no
+// personal name published. Pages are ready to take the legal name:
+// set OPERATOR_LEGAL_NAME in the environment (owner-supplied only,
+// never invented in code) and /terms, /contact and /privacy show it.
+const OPERATOR_LEGAL_NAME = String(process.env.OPERATOR_LEGAL_NAME || '').trim();
+function operatorLineHtml() {
+  const who = OPERATOR_LEGAL_NAME
+    ? `RateMyFather is operated by ${esc(OPERATOR_LEGAL_NAME)}, an independent operator.`
+    : 'RateMyFather is an independent website run by a private operator.';
+  return `<p>${who} It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
+}
 function statusLineHtml() {
   return `<p class="small">Last updated: December 8, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
@@ -4844,12 +4918,12 @@ async function contentGateSets() {
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`).then((r) => r.rows),
-      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
+      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
       pool.query(`SELECT par.state, par.city, COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`).then((r) => r.rows),
-      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
+      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
     ]);
     const dioVcMap = new Map(dioVc.map((r) => [r.code, r.vc]));
     for (const r of dioPar) {
@@ -4893,7 +4967,7 @@ async function parishLinkMap(whereSql, params) {
   try {
     const rows = (await pool.query(
       `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
-              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status = 'approved'
        WHERE p.status = 'approved' AND ${ACTIVE_WHERE_P} AND (p.parish, p.city, p.state) IN (SELECT par.name, par.city, par.state FROM parishes par WHERE par.status = 'active' AND ${whereSql})
@@ -4966,6 +5040,25 @@ function cleanLocationName(name) {
 function locationKind(name) {
   const n = cleanLocationName(name);
   if (/\b(archdiocese|diocese) of\b|\bchancery\b|\bpastoral center\b|\bseminary\b|\bjesuit community\b|\bheadquarters\b/i.test(n)) return 'office';
+  // Round 3 A3: non-parishes filed as parishes move to /location/.
+  // Genuine parishes that merely contain a term stay: a church/parish/
+  // cathedral/basilica name, "(Roman) Catholic Community" and
+  // "Parish Community" parish names, ethnic Catholic Centers that are
+  // parish missions, and place names like Center Ridge.
+  const parishNamed = /\b(church|parish|cathedral|basilica)\b/i.test(n);
+  if (/\bmission cent(er|re)\b/i.test(n)) return 'order';
+  if (/\b(friary|motherhouse)\b/i.test(n) && !parishNamed) return 'residence';
+  if (/\binstitute\b/i.test(n)) return /correctional|corrections/i.test(n) ? 'chaplaincy' : 'education';
+  if (/\bcommunity\b/i.test(n) && !parishNamed
+      && !/\b(roman catholic|catholic|parish) community\b/i.test(n)) return 'order';
+  if (/\b(center|centre)\b/i.test(n) && !parishNamed
+      && !/\b(korean|vietnamese|haitian|spanish|eritrean|polish)[^,]*catholic cent(er|re)\b/i.test(n)
+      && !/\bcenter ridge\b/i.test(n)) {
+    if (/medical|health|nursing|rehabilitation|care cent/i.test(n)) return 'healthcare';
+    if (/correction/i.test(n)) return 'chaplaincy';
+    if (/student|newman|campus/i.test(n)) return 'education';
+    return 'order';
+  }
   return assignmentKind({ parish: n });
 }
 function locationLandingPath(state, city, parish) {
@@ -5032,7 +5125,7 @@ async function parishPageInfo(parish, city, state) {
   if (!parish || !city || !state) return null;
   const r = (await pool.query(
     `SELECT COUNT(DISTINCT p.id)::int AS n,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
@@ -5210,7 +5303,7 @@ function scheduleBlockHtml(sched, ent) {
   </section>`;
 }
 const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
-const INDEXABLE_PROFILE_SQL = `(p.vf_assignment_current OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
+const INDEXABLE_PROFILE_SQL = `((p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months') OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
 async function landingPaths() {
   const cities = (await pool.query(
     `SELECT p.state, p.city, MAX(${PROFILE_LASTMOD_SQL}) AS lastmod FROM priests p
@@ -5230,13 +5323,13 @@ async function landingPaths() {
   const states = Object.keys(STATE_NAMES).map((state) => ({ state, lastmod: stateMap.get(state) || null }));
   const parishGroups = (await pool.query(
     `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated,
             MAX(${PROFILE_LASTMOD_SQL}) AS lastmod
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
      GROUP BY p.parish, p.city, p.state
-     HAVING COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
+     HAVING COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
   const seenLoc = new Set();
   const parishes = [];
   for (const g of parishGroups) {
@@ -5284,13 +5377,13 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have that page. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
   const rows = (await pool.query(
-    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.life_status FROM priests p
+    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.verification_status, p.life_status FROM priests p
      WHERE p.status='approved' AND p.state=$1 AND UPPER(LEFT(p.name, 1))=$2
        AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
      ORDER BY p.name LIMIT 5000`, [state, letter])).rows;
   const crumbs = [{ label: 'Home', href: '/' }, { label: stateName(state), href: stateLandingPath(state) }, { label: `Priests: ${letter}` }];
-  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${r.vf_assignment_current ? '' : ' <span class="badge badge-historical">Unverified 2017 listing</span>'}</li>`).join('');
+  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}</li>`).join('');
   res.send(page(`Priests in ${stateName(state)}: ${letter}`, `
     ${breadcrumbsHtml(crumbs)}
     <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
@@ -5328,18 +5421,18 @@ app.get('/place/:state/:city', async (req, res) => {
   const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
     landingTopRated('p.state=$1 AND p.city=$2', [state, city], means),
     pool.query(
-      `SELECT id, name, parish, vf_assignment_current, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
+      `SELECT id, name, parish, vf_assignment_current, vf_source_date, verification_status, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
     (async () => {
       try {
         return (await pool.query(
           `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
-              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 AND p.parish IS NOT NULL AND p.parish <> ''
@@ -5354,7 +5447,7 @@ app.get('/place/:state/:city', async (req, res) => {
     const byParish = new Map();
     for (const r of rows) { const k = cleanLocationName(r.parish) || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
     return [...byParish.entries()].map(([parish, rs]) =>
-      `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.vf_assignment_current ? '' : ' <span class="badge badge-historical">Unverified 2017 listing</span>'} &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a></li>`).join('')}</ul>`).join('');
+      `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')} &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a></li>`).join('')}</ul>`).join('');
   };
   // Parish headings link to the parish page where the parish clears
   // the parish gate (the same rule the route and sitemap use).
@@ -5381,8 +5474,8 @@ app.get('/place/:state/:city', async (req, res) => {
   // through the profile to rate him. Safe unconditionally: the list
   // query filters on ACTIVE_WHERE, which already excludes every
   // INACTIVE_LIFE_SET status the review form refuses.
-  const listHtml = cityListHtml(list.filter((r) => r.vf_assignment_current));
-  const unverifiedHtml = cityListHtml(list.filter((r) => !r.vf_assignment_current));
+  const listHtml = cityListHtml(list.filter((r) => isVerifiedCurrent(r)));
+  const unverifiedHtml = cityListHtml(list.filter((r) => !isVerifiedCurrent(r)));
   const dioLinks = dioRows.map((d) => !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
@@ -5454,7 +5547,7 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
@@ -5464,15 +5557,15 @@ app.get('/diocese/:code', async (req, res) => {
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
-    `SELECT id, name, parish, city, state, vf_assignment_current, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
+    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, verification_status, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
   const dioListHtml = (rows) => {
     const byCity = new Map();
     for (const r of rows) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
     return [...byCity.entries()].map(([place, rs]) =>
-      `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.vf_assignment_current ? '' : ' <span class="badge badge-historical">Unverified 2017 listing</span>'} &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a></li>`).join('')}</ul>`).join('');
+      `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')} &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a></li>`).join('')}</ul>`).join('');
   };
-  const listHtml = dioListHtml(list.filter((r) => r.vf_assignment_current));
-  const unverifiedHtml = dioListHtml(list.filter((r) => !r.vf_assignment_current));
+  const listHtml = dioListHtml(list.filter((r) => isVerifiedCurrent(r)));
+  const unverifiedHtml = dioListHtml(list.filter((r) => !isVerifiedCurrent(r)));
   const totalReviews = await approvedReviewTotal();
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   // The two content sections render only where the territory carries
@@ -5539,7 +5632,7 @@ app.get('/state/:state', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -5641,7 +5734,7 @@ async function locationPage(req, res) {
     const avg = overallAvg(q);
     const tag = isVerifiedCurrent(q)
       ? '<span class="badge badge-verified">Verified current assignment</span>'
-      : '<span class="badge badge-historical">Unverified 2017 listing</span>';
+      : (staleAssignmentBadge(q) || '<span class="badge badge-historical">Unverified 2017 listing</span>');
     return `<li class="parish-priest"><a href="/priest/${q.id}">${esc(displayName(q))}</a> ${tag} ${avg != null ? `<span class="scores">Overall ${avg.toFixed(1)} of 5 &middot; ${q.n} review${q.n === 1 ? '' : 's'}</span>` : `<span class="unrated">${UNRATED_LABEL}</span>`} <a class="btn btn--ghost btn--sm" href="/priest/${q.id}/review">${REVIEW_CTA_LABEL}</a></li>`;
   };
   const rowsHtml = priests.filter((q) => isVerifiedCurrent(q)).map(rowHtml).join('');
@@ -5669,7 +5762,7 @@ async function locationPage(req, res) {
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(displayParish)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
-    <div class="section-head"><p class="eyebrow">${kind === 'parish' ? 'Parish' : 'Location'} directory</p><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
+    <div class="section-head"><p class="eyebrow">${esc(KIND_LABELS[kind] || 'Location')} directory</p><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? `No priests are currently listed at this ${placeWord}.` : `${info.n} ${info.n === 1 ? 'priest is' : 'priests are'} listed at this ${placeWord}: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}.`}</p>
     <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
@@ -5802,16 +5895,17 @@ app.get('/google:id.html', (req, res) => {
 function aboutBucketRows(r) {
   const n = (v) => Number(v) || 0;
   return [
-    { key: 'verified_current', label: 'Checked, current assignment verified', count: n(r.bucket_verified_current), definition: 'Checked against a current source and confirmed in the assignment shown.' },
+    { key: 'verified_current', label: 'Checked, current assignment verified', count: n(r.bucket_verified_current), definition: 'Confirmed in the assignment shown by a source dated within the last 12 months.' },
     { key: 'resolved', label: 'Checked, listing resolved', count: n(r.bucket_resolved), definition: 'Checked and found retired, moved, a bishop, or otherwise no longer in the listed assignment.' },
-    { key: 'checked_other', label: 'Checked, assignment not confirmed', count: n(r.bucket_checked_other), definition: 'Checked, but the current assignment could not be confirmed, so the 2017 listing is shown as a historical record.' },
+    { key: 'checked_other', label: 'Checked, assignment not confirmed as current', count: n(r.bucket_checked_other), definition: 'Checked, but no source dated within the last 12 months confirms the current assignment, so the listing is shown without a verified current badge.' },
     { key: 'unchecked_browse', label: 'Not checked yet, in the browse directory', count: n(r.bucket_unchecked_browse), definition: 'Still listed in browse; the assignment shown is the 2017 listing.' },
     { key: 'unchecked_not_browse', label: 'Not checked yet, outside browse', count: n(r.bucket_unchecked_not_browse), definition: 'Not in the browse directory and not yet checked.' },
   ];
 }
 
 app.get('/contact', (req, res) => res.send(infoPage('Contact', `
-  <p>RateMyFather is an independent website run by a private operator. Email is the only contact route, and a person reads every message.</p>
+  ${operatorLineHtml()}
+  <p>Email is the only contact route, and a person reads every message.</p>
   <p>Email: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
   <p>Put one of these words in the subject line so your message reaches the right queue:</p>
   <ul>
@@ -5851,9 +5945,9 @@ app.get('/about', async (req, res) => {
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND vf_assignment_current)::int AS bucket_verified_current,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT COALESCE(vf_assignment_current, false) AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT COALESCE(vf_assignment_current, false) AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS bucket_verified_current,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months') AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months') AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
@@ -5961,7 +6055,7 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
   <p>This site does not claim that the site or its owner is immune from suit.</p>
   <h2>Who operates this site</h2>
-  <p>RateMyFather is an independent website run by a private operator. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>
+  ${operatorLineHtml()}
   <h2>Governing law</h2>
   <p>These terms are governed by the laws of the State of New York, without regard to its conflict of law rules.</p>
   <h2>Changes to these terms</h2>
@@ -5982,6 +6076,8 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4 in cookieless mode. No analytics cookie is set unless you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Before you make a choice, Google receives cookieless measurement pings, which include your IP address and browser details, as any web request does.</li></ul>
   <p>Nothing else is collected. There is no advertising on this site.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>
+  <h2>Who operates this site</h2>
+  ${operatorLineHtml()}
   <h2>Children</h2>
   <p>RateMyFather is not directed to children under 13, and we do not knowingly collect personal information from them. Only people aged 18 or older may submit a review. If you believe a child has sent us personal information, email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will delete it.</p>
   <h2>How long data is kept</h2>
@@ -7452,7 +7548,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
     const { rows: priestRowsAll } = await pool.query(
-      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
+      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, vf_source_date, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
       [[...priestIds]]);
     priestRowsAll.forEach((p) => priestMap.set(Number(p.id), p));
   }
