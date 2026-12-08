@@ -5822,12 +5822,14 @@ app.get('/about', async (req, res) => {
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
-      (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count
+      (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count,
+      COUNT(*) FILTER (WHERE state IS NULL OR btrim(state) = '')::int AS no_state,
+      COUNT(*) FILTER (WHERE state IS NOT NULL AND btrim(state) <> '' AND state NOT IN (${Object.keys({}).length ? '' : ''}'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','PR','GU','VI','AS','MP'))::int AS other_state
       FROM priests WHERE status='approved'`)).rows[0];
     const buckets = aboutBucketRows(r);
     const checked = buckets[0].count + buckets[1].count + buckets[2].count;
     const fmt = (n) => n.toLocaleString();
-    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
+    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed under other listings outside the 56 state, district and territory pages.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
       + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
@@ -6029,7 +6031,24 @@ app.get('/moderation', async (req, res) => {
   <p>A priest who has retired keeps his profile, labelled "Retired", and his reviews stay. A priest who has died keeps his profile, labelled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
   <h2>Appeals</h2>
   <p>If your review was refused or removed, or your request was declined, you can appeal once within 30 days. Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with 'Appeal' in the subject line. The decision is reviewed again and you get an answer within 10 days.</p>
-  ${abuseReportHtml(true)}${countsHtml}`, { canonical: '/moderation', statusLine: true, description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
+  ${abuseReportHtml(true)}${countsHtml}<p><a href="/moderation/reports/2026-q4">Quarterly moderation report, 2026 Q4</a></p>`, { canonical: '/moderation', statusLine: true, description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
+});
+
+
+app.get('/moderation/reports/2026-q4', async (req, res) => {
+  let body = '<p>Counts are computed from the moderation records each time this page loads.</p>';
+  try {
+    const r = (await pool.query(`SELECT
+      (SELECT COUNT(*) FROM reviews WHERE status='approved')::int AS published,
+      (SELECT COUNT(*) FROM reviews WHERE status='pending')::int AS held,
+      (SELECT COUNT(*) FROM reviews WHERE status='rejected')::int AS rejected,
+      (SELECT COUNT(*) FROM reports)::int AS reports,
+      (SELECT COUNT(*) FROM corrections)::int AS corrections,
+      (SELECT COUNT(*) FROM legal_notices)::int AS legal,
+      (SELECT COUNT(*) FROM priest_responses)::int AS responses`)).rows[0];
+    body += `<ul><li>Reviews published: ${r.published}</li><li>Reviews held: ${r.held}</li><li>Reviews rejected: ${r.rejected}</li><li>Reports received: ${r.reports}</li><li>Correction, reply and removal requests: ${r.corrections}</li><li>Legal notices: ${r.legal}</li><li>Priest or parish responses published: ${r.responses}</li></ul>`;
+  } catch (e) { console.error('transparency snapshot failed', e.message); }
+  res.send(infoPage('Moderation report 2026 Q4', body, { canonical: '/moderation/reports/2026-q4', statusLine: true, description: 'Quarterly moderation counts for RateMyFather, 2026 Q4.' }));
 });
 
 // ---------- chatbot: site data only, aggregated approved scores with counts ----------
@@ -7807,6 +7826,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     </section>
     <h2 id="owner-reviews-flagged">Abuse-flagged reviews — review these first</h2>
     <p class="small">These reviews were held because they may contain an unverified factual allegation (misconduct, a crime, or improper behavior). They are never auto-approved and are not public.</p>
+    <ol class="small"><li>Do not publish.</li><li>Do not contact the priest or the parish about it.</li><li>The reviewer has been shown how to report abuse.</li><li>Keep the record unchanged until the owner has legal advice on retention.</li></ol>
     <p class="small"><strong>What the buttons do:</strong> Approve publishes the review. Reject keeps it off the site and on record. Delete removes it entirely.</p>
     ${abuseRows}
     <h2 id="owner-reviews">Reviews waiting</h2>
