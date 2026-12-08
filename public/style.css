@@ -441,3 +441,9 @@ body::before{background-image:radial-gradient(ellipse 90% 46% at 50% 0,rgb(196 1
    4.32-4.33:1 in light scheme; deepen the bright stop slightly.
    Season identity and dark values unchanged. */
 @media (prefers-color-scheme:light){body.season-rose{--season-accent-bright:#a84864}body.season-green{--season-accent-bright:#22703c}}
+
+/* Phase 3 batch 5: mobile profile order, tap targets, forced colours */
+@media (max-width:600px){.profile-banner{height:72px}.profile-body{display:flex;flex-direction:column}.profile-head{order:1}.profile-actions{order:2}.rating-summary{order:3}.profile-secondary-actions{order:4}}
+.landing-list a,.parish-priests a,.footer-nav a,.quicknav a{display:inline-flex;align-items:center;min-height:44px}
+.profile-secondary-actions a,.correction-row a,.review-actions a{display:inline-block;padding-block:6px}
+@media (forced-colors:active){.bar-fill,.star-fill{forced-color-adjust:none;background:Highlight}.score-box,.score-box-lg{border:1px solid CanvasText}:focus-visible{outline:2px solid Highlight;outline-offset:2px}}

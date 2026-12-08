@@ -1406,8 +1406,8 @@ function layout(title, body, extraHead = '', opts = {}) {
   <link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}">
   <link rel="icon" href="${assetUrl('favicon.ico')}" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="${assetUrl('apple-touch-icon.png')}">
-  <link rel="manifest" href="${assetUrl('site.webmanifest')}">${reqPath === '/' ? `
-  <link rel="preload" as="image" href="${assetUrl('mural.avif')}" type="image/avif" fetchpriority="high">` : ''}
+  <link rel="manifest" href="${assetUrl('site.webmanifest')}">
+  <link rel="preload" as="image" href="${assetUrl('mural.avif')}" type="image/avif" fetchpriority="high">
   <title>${esc(fullTitle)}</title>
   <link rel="stylesheet" href="${assetUrl('style.css')}">${extraHead}
   ${(cspStore.getStore() || {}).gpc || (cspStore.getStore() || {}).consent === 'denied' ? '' : `<script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});(function(){try{if(localStorage.getItem('rmf_consent')==='denied'||navigator.globalPrivacyControl)return;}catch(e){}var sc=document.createElement('script');sc.async=true;sc.src='https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY';document.head.appendChild(sc);gtag('js',new Date());gtag('config','G-40KVER82VY');})();</script>`}</head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
@@ -4379,7 +4379,6 @@ app.get('/priest/:id', async (req, res) => {
       </div>
       <p class="small profile-secondary-actions"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
       <div class="rule" aria-hidden="true"><span></span></div>
-      <dl class="profile-facts">${factRows.join('')}</dl>
     </div>
   </article>
   <section class="reviews-section">
@@ -4391,6 +4390,7 @@ app.get('/priest/:id', async (req, res) => {
     ${reviewHtml}
     <p class="correction-row"><a class="btn btn--ghost btn--sm" href="/priest/${p.id}/correct">Correction, right of reply, or removal request</a></p>
   </section>
+  <details class="about-listing"><summary>About this listing</summary><dl class="profile-facts">${factRows.join('')}</dl></details>
   ${churchHtml}
   ${massTimesHtml(p)}
   ${rateSection}
