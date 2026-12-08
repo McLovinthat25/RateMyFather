@@ -192,9 +192,11 @@ const SECTION_PARISH_LABELS = new Set(['Retired', 'Laicized', 'Suspended', 'Leav
   'Special or Other Diocesan Assignment', 'Graduate Studies', 'Lend Lease',
   'On Duty Outside the Diocese', 'On Duty Outside the Archdiocese']);
 const KIND_PATTERNS = {
+  sectionJunk: /(^in res\b|^in residence\b|\breligious serving\b|^priests? serving\b|^serving (in|outside|abroad)\b|\bserving in [^:]+:$|^outside (the )?(diocese|archdiocese)\b|^\(?pastor of\)?$|^(unknown|not assigned|no assignment)\b)/i,
+  residence: /(\bresidence\b|\bretirement (home|house|center|centre|community)\b|\bclergy house\b|\bpriests?'? retirement\b)/i,
   healthcare: /(hospital|medical center|medical centre|health system|health center|healthcare|clinic|nursing home|hospice|sanatorium|infirmary)/i,
   chaplaincy: /(army chaplains|navy chaplains|air force|military chaplains|military services|archdiocese for the military|military ordinariate|national guard|army reserve|department of veterans affairs|veterans affairs|active military duty|chaplain corps)/i,
-  office: /(presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\bjudges\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest'?s senate|archdiocesan consultors|ex officio|bishop'?s priest secretary|clergy, vicar|\barchives\b)/i,
+  office: /(\bchancery\b|presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\bjudges\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest'?s senate|archdiocesan consultors|ex officio|bishop'?s priest secretary|clergy, vicar|\barchives\b)/i,
   parishMarker: /\b(church|parish|cathedral|basilica)\b/i,
   education: /(university|college|seminary|\bschool\b|academy|campus ministry|\bnewman\b)/i,
   order: /(\bprovince\b|provincial|society of|congregation of|missionaries|missionary society|order of|divine word|opus dei|\babbey\b|monastery|friars|oblates|monks of|provincialate)/i,
@@ -203,6 +205,8 @@ function listingKind(parish) {
   const raw = String(parish || '').trim();
   if (!raw) return 'none';
   if (SECTION_PARISH_LABELS.has(raw)) return 'section';
+  if (KIND_PATTERNS.sectionJunk.test(raw)) return 'section';
+  if (KIND_PATTERNS.residence.test(raw)) return 'residence';
   if (KIND_PATTERNS.healthcare.test(raw)) return 'healthcare';
   if (KIND_PATTERNS.chaplaincy.test(raw)) return 'chaplaincy';
   if (KIND_PATTERNS.office.test(raw)) return 'office';
@@ -211,7 +215,7 @@ function listingKind(parish) {
   if (KIND_PATTERNS.order.test(raw)) return 'order';
   return 'parish';
 }
-const NON_WORKPLACE = new Set(['section', 'office', 'order', 'none']);
+const NON_WORKPLACE = new Set(['section', 'office', 'order', 'residence', 'none']);
 
 // Parish comparison: "St. Joseph Parish" == "St. Joseph"; "Saint" == "St".
 function parishKey(p) {

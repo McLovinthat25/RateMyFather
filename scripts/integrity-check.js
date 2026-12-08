@@ -222,6 +222,8 @@ async function dbChecks(baseline) {
     const raw = String(raw0 || '').trim();
     if (!raw) return 'none';
     if (sectionSet.has(raw)) return 'section';
+    if (res.sectionJunk.test(raw)) return 'section';
+    if (res.residence.test(raw)) return 'residence';
     if (res.healthcare.test(raw)) return 'healthcare';
     if (res.chaplaincy.test(raw)) return 'chaplaincy';
     if (res.office.test(raw)) return 'office';
@@ -232,7 +234,7 @@ async function dbChecks(baseline) {
   }
   const pat = (k) => patterns[k].replace(/\\b/g, '\\y').replace(/'/g, "''");
   const labelsSql = sectionLabels.map((s) => `'${s.replace(/'/g, "''")}'`).join(', ');
-  const caseSql = `(CASE WHEN parish IS NULL OR parish = '' THEN 'none' WHEN parish IN (${labelsSql}) THEN 'section' WHEN parish ~* '${pat('healthcare')}' THEN 'healthcare' WHEN parish ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN parish ~* '${pat('office')}' THEN 'office' WHEN parish ~* '${pat('parishMarker')}' THEN 'parish' WHEN parish ~* '${pat('education')}' THEN 'education' WHEN parish ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
+  const caseSql = `(CASE WHEN parish IS NULL OR parish = '' THEN 'none' WHEN parish IN (${labelsSql}) THEN 'section' WHEN parish ~* '${pat('sectionJunk')}' THEN 'section' WHEN parish ~* '${pat('residence')}' THEN 'residence' WHEN parish ~* '${pat('healthcare')}' THEN 'healthcare' WHEN parish ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN parish ~* '${pat('office')}' THEN 'office' WHEN parish ~* '${pat('parishMarker')}' THEN 'parish' WHEN parish ~* '${pat('education')}' THEN 'education' WHEN parish ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
   const distinct = await q(`SELECT DISTINCT parish, ${caseSql} AS sql_kind FROM priests WHERE parish IS NOT NULL`);
   const mismatches = distinct.filter((r) => kindOf(r.parish) !== r.sql_kind).map((r) => r.parish);
   if (mismatches.length) add('db-classification-mirror', 'high', `${mismatches.length} parish value(s) classify differently in JS and SQL: ${mismatches.slice(0, 10).join(' ; ')}`);

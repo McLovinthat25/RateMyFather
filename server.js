@@ -20,6 +20,7 @@ const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions, triviaPoints } =
 const { currentSeason } = require('./lib/liturgical');
 const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
+const ownerVerify = require('./lib/owner-verify');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -399,6 +400,29 @@ function esc(s) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
 }
+// Owner verify (Batch 4, D-4): verification must state what was
+// verified and name its source, because it mints a
+// verification_fact (lib/owner-verify.js). A bare one-click
+// "verified" no longer exists anywhere on this page.
+function ownerVerifyForm(priestId, priestName) { return `<details class="owner-verify"><summary>Verify ${esc(priestName || 'this priest')}</summary>
+  <form action="/owner/priest-verify/${priestId}" method="post">
+  <label>What was verified <select name="fact_type">
+    <option value="assignment_current">Current assignment</option>
+    <option value="life_status">Life status</option>
+    <option value="identity">Identity only</option></select></label>
+  <label>Evidence class <select name="evidence_class">
+    <option value="diocesan_directory">Diocesan directory</option>
+    <option value="parish_staff_page">Parish staff page</option>
+    <option value="diocesan_announcement">Diocesan announcement</option>
+    <option value="diocesan_newspaper_list">Diocesan newspaper list</option>
+    <option value="sweep_other">Other official source</option>
+    <option value="jubilarian_list">Jubilarian list (life only)</option>
+    <option value="birthday_list">Birthday list (life only)</option>
+    <option value="prayer_calendar">Prayer calendar (life only)</option></select></label>
+  <label>Source name <input type="text" name="source_name" required maxlength="200" placeholder="e.g. Diocese of Erie clergy directory"></label>
+  <label>Source URL <input type="url" name="source_url" maxlength="500" placeholder="required for a current assignment"></label>
+  <button type="submit" aria-label="Record verification for ${esc(priestName || 'this priest')}">Record verification</button>
+  </form></details>`; }
 function fmtAvg(v) { return v == null ? null : (Math.round(Number(v) * 10) / 10).toFixed(1); }
 // One label set for repeated list concepts (P1-11, Batch 2): every
 // template and chatbot string uses these, so the same concept never
@@ -567,15 +591,29 @@ const SECTION_PARISH_LABELS = new Set(['Retired', 'Laicized', 'Suspended', 'Leav
 // Center" stays a parish), then education, then religious order, and
 // anything else is a parish (the common case by far).
 const KIND_PATTERNS = {
+  // Junk directory section headings (Batch 4, P1-5/R2-1): "In Res",
+  // "Religious serving in Hong Kong:", "Serving outside the
+  // diocese" and kin are section labels, never places, so they can
+  // never qualify as parish pages or sitemap parish URLs. A bare
+  // "(Pastor of)" is likewise a role fragment; a real parish name
+  // carrying that suffix ("St. Bernard Church (Pastor of)") still
+  // classifies parish via the parish marker below and stays a
+  // rename candidate, not a junk page.
+  sectionJunk: '(^in res\\b|^in residence\\b|\\breligious serving\\b|^priests? serving\\b|^serving (in|outside|abroad)\\b|\\bserving in [^:]+:$|^outside (the )?(diocese|archdiocese)\\b|^\\(?pastor of\\)?$|^(unknown|not assigned|no assignment)\\b)',
+  // Residences / religious houses / retirement houses are real
+  // places but not parishes: they get no parish page, no sitemap
+  // parish URL, and no current-assignment claim. Tested before the
+  // parish marker so "St. Joseph Church Residence" is a residence.
+  residence: '(\\bresidence\\b|\\bretirement (home|house|center|centre|community)\\b|\\bclergy house\\b|\\bpriests?\'? retirement\\b)',
   healthcare: '(hospital|medical center|medical centre|health system|health center|healthcare|clinic|nursing home|hospice|sanatorium|infirmary)',
   chaplaincy: '(army chaplains|navy chaplains|air force|military chaplains|military services|archdiocese for the military|military ordinariate|national guard|army reserve|department of veterans affairs|veterans affairs|active military duty|chaplain corps)',
-  office: '(presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\\bjudges\\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest\'?s senate|archdiocesan consultors|ex officio|bishop\'?s priest secretary|clergy, vicar|\\barchives\\b)',
+  office: '(\\bchancery\\b|presbyteral council|college of consultors|diocesan consultors|defenders? of the bond|\\bjudges\\b|chancellor|judicial vicar|vicar for|promoter of justice|eparchial censor|arbitration board|priest\'?s senate|archdiocesan consultors|ex officio|bishop\'?s priest secretary|clergy, vicar|\\barchives\\b)',
   parishMarker: '\\b(church|parish|cathedral|basilica)\\b',
   education: '(university|college|seminary|\\bschool\\b|academy|campus ministry|\\bnewman\\b)',
   order: '(\\bprovince\\b|provincial|society of|congregation of|missionaries|missionary society|order of|divine word|opus dei|\\babbey\\b|monastery|friars|oblates|monks of|provincialate)',
 };
 const KIND_RES = Object.fromEntries(Object.entries(KIND_PATTERNS).map(([k, v]) => [k, new RegExp(v, 'i')]));
-const LISTING_KINDS = ['parish', 'order', 'chaplaincy', 'office', 'education', 'healthcare', 'section'];
+const LISTING_KINDS = ['parish', 'order', 'chaplaincy', 'office', 'education', 'healthcare', 'residence', 'section'];
 const KIND_LABELS = {
   parish: 'Parish',
   order: 'Religious order',
@@ -583,6 +621,7 @@ const KIND_LABELS = {
   office: 'Diocesan office / role',
   education: 'School / university',
   healthcare: 'Hospital / healthcare',
+  residence: 'Residence / religious house',
   section: 'Directory section',
 };
 // Kinds that name a place a priest can actually be assigned to now.
@@ -603,6 +642,8 @@ function assignmentKind(p) {
   const raw = String((p && p.parish) || '').trim();
   if (!raw) return 'none';
   if (SECTION_PARISH_LABELS.has(raw)) return 'section';
+  if (KIND_RES.sectionJunk.test(raw)) return 'section';
+  if (KIND_RES.residence.test(raw)) return 'residence';
   if (KIND_RES.healthcare.test(raw)) return 'healthcare';
   if (KIND_RES.chaplaincy.test(raw)) return 'chaplaincy';
   if (KIND_RES.office.test(raw)) return 'office';
@@ -634,7 +675,7 @@ function isRetiredSectionListing(p) {
 function listingKindSql(col) {
   const pat = (k) => KIND_PATTERNS[k].replace(/\\b/g, '\\y').replace(/'/g, "''");
   const labels = [...SECTION_PARISH_LABELS].map((s) => `'${s.replace(/'/g, "''")}'`).join(', ');
-  return `(CASE WHEN ${col} IS NULL OR ${col} = '' THEN 'none' WHEN ${col} IN (${labels}) THEN 'section' WHEN ${col} ~* '${pat('healthcare')}' THEN 'healthcare' WHEN ${col} ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN ${col} ~* '${pat('office')}' THEN 'office' WHEN ${col} ~* '${pat('parishMarker')}' THEN 'parish' WHEN ${col} ~* '${pat('education')}' THEN 'education' WHEN ${col} ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
+  return `(CASE WHEN ${col} IS NULL OR ${col} = '' THEN 'none' WHEN ${col} IN (${labels}) THEN 'section' WHEN ${col} ~* '${pat('sectionJunk')}' THEN 'section' WHEN ${col} ~* '${pat('residence')}' THEN 'residence' WHEN ${col} ~* '${pat('healthcare')}' THEN 'healthcare' WHEN ${col} ~* '${pat('chaplaincy')}' THEN 'chaplaincy' WHEN ${col} ~* '${pat('office')}' THEN 'office' WHEN ${col} ~* '${pat('parishMarker')}' THEN 'parish' WHEN ${col} ~* '${pat('education')}' THEN 'education' WHEN ${col} ~* '${pat('order')}' THEN 'order' ELSE 'parish' END)`;
 }
 // True only when the row supports the site's strongest claim.
 // Since migration 016 (Part III.1, Dec 3, 2026) the authoritative
@@ -671,6 +712,8 @@ function assignment(p) {
       parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(religious order listing in the 2017 directory; no parish assignment recorded)</span>');
     } else if (kind === 'office') {
       parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(diocesan office or role in the 2017 directory; not a parish assignment)</span>');
+    } else if (kind === 'residence') {
+      parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(residence or religious house in the 2017 directory; not a parish assignment)</span>');
     } else {
       const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
       // A sweep-verified active assignment is a current claim, not just a
@@ -705,6 +748,8 @@ function assignmentText(p) {
       parts.push('Listed under ' + p.parish + ' (religious order listing in the 2017 directory; no parish assignment recorded)');
     } else if (kind === 'office') {
       parts.push('Listed under ' + p.parish + ' (diocesan office or role in the 2017 directory; not a parish assignment)');
+    } else if (kind === 'residence') {
+      parts.push('Listed under ' + p.parish + ' (residence or religious house in the 2017 directory; not a parish assignment)');
     } else {
       const moved = p.life_status === 'moved' || p.life_status === 'moved_out';
       const verifiedCurrent = isVerifiedCurrent(p);
@@ -7259,7 +7304,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${whatLine ? `<p class="owner-apply-what"><strong>What Apply does:</strong> ${esc(whatLine)} The old listing is backed up and the change can be undone below.</p>` : ''}
     <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${whatLine ? `${act('correction-apply', r.id, 'owner-apply-btn', `Apply this change for ${p ? p.name : 'this priest'}`)}Apply this change</button></form> ` : ''}${act('correction-resolve', r.id, null, `Resolve ${corrTypeWord(r.type).toLowerCase()} for ${p ? p.name : 'this priest'}`)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id, null, `Publish response from ${p ? p.name : 'this priest'}`)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id, null, `Verify ${p ? p.name : 'this priest'}`)}Verify priest</button></form></div>
+    <div class="owner-actions">${whatLine ? `${act('correction-apply', r.id, 'owner-apply-btn', `Apply this change for ${p ? p.name : 'this priest'}`)}Apply this change</button></form> ` : ''}${act('correction-resolve', r.id, null, `Resolve ${corrTypeWord(r.type).toLowerCase()} for ${p ? p.name : 'this priest'}`)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id, null, `Publish response from ${p ? p.name : 'this priest'}`)}Publish response</button></form>` : ''} ${r.priest_id ? ownerVerifyForm(r.priest_id, p ? p.name : 'this priest') : ''}</div>
     </article>`;
   }).join('') || '<p>None</p>';
   const legalRows = pendingLegal.map((r) => `<article class="owner-item">
@@ -7691,7 +7736,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
       return `<li><strong>${r.score}</strong> &mdash; <a href="/priest/${r.id}">${esc(r.name)}</a> (${listingLine(r)})<br>
         <span class="small">${reasonLine(r)}</span>${dups}${evLine}<br>
         <a href="/priest/${r.id}/correct">Correction flow</a> &middot;
-        <form action="/owner/priest-verify/${r.id}" method="post" class="inline-form"><button type="submit" aria-label="Verify ${esc(r.name)}">Verify priest</button></form>
+        ${ownerVerifyForm(r.id, r.name)}
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><label class="sr-only" for="dq-note-${r.id}">Dismiss note for ${esc(r.name)} (optional)</label><input type="text" id="dq-note-${r.id}" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit" aria-label="Dismiss ${esc(r.name)} from the data-quality queue">Dismiss</button></form>
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn" aria-label="Defer ${esc(r.name)} in the data-quality queue">Defer — park it, decide later</button></form></li>`;
     }).join('') || '<li>No records at this threshold.</li>';
@@ -7779,15 +7824,20 @@ app.post('/owner/priest-delete/:id', ownerCsrf, requireOwner, async (req, res) =
   await audit('priest_deleted', 'priest', Number(req.params.id), 'user-added only');
   res.redirect('/owner');
 });
-// Owner verification action (requires migration 012): marks the priest
-// verified and stamps verified_at with the current date — the date the
-// owner actually consulted a source for this priest. Re-verifying an
-// already verified priest updates the date. This is the ONLY owner action
-// that writes verified_at; approving a user-added priest does not, since
-// approval is not verification of an assignment.
+// Owner verification action (Batch 4, D-4): mints the
+// verification_fact(s) for what the owner states was verified,
+// from the named source, recomputes the vf_* cache, and only then
+// stamps the legacy verified fields. The previous bare action set
+// verification_status='verified' with no fact behind it; that path
+// no longer exists. Validation failures write nothing. The apply
+// is logged with its before-state and is undoable from the
+// auto-verification log like any owner apply. Auth and moderation
+// are unchanged.
 app.post('/owner/priest-verify/:id', ownerCsrf, requireOwner, async (req, res) => {
-  await pool.query(`UPDATE priests SET verification_status='verified', verified_at=CURRENT_DATE WHERE id=$1`, [req.params.id]);
-  await audit('priest_verified', 'priest', Number(req.params.id), 'owner');
+  try {
+    const r = await ownerVerify.applyOwnerVerify((t, p) => pool.query(t, p), Number(req.params.id), req.body || {});
+    if (!r.ok) console.log('owner verify refused', req.params.id, r.reason);
+  } catch (e) { console.error('owner verify failed', e.message); }
   res.redirect('/owner');
 });
 app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, async (req, res) => {

@@ -1,0 +1,130 @@
+-- STAGED SCHEMA -- DO NOT APPLY. Batch 4 (Dec 8, 2026): D-1, D-2,
+-- D-5, D-7, P1-6, R2-1 foundations.
+--
+-- This file deliberately lives in scripts/, NOT migrations/:
+-- server.js runs every migrations/*.sql on boot, so a file there
+-- would alter production on the next deploy. Nothing here has been
+-- applied anywhere. Each block becomes a real migration only after
+-- the E1 Erie test (through Dec 17, 2026), an owner ruling where
+-- noted, a backup, and a dry-run reconciliation. All statements
+-- are additive and idempotent (IF NOT EXISTS) so the eventual
+-- migration is safe to re-run on boot like the existing ones.
+--
+-- Standing rules preserved by every block: verification_facts is
+-- the authority; confirmed current assignment only from a current
+-- assignment_current fact; historical never current; identity and
+-- assignment separate; deceased only on an explicit death date;
+-- no downgrade on absence; no merges/deletions in this schema.
+
+-- ----------------------------------------------------------------
+-- R2-1 typed locations. Backfill by the improved classifier
+-- (Batch 4) in a dry-run census first, with a stratified manual
+-- sample; Erie entities must all remain 'parish' or be individually
+-- reviewed (E1 protection). Only location_type='parish' may get
+-- /parish/... pages, Mass-times boxes, or "parish records" counts.
+-- ----------------------------------------------------------------
+-- ALTER TABLE parishes ADD COLUMN IF NOT EXISTS location_type TEXT
+--   CHECK (location_type IN ('parish','chancery','religious_house','institution','other'));
+-- ALTER TABLE parishes ADD COLUMN IF NOT EXISTS location_type_source TEXT;
+-- CREATE INDEX IF NOT EXISTS parishes_location_type_idx ON parishes (location_type);
+
+-- ----------------------------------------------------------------
+-- P1-6 slug redirects. Generated from the frozen slugify-v2 diff
+-- (scripts/slugify-v2-dry-run.js); consulted by parish/city routes
+-- before 404; kept indefinitely; zero chains/loops reconciled.
+-- ----------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS slug_redirects (
+--   old_path TEXT PRIMARY KEY,
+--   new_path TEXT NOT NULL,
+--   status INTEGER NOT NULL DEFAULT 301 CHECK (status IN (301, 410)),
+--   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- );
+
+-- ----------------------------------------------------------------
+-- D-2 diocese source registry. One row per official host the
+-- fetcher may consult: robots snapshot, terms notes, permitted use
+-- (link / facts-only). Seed manually verified, prioritized by
+-- unchecked volume. No fetch to a host without a registry entry
+-- once bulk checking (D-3) starts.
+-- ----------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS source_registry (
+--   id SERIAL PRIMARY KEY,
+--   diocese_code TEXT,
+--   official_host TEXT NOT NULL UNIQUE,
+--   directory_url TEXT,
+--   robots_snapshot TEXT,
+--   robots_checked_at TIMESTAMPTZ,
+--   terms_notes TEXT,
+--   permitted_use TEXT NOT NULL DEFAULT 'facts-only'
+--     CHECK (permitted_use IN ('facts-only','link-only','do-not-fetch')),
+--   last_checked_at TIMESTAMPTZ,
+--   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- );
+
+-- ----------------------------------------------------------------
+-- D-5 visitor assignment signals. Leads, never facts, never public
+-- counts implying verification. Anonymous (token hash like
+-- reviews), rate-limited, resolved only via an official source
+-- minting a fact. Build is post-E1: a new public surface during
+-- the Erie test would confound measurement.
+-- ----------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS assignment_signals (
+--   id SERIAL PRIMARY KEY,
+--   priest_id INTEGER NOT NULL REFERENCES priests(id),
+--   parish_snapshot TEXT,
+--   city_snapshot TEXT,
+--   state_snapshot TEXT,
+--   signal TEXT NOT NULL CHECK (signal IN ('still_here','moved','unsure')),
+--   source_token_hash TEXT,
+--   status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','dismissed')),
+--   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- );
+-- CREATE INDEX IF NOT EXISTS assignment_signals_priest_idx
+--   ON assignment_signals (priest_id, status, created_at DESC);
+
+-- ----------------------------------------------------------------
+-- D-7 duplicate candidates + rulings. Persists detector output and
+-- owner rulings so proven-different pairs stop resurfacing and
+-- ambiguous pairs carry history. A ruling never merges by itself;
+-- merges stay per-pair, owner-approved, dry-run planned
+-- (scripts/merge-dry-run.js), with redirect + reconciliation.
+-- ----------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS duplicate_rulings (
+--   id SERIAL PRIMARY KEY,
+--   priest_id_a INTEGER NOT NULL REFERENCES priests(id),
+--   priest_id_b INTEGER NOT NULL REFERENCES priests(id),
+--   classification TEXT NOT NULL
+--     CHECK (classification IN ('proven_same','proven_different','ambiguous')),
+--   score INTEGER,
+--   evidence JSONB,
+--   ruling TEXT CHECK (ruling IN ('merge','distinct','hold')),
+--   ruling_source TEXT,
+--   ruled_by TEXT,
+--   ruled_at TIMESTAMPTZ,
+--   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+--   CHECK (priest_id_a < priest_id_b),
+--   UNIQUE (priest_id_a, priest_id_b)
+-- );
+
+-- ----------------------------------------------------------------
+-- D-1 structured assignments + review location. Assignments are a
+-- structured PROJECTION of verification_facts, never a second
+-- source of truth: every current assignment_current fact has
+-- exactly one current assignment row. Reviews stamp the priest's
+-- then-current assignment/location; legacy reviews stay NULL
+-- ("location not recorded"), never guessed.
+-- ----------------------------------------------------------------
+-- CREATE TABLE IF NOT EXISTS assignments (
+--   id SERIAL PRIMARY KEY,
+--   priest_id INTEGER NOT NULL REFERENCES priests(id),
+--   location_id INTEGER REFERENCES parishes(id),
+--   role TEXT,
+--   status TEXT NOT NULL CHECK (status IN ('current','historical')),
+--   source_fact_id INTEGER REFERENCES verification_facts(id),
+--   valid_from DATE,
+--   valid_to DATE,
+--   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+-- );
+-- CREATE INDEX IF NOT EXISTS assignments_priest_idx ON assignments (priest_id, status);
+-- ALTER TABLE reviews ADD COLUMN IF NOT EXISTS location_id INTEGER REFERENCES parishes(id);
+-- ALTER TABLE reviews ADD COLUMN IF NOT EXISTS assignment_id INTEGER REFERENCES assignments(id);

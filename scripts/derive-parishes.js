@@ -114,6 +114,8 @@ function assignmentKind(p) {
   const raw = String((p && p.parish) || '').trim();
   if (!raw) return 'none';
   if (SECTION_PARISH_LABELS.has(raw)) return 'section';
+  if (KIND_RES.sectionJunk.test(raw)) return 'section';
+  if (KIND_RES.residence.test(raw)) return 'residence';
   if (KIND_RES.healthcare.test(raw)) return 'healthcare';
   if (KIND_RES.chaplaincy.test(raw)) return 'chaplaincy';
   if (KIND_RES.office.test(raw)) return 'office';
