@@ -73,7 +73,7 @@ async function main() {
   check('owner login route still exists', serverSrc.includes("app.get('/owner/login'"));
   check('homepage ships no RMF_TRIVIA payload', !serverSrc.includes('RMF_TRIVIA'));
   const rulesAt = serverSrc.indexOf('Written review rules:');
-  const textareaAt = serverSrc.indexOf('<textarea name="body"');
+  const textareaAt = serverSrc.indexOf('<textarea id="f-body" name="body"');
   check('review rules render above textbox', rulesAt > 0 && textareaAt > rulesAt);
   check('review rules link moderation policy', serverSrc.slice(rulesAt, textareaAt).includes('href="/moderation"'));
   const renderYaml = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');

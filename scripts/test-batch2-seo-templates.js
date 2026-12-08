@@ -74,9 +74,9 @@ async function main() {
   check('volume label preserved for 0', H.reviewVolumeLabel(0) === 'Not yet rated');
   check('volume labels preserved', H.reviewVolumeLabel(1) === 'Preliminary' && H.reviewVolumeLabel(30) === 'Substantial feedback');
   check('avgLine unrated uses the one label', H.avgLine(null).includes('Not yet rated'));
-  check('stars 3.5 fill 70%', H.starsHtml(3.5).includes('width:70.0%'));
-  check('stars 4.4 fill 88%', H.starsHtml(4.4).includes('width:88.0%'));
-  check('stars 4.5 fill 90%', H.starsHtml(4.5).includes('width:90.0%'));
+  check('stars 3.5 fill 70%', H.starsHtml(3.5).includes('stars-fill w-70'));
+  check('stars 4.4 fill 88%', H.starsHtml(4.4).includes('stars-fill w-88'));
+  check('stars 4.5 fill 90%', H.starsHtml(4.5).includes('stars-fill w-90'));
   check('stars role=img with label', H.starsHtml(4.4).includes('role="img"') && H.starsHtml(4.4).includes('aria-label="4.4 out of 5"'));
   check('star glyphs aria-hidden', H.starsHtml(4.4).includes('aria-hidden="true"'));
   check('unrated gets no stars', H.starsHtml(null) === '' && H.starsHtml(0) === '');

@@ -23,10 +23,25 @@
   if (banner) {
     var allow = document.getElementById('consent-allow');
     var essential = document.getElementById('consent-essential');
-    if (allow) allow.addEventListener('click', function () { save('granted'); grant(); banner.hidden = true; });
-    if (essential) essential.addEventListener('click', function () { save('denied'); banner.hidden = true; });
     var open = document.getElementById('consent-open');
-    if (open) open.addEventListener('click', function () { banner.hidden = false; });
+    // Dialog behaviour (R2-7): the panel only opens from the footer
+    // button (never on load). Focus moves in on open and returns to
+    // the footer button on close; Escape closes with no choice
+    // recorded. Consent Mode defaults are untouched.
+    function closePanel() {
+      banner.hidden = true;
+      if (open) open.focus();
+    }
+    if (allow) allow.addEventListener('click', function () { save('granted'); grant(); closePanel(); });
+    if (essential) essential.addEventListener('click', function () { save('denied'); closePanel(); });
+    if (open) open.addEventListener('click', function () {
+      banner.hidden = false;
+      var first = essential || allow;
+      if (first) first.focus();
+    });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !banner.hidden) closePanel();
+    });
   }
 
   var ev = document.body && document.body.getAttribute('data-ga-event');

@@ -50,7 +50,8 @@ function initReviewStars() {
       paint(v);
       if (line) {
         var a = anchors[key] && anchors[key][v];
-        line.textContent = a ? a.text : prompt;
+        var next = a ? a.text : prompt;
+        if (line.textContent !== next) line.textContent = next;
       }
     }
     inputs.forEach(function (input, idx) {

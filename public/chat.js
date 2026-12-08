@@ -48,7 +48,8 @@
     if (!message) return;
     input.value = '';
     log.insertAdjacentHTML('beforeend', `<div class="msg"><strong>You:</strong> ${escapeHtml(message)}</div>`);
-    log.insertAdjacentHTML('beforeend', `<div class="msg" id="chat-wait">Thinking…</div>`);
+    // Wait node is aria-hidden so the live log announces the answer once, not the wait.
+    log.insertAdjacentHTML('beforeend', `<div class="msg" id="chat-wait" aria-hidden="true">Thinking…</div>`);
     try {
       const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) });
       const data = await res.json();

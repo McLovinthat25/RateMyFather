@@ -59,10 +59,13 @@ app.disable('x-powered-by');
 // carries a per-request nonce (see layout() / the per-page JSON blobs),
 // and script-src allows 'self', the nonce, and the two Google Analytics
 // hosts. There is no 'unsafe-inline' in script-src anywhere.
-// style-src keeps 'unsafe-inline': inline styles are widespread
-// (rating-bar widths, skeletons, owner forms) and style injection
-// without script execution is low-risk — accepted residual, recorded
-// in the Iteration 2 record. The self-contained error pages are the
+// style-src has NO 'unsafe-inline' (Batch 3, Dec 8, 2026, R2-10):
+// every inline style attribute was migrated to classes in
+// public/style.css (discrete .w-N width utilities for rating bars
+// and star fill, .ax-* classes for the arcade templates), and
+// style-src-attr 'none' blocks style attributes outright. CSSOM
+// property sets from our own scripts are not style attributes and
+// keep working. The self-contained error pages are the
 // one exception: they carry their own hash-based CSP (see
 // errorCspHeader, below the error-page definitions), because they must
 // work when a follow-up asset request may fail.
@@ -82,7 +85,8 @@ app.use((req, res, next) => {
     // nothing loads images from googletagmanager. Do not "fix" this
     // by widening img-src unless a GTM container is ever added.
     "img-src 'self' https://www.google-analytics.com",
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self'",
+    "style-src-attr 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
@@ -106,7 +110,18 @@ app.use((req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('Content-Security-Policy', csp);
-  cspStore.run({ nonce }, next);
+  // HTML cache (P4-3, Dec 8, 2026): every HTML response embeds a
+  // fresh CSP nonce and may set cookies, so shared/edge caching it
+  // would serve one visitor's nonce to everyone. Explicit private,
+  // no-cache: browsers may store but must revalidate, shared caches
+  // must not store. Static assets override this below with their
+  // own public caching; /owner overrides with no-store. Edge HIT
+  // for HTML stays platform-blocked until inline scripts are
+  // externalized and the nonce can leave the HTML.
+  if (!/\.(?:css|js|svg|png|jpg|webp|avif|ico|webmanifest)$/.test(req.path)) {
+    res.setHeader('Cache-Control', 'private, no-cache');
+  }
+  cspStore.run({ nonce, path: req.path }, next);
 });
 // Hand-rolled in-memory per-IP rate limiter (audit F-08, Iteration 1).
 // No new dependency. Single-instance caveat: state lives in this process
@@ -289,12 +304,38 @@ function publicFormGuard(req, res, next) {
 }
 app.use(express.urlencoded({ extended: true, limit: '50kb' }));
 app.use(express.json({ limit: '50kb' }));
-// Static assets: explicit 1-day cache (audit F-19, Iteration 2). Safe
-// because the versioned bundles carry a content-hash ?v= query, so a
-// deploy busts them; unversioned files (style.css, chat.js) can lag up
-// to a day for repeat visitors — accepted, and unchanged from before
-// for those files (they previously relied on the browser default).
-app.use(express.static(path.join(__dirname, 'public'), { maxAge: '1d' }));
+// Asset fingerprinting (P4-2, Dec 8, 2026): every public asset the
+// templates reference carries a boot-time content hash (?v=), so a
+// deploy busts exactly the files that changed. A request whose ?v=
+// matches the current hash gets a one-year immutable cache; bare
+// paths keep the safe 1-day cache. Hashes come from file bytes at
+// boot, so a changed file always gets a new URL. Whether the edge
+// (Cloudflare) caches these is a dashboard cache-rule decision;
+// origin headers here are what such a rule would respect.
+const ASSET_HASHES = {};
+for (const name of fs.readdirSync(path.join(__dirname, 'public'))) {
+  try {
+    ASSET_HASHES[name] = crypto.createHash('md5')
+      .update(fs.readFileSync(path.join(__dirname, 'public', name))).digest('hex').slice(0, 10);
+  } catch (e) { /* unreadable asset: bare path still serves */ }
+}
+function assetUrl(name) {
+  const h = ASSET_HASHES[name];
+  return h ? `/${name}?v=${h}` : `/${name}`;
+}
+app.use(express.static(path.join(__dirname, 'public'), {
+  maxAge: '1d',
+  setHeaders(res, filePath) {
+    const name = path.basename(filePath);
+    const q = (res.req && res.req.query) || {};
+    if (ASSET_HASHES[name] && q.v === ASSET_HASHES[name]) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+    if (name.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+  },
+}));
 // Owner routes must never be cached: the queue renders user-specific
 // (owner-only) data, and a cached copy must never be served to anyone
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
@@ -327,15 +368,8 @@ app.use((req, res, next) => {
 // background tab fetches the new file after a deploy instead of playing
 // a stale build. The hash is computed once at boot from the file on disk,
 // so no one has to remember to bump a version number.
-var ARCADE_VERSION = '1';
-try {
-  ARCADE_VERSION = crypto.createHash('md5').update(fs.readFileSync(path.join(__dirname, 'public', 'arcade.js'))).digest('hex').slice(0, 8);
-} catch (e) { /* fall back to the plain path if the file cannot be read */ }
-// Cache-busting for the trivia bundle, same pattern as the arcade.
-var TRIVIA_VERSION = '1';
-try {
-  TRIVIA_VERSION = crypto.createHash('md5').update(fs.readFileSync(path.join(__dirname, 'public', 'trivia.js'))).digest('hex').slice(0, 8);
-} catch (e) { /* fall back to the plain path if the file cannot be read */ }
+var ARCADE_VERSION = ASSET_HASHES['arcade.js'] || '1';
+var TRIVIA_VERSION = ASSET_HASHES['trivia.js'] || '1';
 
 // Numeric :id params only. Express 4 does not catch async route rejections,
 // so a non-numeric id (e.g. /priest/abc) used in a Postgres integer query
@@ -498,8 +532,8 @@ function shrunkSql(avgExpr, C) {
 function starsHtml(avg) {
   if (avg == null || !(Number(avg) > 0)) return '';
   const value = Math.min(5, Math.max(0, Number(avg)));
-  const pct = (value / 5 * 100).toFixed(1);
-  return `<span class="stars" role="img" aria-label="${value.toFixed(1)} out of 5"><span class="stars-track" aria-hidden="true">★★★★★<span class="stars-fill" style="width:${pct}%">★★★★★</span></span></span>`;
+  const pct = Math.round(value / 5 * 100);
+  return `<span class="stars" role="img" aria-label="${value.toFixed(1)} out of 5"><span class="stars-track" aria-hidden="true">★★★★★<span class="stars-fill w-${pct}" aria-hidden="true">★★★★★</span></span></span>`;
 }
 // ---------- assignment types ----------
 // The 2017 directory's "parish" field is not always a parish. It can be
@@ -982,7 +1016,7 @@ function parishChurchLd(ent) {
 // localStorage only (public/saved.js): no account, nothing leaves the
 // browser. The button sits beside the card link, never inside it.
 function saveBtn(p, label) {
-  return `<button type="button" class="save-btn" data-priest-id="${p.id}" data-priest-name="${esc(p.name)}" data-label="${esc(label || 'Save')}" aria-pressed="false" aria-label="Save ${esc(p.name)}">☆ ${esc(label || 'Save')}</button>`;
+  return `<button type="button" class="save-btn" data-priest-id="${p.id}" data-priest-name="${esc(p.name)}" data-label="${esc(label || 'Save')}" aria-pressed="false" aria-label="${esc(label || 'Save')} ${esc(p.name)}">☆ ${esc(label || 'Save')}</button>`;
 }
 // Share controls (growth initiative, Dec 1, 2026). One shared control
 // for every surface — profile, review confirmation, city / diocese /
@@ -1240,6 +1274,14 @@ function layout(title, body, extraHead = '', opts = {}) {
   // header middleware via AsyncLocalStorage. Every inline script on the
   // page carries it; without it the enforcing CSP blocks the script.
   const nonce = (cspStore.getStore() || {}).nonce || '';
+  const reqPath = (cspStore.getStore() || {}).path || '';
+  // Ask widget hidden entirely on task-focused and owner routes
+  // (P3-4): no overlap, no focusable ghost, no extra landmark.
+  const hideChat = opts.hideChat || reqPath === '/legal' || reqPath === '/add-priest'
+    || reqPath === '/report' || reqPath === '/correction' || reqPath === '/schedule-report'
+    || /^\/priest\/\d+\/(review|correct)$/.test(reqPath)
+    || /^\/schedule-report\/\d+$/.test(reqPath)
+    || reqPath === '/owner' || reqPath.startsWith('/owner/');
   const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
   const jsonLd = opts.jsonLd ? `<script type="application/ld+json">${JSON.stringify(opts.jsonLd).replace(/</g, '\\u003c')}</script>` : '';
   // Liturgical season accent (Dec 3, 2026): the body class selects the
@@ -1262,36 +1304,40 @@ function layout(title, body, extraHead = '', opts = {}) {
   <meta name="twitter:image" content="${ogImage}">
   <meta name="theme-color" content="#6e1a26">${jsonLd}
   ${process.env.GOOGLE_SITE_VERIFICATION ? `<meta name="google-site-verification" content="${esc(process.env.GOOGLE_SITE_VERIFICATION)}">` : ''}
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/svg+xml" href="${assetUrl('favicon.svg')}">
+  <link rel="icon" href="${assetUrl('favicon.ico')}" sizes="16x16 32x32 48x48">
+  <link rel="apple-touch-icon" href="${assetUrl('apple-touch-icon.png')}">
+  <link rel="manifest" href="${assetUrl('site.webmanifest')}">${reqPath === '/' ? `
+  <link rel="preload" as="image" href="/mural.avif" type="image/avif" fetchpriority="high">` : ''}
   <title>${esc(fullTitle)}</title>
-  <link rel="stylesheet" href="/style.css">${extraHead}
+  <link rel="stylesheet" href="${assetUrl('style.css')}">${extraHead}
   <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});</script>
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY"></script>
   <script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','G-40KVER82VY');</script></head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
-    <nav id="site-nav"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav>
-  </div><div class="wrap quicknav-wrap"><nav class="quicknav" aria-label="Sections"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div><div class="wrap">${glassStrip('thin')}</div></header>
+    <nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav>
+  </div><div class="wrap quicknav-wrap"><nav class="quicknav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div><div class="wrap">${glassStrip('thin')}</div></header>
   <main id="main" class="wrap" tabindex="-1">${body}</main>
   <footer class="wrap site-footer">${glassStrip('gs-7')}
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
   <p class="footer-tagline small">Anonymous ratings.</p>
-  <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
+  <nav class="footer-nav" aria-label="Site"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
   <p class="season-line"><span class="season-dot" aria-hidden="true"></span>Liturgical season: ${esc(season.label)}</p></footer>
-  <div id="chat-widget"><button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">Ask <span class="chat-toggle-long">about a priest</span></button>
-  <div id="chat-panel" hidden role="region" aria-label="Chat about a priest"><div id="chat-log"></div>
-  <form id="chat-form"><input id="chat-input" name="message" placeholder="e.g. Who is rated for a quick Mass?" required>
+  ${hideChat ? '' : `<div id="chat-widget"><button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">Ask <span class="chat-toggle-long">about a priest</span></button>
+  <div id="chat-panel" hidden role="region" aria-label="Chat about a priest"><div id="chat-log" role="log" aria-live="polite" aria-label="Chat answers"></div>
+  <form id="chat-form"><label class="sr-only" for="chat-input">Ask about a priest</label><input id="chat-input" name="message" placeholder="e.g. Who is rated for a quick Mass?" required>
   <button type="submit">Ask</button></form>
-  <p class="small">Answers use approved-review averages with review counts only. Individual reviews are never quoted.</p></div></div>
-  <div id="consent-banner" class="consent-banner" hidden>
-  <p><strong>Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
+  <p class="small">Answers use approved-review averages with review counts only. Individual reviews are never quoted.</p></div></div>`}
+  <div id="consent-banner" class="consent-banner" hidden role="dialog" aria-labelledby="consent-title">
+  <p><strong id="consent-title">Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
   </div>
-  <script src="/chat.js"></script><script src="/places.js"></script><script src="/saved.js"></script><script src="/consent.js"></script><script src="/suggest.js"></script>
+  ${hideChat ? '' : `<script src="${assetUrl('chat.js')}"></script>`}<script src="${assetUrl('places.js')}"></script><script src="${assetUrl('saved.js')}"></script><script src="${assetUrl('consent.js')}"></script><script src="${assetUrl('suggest.js')}"></script>
   <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script>
   <script${nonceAttr}>(function(){document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-share]'):null;if(!b)return;var url=b.getAttribute('data-share-url')||location.href;var text=b.getAttribute('data-share-text')||'';var title=b.getAttribute('data-share-title')||document.title;var surface=b.getAttribute('data-share-surface')||'';if(typeof gtag==='function')gtag('event','share_click',{event_category:'engagement',event_label:surface});var note=b.parentNode?b.parentNode.querySelector('.share-note'):null;if(navigator.share){navigator.share({title:title,text:text||undefined,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text?text+' '+url:url).then(function(){if(note)note.textContent='Link copied.';},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script></body></html>`;
 }
@@ -2804,7 +2850,7 @@ app.get('/games', async (req, res) => {
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
   <section class="home-section">
-  <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton" style="height:120px;margin-top:12px"></div><div class="skeleton" style="height:120px;margin-top:12px"></div></div>
+  <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
   <script src="/arcade.js?v=${ARCADE_VERSION}"></script>
   <script${cspNonceAttr()}>(function () {
@@ -2838,7 +2884,7 @@ app.get('/saved', (req, res) => res.send(page('Saved priests', `
     <h1>Saved priests</h1>
     <p class="lede">Priests you saved while browsing. Saved only in this browser, on this device. No account, nothing leaves your browser.</p>
     </div>
-    <div id="saved-root"><p>Loading your saved priests&hellip;</p><div class="skeleton" style="height:96px;margin-top:12px"></div><div class="skeleton" style="height:96px;margin-top:12px"></div></div>
+    <div id="saved-root"><p>Loading your saved priests&hellip;</p><div class="skeleton skeleton-96"></div><div class="skeleton skeleton-96"></div></div>
     <noscript><p class="notice">Saved priests live in this browser, so this page needs JavaScript to show them.</p></noscript>`, '', { canonical: '/saved', noindex: true, description: 'Your saved priests on RateMyFather, stored only in this browser.' })));
 
 // Batch lookup for saved priests: full rows (with review stats) for ids
@@ -3846,13 +3892,43 @@ function srcCookieHash(raw) {
 // chosen star means). Field names and values are exactly what
 // the POST handler has always read, so submission behavior is
 // unchanged.
-function reviewFormHtml(p) {
-  const starGroup = (name, legend, sub, prompt, required) => `<fieldset class="star-field"><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
+// Accessible form errors (A-2, Batch 3): a summary with links to
+// each field, per-field error text wired with aria-describedby and
+// aria-invalid, and submitted values preserved (escaped) so a
+// server-side refusal never discards what the visitor typed.
+// Refused content returns only into the visitor's own field; it is
+// never stored or shown publicly.
+function formErrorsHtml(errors) {
+  if (!errors || !errors.length) return '';
+  const items = errors.map((e) => `<li><a href="#f-${esc(e.field)}">${esc(e.message)}</a></li>`).join('');
+  return `<div class="form-errors" role="alert" tabindex="-1" id="form-errors"><h2>There is a problem</h2><ul>${items}</ul></div>`;
+}
+function errFor(errors, field) { return (errors || []).find((e) => e.field === field) || null; }
+function fieldErrorHtml(errors, field) {
+  const e = errFor(errors, field);
+  return e ? `<p class="field-error" id="err-${esc(field)}">${esc(e.message)}</p>` : '';
+}
+function fieldAria(errors, field) {
+  return errFor(errors, field) ? ` aria-invalid="true" aria-describedby="err-${esc(field)}"` : '';
+}
+function reviewFormHead() {
+  return '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="' + assetUrl('review.js') + '"></script>';
+}
+function reviewFormHtml(p, values = {}, errors = []) {
+  const val = (k) => (values[k] == null ? '' : String(values[k]));
+  const starGroup = (name, legend, sub, prompt, required) => {
+    const chosen = val(name);
+    const anchor = ANCHORS[name] && ANCHORS[name][chosen];
+    return `<fieldset class="star-field" id="f-${name}" tabindex="-1"${fieldAria(errors, name)}><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
       <div class="star-input" data-star-group="${name}">
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="${name}" value="${v}"${required ? ' required' : ''}><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-${name}-${v}" name="${name}" value="${v}"${required ? ' required' : ''}${chosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS[name][v].label)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
-      <p class="small" data-anchor="${name}">${prompt}</p>
+      ${fieldErrorHtml(errors, name)}
+      <p class="small" data-anchor="${name}" aria-live="polite">${anchor ? esc(anchor.text) : prompt}</p>
       </fieldset>`;
+  };
+  const churchChosen = val('church_beauty');
+  const churchAnchor = ANCHORS.church_beauty[churchChosen];
   return `  <section class="rate-section">
     <div class="section-head">
       <p class="eyebrow">Your turn</p>
@@ -3860,6 +3936,7 @@ function reviewFormHtml(p) {
       <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">${formGuardFields()}
+      ${formErrorsHtml(errors)}
       <div class="form-progress" data-progress aria-hidden="true">
         <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
         <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
@@ -3873,26 +3950,27 @@ function reviewFormHtml(p) {
       ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
       ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
       <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
-      <fieldset class="star-field church-fieldset"><legend>Church beauty <span class="small">(the building itself)</span></legend>
+      <fieldset class="star-field church-fieldset" id="f-church_beauty" tabindex="-1"${fieldAria(errors, 'church_beauty')}><legend>Church beauty <span class="small">(the building itself)</span></legend>
       <div class="star-input" data-star-group="church_beauty">
-        <label class="star-opt star-none"><input type="radio" name="church_beauty" value="" checked><span class="star-none-text">No rating</span></label>
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" name="church_beauty" value="${v}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num">${v}</span></label>`).join('')}
+        <label class="star-opt star-none"><input type="radio" id="f-church_beauty-none" name="church_beauty" value=""${churchChosen === '' ? ' checked' : ''}><span class="star-none-text">No rating</span></label>
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-church_beauty-${v}" name="church_beauty" value="${v}"${churchChosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS.church_beauty[v].label)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
-      <p class="small" data-anchor="church_beauty">Optional. Pick a rating to see what it means.</p>
+      ${fieldErrorHtml(errors, 'church_beauty')}
+      <p class="small" data-anchor="church_beauty" aria-live="polite">${churchAnchor ? esc(churchAnchor.text) : 'Optional. Pick a rating to see what it means.'}</p>
       <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
       <p class="form-step">Step 3 of 4 &middot; Your visit</p>
-      <p><label>How long have you attended this parish or known this priest? (optional) <select name="attendance_duration">
-        <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
-      <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
+      <p><label for="f-attendance_duration">How long have you attended this parish or known this priest? (optional)</label> <select id="f-attendance_duration" name="attendance_duration"${fieldAria(errors, 'attendance_duration')}>
+        <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}"${val('attendance_duration') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'attendance_duration')}</p>
+      <p><label for="f-mass_context">Mass context (optional):</label> <input id="f-mass_context" name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass" value="${esc(val('mass_context'))}"></p>
       <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
       <div class="small"><p>Written review rules:</p><ul>
         <li>Keep it to your own experience and opinion.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
         <li>Do not make unverified factual allegations about any person.</li>
       </ul><p>Reviews that break these rules may be refused, held for moderation, or removed. See the <a href="/moderation">Content &amp; Moderation Policy</a>.</p></div>
-      <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
+      <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
-      <p><label><input type="checkbox" name="attest" required> I confirm I am 18 or older and this review is my own honest opinion.</label></p>
+      <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion.</label>${fieldErrorHtml(errors, 'attest')}</p>
       <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
     </form>
   </section>`;
@@ -3992,7 +4070,7 @@ app.get('/priest/:id', async (req, res) => {
   const scoreBoxLg = avg == null
     ? `<span class="score-box-lg unrated">${UNRATED_LABEL}</span>`
     : `<span class="score-box-lg"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
-  const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}</span><span class="bar-track"><span class="bar-fill" style="width:${(Number(v) / 5 * 100).toFixed(0)}%"></span></span><span class="bar-value">${fmtAvg(v)}</span><span class="small">${esc(anchorLabelForAvg(key, v))}</span></div>`;
+  const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}</span><span class="bar-track"><span class="bar-fill w-${Math.round(Number(v) / 5 * 100)}"></span></span><span class="bar-value">${fmtAvg(v)}</span><span class="small">${esc(anchorLabelForAvg(key, v))}</span></div>`;
   const barsHtml = st && st.n
     ? bar('Pace of Mass', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Likability', 'likability', st.likability)
     : '';
@@ -4028,7 +4106,7 @@ app.get('/priest/:id', async (req, res) => {
       const rowsHtml = [5, 4, 3, 2, 1].map((s) => {
         const n = byStar[s];
         const pct = st.n ? Math.round((n / st.n) * 100) : 0;
-        return `<div class="dist-row"><span class="dist-star">${s} &#9733;</span><span class="bar-track"><span class="bar-fill" style="width:${pct}%"></span></span><span class="dist-n">${n} review${n === 1 ? '' : 's'}</span></div>`;
+        return `<div class="dist-row"><span class="dist-star">${s} &#9733;</span><span class="bar-track"><span class="bar-fill w-${pct}"></span></span><span class="dist-n">${n} review${n === 1 ? '' : 's'}</span></div>`;
       }).join('');
       distHtml = `<div class="dist"><p class="dist-title">How the ${st.n} reviews break down</p>${rowsHtml}</div>`;
     } catch (e) { console.error('distribution query failed', e.message); }
@@ -4151,21 +4229,23 @@ app.get('/priest/:id', async (req, res) => {
         ${lifeStatusHtml(p)}
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
-        ${INACTIVE_LIFE_SET.has(p.life_status) ? '' : `<p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>`}
-        <p>${saveBtn(p, 'Save this priest')}</p>
-        <p class="small"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
-        <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${p.name} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
       </header>
-      <dl class="profile-facts">${factRows.join('')}</dl>
-      <div class="rule" aria-hidden="true"><span></span></div>
-      <section class="rating-summary band" aria-label="Rating summary">
-        <p class="eyebrow">Ratings</p>
+      <section class="rating-summary band" aria-labelledby="rating-summary-heading">
+        <h2 class="eyebrow" id="rating-summary-heading">Ratings</h2>
         <div class="score-row">${scoreBoxLg}${barsHtml ? `<div class="bars">${barsHtml}</div>` : ''}</div>
         ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
         ${distHtml}
         ${st && st.n ? '<p class="small">The overall score is the average of homily and likability. Pace of Mass measures speed only, not quality, and is not part of the overall score. <a href="/how">How ratings and rankings work</a></p>' : ''}
+        <p class="profile-note">${DISCLAIMER}</p>
       </section>
-      <p class="profile-note">${DISCLAIMER}</p>
+      <div class="profile-actions">
+        ${INACTIVE_LIFE_SET.has(p.life_status) ? '' : `<p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>`}
+        <p>${saveBtn(p, 'Save this priest')}</p>
+        <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${p.name} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
+      </div>
+      <p class="small profile-secondary-actions"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
+      <div class="rule" aria-hidden="true"><span></span></div>
+      <dl class="profile-facts">${factRows.join('')}</dl>
     </div>
   </article>
   <section class="reviews-section">
@@ -4201,7 +4281,7 @@ app.get('/priest/:id/review', async (req, res) => {
   ensureSrcCookie(req, res);
   res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
   <h1>Rate ${esc(p.name)}</h1>
-${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + JSON.stringify(ANCHORS).replace(/</g, '\\u003c') + ';</script><script src="/review.js"></script>', { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: metaDescription(`Write an anonymous review of ${p.name} on RateMyFather.`, ['Pace of Mass, homily, and likability.']) }));
+${reviewFormHtml(p)}`, reviewFormHead(), { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: metaDescription(`Write an anonymous review of ${p.name} on RateMyFather.`, ['Pace of Mass, homily, and likability.']) }));
 });
 
 
@@ -4212,8 +4292,14 @@ ${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + J
 // duplicate and burst checks themselves are unchanged.
 app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const pid = Number(req.params.id);
-  const { rows } = await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
+  const { rows } = await pool.query(`SELECT id, name FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));
+  // A-2: validation failures re-render the form with the visitor's
+  // own values preserved and an error summary; status codes and
+  // audit calls are exactly as before.
+  const fail = (status, errors, title = 'Review not submitted') => res.status(status).send(page(title,
+    `<p><a href="/priest/${pid}">&larr; Back to the profile</a></p><h1>Rate ${esc(rows[0].name)}</h1>${reviewFormHtml({ id: pid, name: rows[0].name }, req.body, errors)}`,
+    reviewFormHead(), { canonical: `/priest/${pid}/review`, noindex: true }));
   const pace = Number(req.body.pace), homily = Number(req.body.homily), likability = Number(req.body.likability);
   const body = (req.body.body || '').trim().slice(0, 2000);
   const massContext = (req.body.mass_context || '').trim().slice(0, 120);
@@ -4224,24 +4310,27 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const churchBeauty = churchRaw === '' ? null : Number(churchRaw);
   if (churchBeauty !== null && !(Number.isInteger(churchBeauty) && churchBeauty >= 1 && churchBeauty <= 5)) {
     await audit('review_validation_failed', 'priest', pid, 'church_beauty');
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Church beauty, if given, must be a whole number from 1 to 5.</p>'));
+    return fail(400, [{ field: 'church_beauty', message: 'Church beauty, if given, must be a whole number from 1 to 5.' }]);
   }
-  if (![pace, homily, likability].every((v) => Number.isInteger(v) && v >= 1 && v <= 5)) {
+  const ratingErrors = [['pace', pace, 'Pace of Mass'], ['homily', homily, 'Homily'], ['likability', likability, 'Likability']]
+    .filter(([, v]) => !(Number.isInteger(v) && v >= 1 && v <= 5))
+    .map(([field, , label]) => ({ field, message: `${label} must be a whole number from 1 to 5.` }));
+  if (ratingErrors.length) {
     await audit('review_validation_failed', 'priest', pid, 'ratings');
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Each rating must be a whole number from 1 to 5.</p>'));
+    return fail(400, ratingErrors);
   }
   // Attendance is optional (audit item 7): empty stores NULL; a
   // non-empty value must still be one of the offered options, so the
   // stored vocabulary the profile display relies on cannot drift.
   if (attendance !== '' && !ATTENDANCE_OPTIONS.includes(attendance)) {
     await audit('review_validation_failed', 'priest', pid, 'attendance');
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>That attendance choice is not one of the options. Please pick from the list or leave it blank.</p>'));
+    return fail(400, [{ field: 'attendance_duration', message: 'That attendance choice is not one of the options. Please pick from the list or leave it blank.' }]);
   }
   // One combined attestation (audit item 7), replacing the two separate
   // checkboxes. The Terms page already states it as one confirmation.
   if (!req.body.attest) {
     await audit('review_validation_failed', 'priest', pid, 'attestation');
-    return res.status(400).send(page('Review not submitted', '<h1>Review not submitted</h1><p>Please confirm you are 18 or older and that the review is your own honest opinion.</p>'));
+    return fail(400, [{ field: 'attest', message: 'Please confirm you are 18 or older and that the review is your own honest opinion.' }]);
   }
   const token = sourceTokenHash(req);
   const bHash = srcCookieHash(ensureSrcCookie(req, res));
@@ -4251,19 +4340,19 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     const msg = screen.reason === 'profanity'
       ? 'Reviews with bad language are not accepted. Please reword your review without the bad language. Nothing was published and nothing is held.'
       : 'Reviews containing private contact details such as phone numbers or email addresses are not accepted. Nothing was published and nothing is held.';
-    return res.status(400).send(page('Review refused', `<h1>Review refused</h1><p>${msg}</p>`));
+    return fail(400, [{ field: 'body', message: msg }], 'Review refused');
   }
   // Duplicate check: same priest, same source token (any non-rejected review).
   const dup = await pool.query(`SELECT id FROM reviews WHERE priest_id=$1 AND status <> 'rejected' AND (source_token_hash=$2 OR browser_token_hash=$3) LIMIT 1`, [pid, token, bHash]);
   if (dup.rows.length) {
     await audit('review_refused', 'priest', pid, 'duplicate');
-    return res.status(400).send(page('Review refused', '<h1>Review refused</h1><p>You have already submitted a review of this priest. Repeat reviews of the same priest from the same source are not accepted.</p>'));
+    return fail(400, [{ field: 'body', message: 'You have already submitted a review of this priest. Repeat reviews of the same priest from the same source are not accepted.' }], 'Review refused');
   }
   // Burst check: more than BURST_LIMIT reviews in the last hour from this source.
   const burst = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE source_token_hash=$1 AND created_at > NOW() - INTERVAL '1 hour'`, [token]);
   if (burst.rows[0].n >= BURST_LIMIT) {
     await audit('review_refused', 'priest', pid, 'burst');
-    return res.status(429).send(page('Review refused', `<h1>Review refused</h1><p>Too many reviews in a short time. After ${BURST_LIMIT} reviews in an hour from one source, further reviews are refused. Please try again later.</p>`));
+    return fail(429, [{ field: 'body', message: `Too many reviews in a short time. After ${BURST_LIMIT} reviews in an hour from one source, further reviews are refused. Please try again later.` }], 'Review refused');
   }
   let status = screen.outcome === 'approve' ? 'approved' : 'pending';
   let abuseFlag = !!screen.abuseFlag;
@@ -4322,19 +4411,80 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
 });
 
 // ---------- public feed-in: add priest, report, correction, legal ----------
-app.get('/add-priest', (req, res) => res.send(page('Add a priest', `<h1>Add a priest</h1>
+// Public feed-in forms (A-2): one renderer per form, used by both
+// the GET page and the validation-failure re-render, so preserved
+// values, field ids, and error wiring cannot drift between them.
+function addPriestFormHtml(values = {}, errors = []) {
+  const v = (k) => esc(values[k] == null ? '' : String(values[k]));
+  return `<h1>Add a priest</h1>
   <p>Submitted priests are held for moderation before going public. Approved user-added priests are marked as user-added.</p>
   <form action="/add-priest" method="post">${formGuardFields()}
-    <p><label>Name (required): <input name="name" required maxlength="200"></label></p>
-    <p><label>Parish: <input name="parish" maxlength="200"></label></p>
-    <p><label>City: <input name="city" maxlength="100"></label></p>
-    <p><label>State: <input name="state" maxlength="2"></label></p>
-    <p><label>ZIP (optional, only used for exact-ZIP matching of this user-added profile): <input name="zip" pattern="\\d{5}"></label></p>
-    <button type="submit">Submit for moderation</button></form>`, '', { canonical: '/add-priest', description: 'Add a priest who is missing from the RateMyFather directory. Submissions are held for moderation before going public.' })));
+    ${formErrorsHtml(errors)}
+    <p><label for="f-name">Name (required):</label> <input id="f-name" name="name" required maxlength="200" value="${v('name')}"${fieldAria(errors, 'name')}>${fieldErrorHtml(errors, 'name')}</p>
+    <p><label for="f-parish">Parish:</label> <input id="f-parish" name="parish" maxlength="200" value="${v('parish')}"></p>
+    <p><label for="f-city">City:</label> <input id="f-city" name="city" maxlength="100" value="${v('city')}"></p>
+    <p><label for="f-state">State:</label> <input id="f-state" name="state" maxlength="2" value="${v('state')}"></p>
+    <p><label for="f-zip">ZIP (optional, only used for exact-ZIP matching of this user-added profile):</label> <input id="f-zip" name="zip" pattern="\\d{5}" value="${v('zip')}"${fieldAria(errors, 'zip')}>${fieldErrorHtml(errors, 'zip')}</p>
+    <button type="submit">Submit for moderation</button></form>`;
+}
+function reportFormHtml(values = {}, errors = []) {
+  const v = (k) => esc(values[k] == null ? '' : String(values[k]));
+  return `<h1>Report a review</h1>
+  <p>Reporting only flags the review for the moderation queue. It does not remove anything by itself.</p>
+  <form action="/report" method="post">${formGuardFields()}
+    ${formErrorsHtml(errors)}
+    <input type="hidden" name="review_id" value="${v('review_id')}">
+    <input type="hidden" name="priest_id" value="${v('priest_id')}">
+    <p><label for="f-reason">Reason:</label> <select id="f-reason" name="reason" required${fieldAria(errors, 'reason')}><option value="">Choose</option>
+      ${REPORT_REASONS.map((r) => `<option${values.reason === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'reason')}</p>
+    <p><label for="f-details">Details (optional):</label><br><textarea id="f-details" name="details" rows="4" maxlength="2000"${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
+    <button type="submit">Submit report</button></form>`;
+}
+function correctionFormHtml(priestId, values = {}, errors = []) {
+  const v = (k) => esc(values[k] == null ? '' : String(values[k]));
+  const type = values.type || 'correction';
+  return `<h1>Correction, right of reply, or removal request</h1>
+  <p>Use this form for a correction to a listing, a right of reply to a review, or a removal request. Submissions go to the moderation queue. Any contact details you provide are never published.</p>
+  <form action="/correction" method="post">${formGuardFields()}
+    ${formErrorsHtml(errors)}
+    <input type="hidden" name="priest_id" value="${esc(priestId == null ? '' : String(priestId))}">
+    <p><label for="f-type">Type:</label> <select id="f-type" name="type" required${fieldAria(errors, 'type')}><option value="correction"${type === 'correction' ? ' selected' : ''}>Correction</option><option value="reply"${type === 'reply' ? ' selected' : ''}>Right of reply</option><option value="removal"${type === 'removal' ? ' selected' : ''}>Removal request</option></select>${fieldErrorHtml(errors, 'type')}</p>
+    <p><label for="f-details">Details (required):</label><br><textarea id="f-details" name="details" rows="5" maxlength="3000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
+    <p><label for="f-contact">Contact (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
+    <button type="submit">Submit</button></form>`;
+}
+function scheduleReportFormHtml(ent, values = {}, errors = []) {
+  const v = (k) => esc(values[k] == null ? '' : String(values[k]));
+  const intro = ent
+    ? `<p>The Mass schedule shown for <strong>${esc(ent.name)}</strong> (${esc(ent.city)}, ${esc(ent.state)}) is copied from the parish's or diocese's own published schedule, with the source and the date it was checked shown under the times. If a time has changed, tell us here. Reports go to the moderation queue; a confirmed error gets the schedule corrected or hidden. Any contact details you provide are never published.</p>`
+    : '<p>Reports go to the moderation queue. Any contact details you provide are never published.</p>';
+  return `<h1>Report a wrong Mass time</h1>
+  ${intro}
+  <form action="/schedule-report" method="post">${formGuardFields()}
+    ${formErrorsHtml(errors)}
+    <input type="hidden" name="parish_id" value="${esc(ent ? ent.id : (values.parish_id || ''))}">
+    <p><label for="f-details">What is wrong, and what should it be? (required):</label><br><textarea id="f-details" name="details" rows="5" maxlength="3000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
+    <p><label for="f-contact">Contact (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
+    <button type="submit">Submit report</button></form>`;
+}
+function legalFormHtml(values = {}, errors = []) {
+  const v = (k) => esc(values[k] == null ? '' : String(values[k]));
+  return `<h1>Legal notices</h1>
+  <p>Use this form to submit a legal notice. Notices go to the moderation queue. No personal email is published on this site.</p>
+  <form action="/legal" method="post">${formGuardFields()}
+    ${formErrorsHtml(errors)}
+    <p><label for="f-details">Notice (required):</label><br><textarea id="f-details" name="details" rows="6" maxlength="5000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
+    <p><label for="f-contact">Contact (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
+    <button type="submit">Submit notice</button></form>`;
+}
+
+app.get('/add-priest', (req, res) => res.send(page('Add a priest', addPriestFormHtml(), '', { canonical: '/add-priest', description: 'Add a priest who is missing from the RateMyFather directory. Submissions are held for moderation before going public.' })));
 app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const name = (req.body.name || '').trim();
-  if (!name) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name is required.</p>'));
-  if (name.length > 200) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name must be 200 characters or fewer.</p>'));
+  const fail = (errors) => res.status(400).send(page('Not submitted', addPriestFormHtml(req.body, errors), '', { canonical: '/add-priest', noindex: true }));
+  if (!name) return fail([{ field: 'name', message: 'A name is required.' }]);
+  if (name.length > 200) return fail([{ field: 'name', message: 'A name must be 200 characters or fewer.' }]);
+  if (req.body.zip && !/^\d{5}$/.test(String(req.body.zip).trim())) return fail([{ field: 'zip', message: 'ZIP must be five digits, or leave it blank.' }]);
   const parish = (req.body.parish || '').trim().slice(0, 200) || null;
   const city = (req.body.city || '').trim().slice(0, 100) || null;
   const state = (req.body.state || '').trim().toUpperCase().slice(0, 2) || null;
@@ -4345,19 +4495,15 @@ app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   res.send(page('Submitted', '<h1>Thank you</h1><p>This priest has been submitted and is held for moderation. It will not appear publicly until an owner approves it.</p>'));
 });
 
-app.get('/report', async (req, res) => res.send(page('Report a review', `<h1>Report a review</h1>
-  <p>Reporting only flags the review for the moderation queue. It does not remove anything by itself.</p>
-  <form action="/report" method="post">${formGuardFields()}
-    <input type="hidden" name="review_id" value="${esc(req.query.review || '')}">
-    <input type="hidden" name="priest_id" value="${esc(req.query.priest || '')}">
-    <p><label>Reason: <select name="reason" required><option value="">Choose</option>
-      <option>Contains a factual allegation</option><option>Abusive or harassing</option>
-      <option>Private information</option><option>Spam</option><option>Other</option></select></label></p>
-    <p><label>Details (optional):<br><textarea name="details" rows="4" maxlength="2000"></textarea></label></p>
-    <button type="submit">Submit report</button></form>`, '', { canonical: '/report', noindex: true, description: 'Report a review on RateMyFather for the moderation queue.' })));
+app.get('/report', async (req, res) => res.send(page('Report a review',
+  reportFormHtml({ review_id: req.query.review || '', priest_id: req.query.priest || '' }),
+  '', { canonical: '/report', noindex: true, description: 'Report a review on RateMyFather for the moderation queue.' })));
 const REPORT_REASONS = ['Contains a factual allegation', 'Abusive or harassing', 'Private information', 'Spam', 'Other'];
 app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
-  const reason = REPORT_REASONS.includes(req.body.reason) ? req.body.reason : 'Other';
+  const fail = (errors) => res.status(400).send(page('Not submitted', reportFormHtml(req.body, errors), '', { canonical: '/report', noindex: true }));
+  if (!REPORT_REASONS.includes(req.body.reason)) return fail([{ field: 'reason', message: 'Please choose a reason.' }]);
+  if ((req.body.details || '').trim().length > 2000) return fail([{ field: 'details', message: 'Details must be 2000 characters or fewer.' }]);
+  const reason = req.body.reason;
   const details = (req.body.details || '').trim().slice(0, 2000) || null;
   await pool.query(`INSERT INTO reports (review_id, priest_id, reason, details) VALUES ($1,$2,$3,$4)`,
     [numOrNull(req.body.review_id), numOrNull(req.body.priest_id), reason, details]);
@@ -4365,20 +4511,17 @@ app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res)
   res.send(page('Report received', '<h1>Report received</h1><p>Thank you. The report has been flagged for the moderation queue. Nothing has been removed by this report alone.</p>'));
 });
 
-app.get('/priest/:id/correct', async (req, res) => res.send(page('Correction or removal request', `<h1>Correction, right of reply, or removal request</h1>
-  <p>Use this form for a correction to a listing, a right of reply to a review, or a removal request. Submissions go to the moderation queue. Any contact details you provide are never published.</p>
-  <form action="/correction" method="post">${formGuardFields()}
-    <input type="hidden" name="priest_id" value="${esc(req.params.id)}">
-    <p><label>Type: <select name="type" required><option value="correction">Correction</option><option value="reply">Right of reply</option><option value="removal">Removal request</option></select></label></p>
-    <p><label>Details (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
-    <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
-    <button type="submit">Submit</button></form>`, '', { canonical: `/priest/${esc(req.params.id)}/correct`, noindex: true, description: 'Correction, right of reply, or removal request for a RateMyFather priest profile.' })));
+app.get('/priest/:id/correct', async (req, res) => res.send(page('Correction or removal request',
+  correctionFormHtml(req.params.id), '', { canonical: `/priest/${esc(req.params.id)}/correct`, noindex: true, description: 'Correction, right of reply, or removal request for a RateMyFather priest profile.' })));
 app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const priestId = numOrNull(req.body.priest_id);
   const details = (req.body.details || '').trim();
-  if (!details || !priestId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a priest are required.</p>'));
-  if (details.length > 3000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details must be 3000 characters or fewer.</p>'));
-  const type = ['correction', 'reply', 'removal'].includes(req.body.type) ? req.body.type : 'correction';
+  const fail = (errors) => res.status(400).send(page('Not submitted', correctionFormHtml(req.body.priest_id, req.body, errors), '', { noindex: true }));
+  if (!priestId) return fail([{ field: 'details', message: 'Details and a priest are required. Please use the correction form on the priest profile.' }]);
+  if (!details) return fail([{ field: 'details', message: 'Details are required.' }]);
+  if (details.length > 3000) return fail([{ field: 'details', message: 'Details must be 3000 characters or fewer.' }]);
+  if (!['correction', 'reply', 'removal'].includes(req.body.type)) return fail([{ field: 'type', message: 'Please choose a type.' }]);
+  const type = req.body.type;
   const contact = (req.body.contact || '').trim().slice(0, 200) || null;
   await pool.query(`INSERT INTO corrections (priest_id, type, details, contact) VALUES ($1,$2,$3,$4)`,
     [priestId, type, details, contact]);
@@ -4395,21 +4538,18 @@ app.get('/schedule-report/:parishId', async (req, res) => {
   const parishId = numOrNull(req.params.parishId);
   const ent = parishId ? (await pool.query(`SELECT id, name, city, state FROM parishes WHERE id=$1 AND status='active'`, [parishId])).rows[0] : null;
   if (!ent) return res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a listing for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
-  res.send(page('Report a wrong Mass time', `<h1>Report a wrong Mass time</h1>
-  <p>The Mass schedule shown for <strong>${esc(ent.name)}</strong> (${esc(ent.city)}, ${esc(ent.state)}) is copied from the parish's or diocese's own published schedule, with the source and the date it was checked shown under the times. If a time has changed, tell us here. Reports go to the moderation queue; a confirmed error gets the schedule corrected or hidden. Any contact details you provide are never published.</p>
-  <form action="/schedule-report" method="post">${formGuardFields()}
-    <input type="hidden" name="parish_id" value="${ent.id}">
-    <p><label>What is wrong, and what should it be? (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
-    <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
-    <button type="submit">Submit report</button></form>`, '', { canonical: `/schedule-report/${ent.id}`, noindex: true, description: 'Report a wrong Mass time on RateMyFather for re-checking against the parish.' }));
+  res.send(page('Report a wrong Mass time', scheduleReportFormHtml(ent), '', { canonical: `/schedule-report/${ent.id}`, noindex: true, description: 'Report a wrong Mass time on RateMyFather for re-checking against the parish.' }));
 });
 app.post('/schedule-report', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const parishId = numOrNull(req.body.parish_id);
   const details = (req.body.details || '').trim();
-  if (!details || !parishId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a parish are required.</p>'));
-  if (details.length > 3000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details must be 3000 characters or fewer.</p>'));
-  const ent = (await pool.query(`SELECT id FROM parishes WHERE id=$1 AND status='active'`, [parishId])).rows[0];
-  if (!ent) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>That parish is not in the directory.</p>'));
+  let ent = null;
+  const fail = (errors) => res.status(400).send(page('Not submitted', scheduleReportFormHtml(ent, req.body, errors), '', { noindex: true }));
+  if (!parishId) return fail([{ field: 'details', message: 'Details and a parish are required.' }]);
+  if (!details) return fail([{ field: 'details', message: 'Details are required.' }]);
+  if (details.length > 3000) return fail([{ field: 'details', message: 'Details must be 3000 characters or fewer.' }]);
+  ent = (await pool.query(`SELECT id, name, city, state FROM parishes WHERE id=$1 AND status='active'`, [parishId])).rows[0] || null;
+  if (!ent) return fail([{ field: 'details', message: 'That parish is not in the directory.' }]);
   const sched = await parishSchedule(parishId);
   const contact = (req.body.contact || '').trim().slice(0, 200) || null;
   await pool.query(`INSERT INTO corrections (priest_id, parish_id, schedule_version_id, type, details, contact) VALUES (NULL,$1,$2,'schedule',$3,$4)`,
@@ -4418,16 +4558,12 @@ app.post('/schedule-report', publicCsrf, publicFormGuard, submitLimiter, async (
   res.send(page('Report received', '<h1>Report received</h1><p>Thank you. Your report has been flagged for the moderation queue. The schedule stays as published until it is re-checked against the parish or diocese.</p>'));
 });
 
-app.get('/legal', (req, res) => res.send(page('Legal notices', `<h1>Legal notices</h1>
-  <p>Use this form to submit a legal notice. Notices go to the moderation queue. No personal email is published on this site.</p>
-  <form action="/legal" method="post">${formGuardFields()}
-    <p><label>Notice (required):<br><textarea name="details" rows="6" maxlength="5000" required></textarea></label></p>
-    <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
-    <button type="submit">Submit notice</button></form>`, '', { canonical: '/legal', description: 'Legal notices for RateMyFather: how to submit a notice about content on the site, and how notices are handled.' })));
+app.get('/legal', (req, res) => res.send(page('Legal notices', legalFormHtml(), '', { canonical: '/legal', description: 'Legal notices for RateMyFather: how to submit a notice about content on the site, and how notices are handled.' })));
 app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const details = (req.body.details || '').trim();
-  if (!details) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text is required.</p>'));
-  if (details.length > 5000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text must be 5000 characters or fewer.</p>'));
+  const fail = (errors) => res.status(400).send(page('Not submitted', legalFormHtml(req.body, errors), '', { canonical: '/legal', noindex: true }));
+  if (!details) return fail([{ field: 'details', message: 'Notice text is required.' }]);
+  if (details.length > 5000) return fail([{ field: 'details', message: 'Notice text must be 5000 characters or fewer.' }]);
   const contact = (req.body.contact || '').trim().slice(0, 200) || null;
   await pool.query(`INSERT INTO legal_notices (details, contact) VALUES ($1,$2)`, [details, contact]);
   await audit('legal_notice_submitted', 'legal_notice', null, '');
@@ -5441,9 +5577,9 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
     <p class="lede">Each rating is 1 to 5 in three categories.</p>
   </div>
   <div class="how-cats">
-    <div class="how-cat-card card--ruled"><h3>Pace of Mass</h3><p><strong>Pace of Mass measures speed only.</strong> 5 is brisk and quick, 1 is very slow. Pace of Mass is not a quality grade: a slow Mass is not a bad Mass.</p></div>
-    <div class="how-cat-card card--ruled"><h3>Homily</h3><p><strong>Homily performance:</strong> 1 is poor, 5 is excellent.</p></div>
-    <div class="how-cat-card card--ruled"><h3>Likability</h3><p><strong>Likability:</strong> 1 is not likable, 5 is very likable.</p></div>
+    <div class="how-cat-card card--ruled"><h2>Pace of Mass</h2><p><strong>Pace of Mass measures speed only.</strong> 5 is brisk and quick, 1 is very slow. Pace of Mass is not a quality grade: a slow Mass is not a bad Mass.</p></div>
+    <div class="how-cat-card card--ruled"><h2>Homily</h2><p><strong>Homily performance:</strong> 1 is poor, 5 is excellent.</p></div>
+    <div class="how-cat-card card--ruled"><h2>Likability</h2><p><strong>Likability:</strong> 1 is not likable, 5 is very likable.</p></div>
   </div>
   <section class="how-section"><h2>What the stars mean</h2>
   <p>Each star has a plain description, the same one shown in the review form, so a reviewer picks from a real basis instead of guessing.</p>
@@ -6921,9 +7057,10 @@ app.get('/owner', requireOwner, async (req, res) => {
     const note = f.notes && f.notes.length ? ` <span class="small">${esc(f.notes[f.notes.length - 1])}</span>` : '';
     const src = f.confirming && f.confirming.url ? ` <a href="${esc(f.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
     const contra = f.contradicting && f.contradicting.url ? ` <a href="${esc(f.contradicting.url)}" target="_blank" rel="noopener">contradicting source</a>` : '';
-    return `<br><strong class="badge" style="background:${b[1]};color:#fff">AUTO-VERIFY: ${b[0]}</strong>${note}${src}${contra}`;
+    const badgeCls = b[1] === '#2e7d32' ? 'av-badge-green' : b[1] === '#b8452a' ? 'av-badge-red' : b[1] === '#b8860b' ? 'av-badge-gold' : 'av-badge-grey';
+    return `<br><strong class="badge ${badgeCls}">AUTO-VERIFY: ${b[0]}</strong>${note}${src}${contra}`;
   };
-  const act = (action, id, cls) => `<form action="/owner/${action}/${id}" method="post" style="display:inline"><button type="submit"${cls ? ` class="${cls}"` : ''}>`;
+  const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
   // Re-verification rows name priests too; add their ids to the bulk
   // lookup before it runs.
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
@@ -7012,7 +7149,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${meta}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${act('review-approve', r.id)}Approve</button></form> ${act('review-reject', r.id)}Reject</button></form> ${act('review-delete', r.id)}Delete</button></form></div>
+    <div class="owner-actions">${act('review-approve', r.id, null, `Approve review of ${p ? p.name : 'this priest'}`)}Approve</button></form> ${act('review-reject', r.id, null, `Reject review of ${p ? p.name : 'this priest'}`)}Reject</button></form> ${act('review-delete', r.id, null, `Delete review of ${p ? p.name : 'this priest'}`)}Delete</button></form></div>
     </article>`;
   };
   const abuseRows = abuseFlagged.map(reviewCard).join('') || '<p>None</p>';
@@ -7031,7 +7168,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">Added by a visitor &middot; ${submittedLine(p)}</p>
     ${av ? avFindingLine(av.classification, av.evidence) : '<p class="owner-why"><strong>What the checker found:</strong> The checker has not looked at this one yet.</p>'}
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${canApply ? `${act('priest-apply', p.id, 'owner-apply-btn')}Apply — publish with verification</button></form> ` : ''}${act('priest-approve', p.id)}Approve</button></form> ${act('priest-reject', p.id)}Reject</button></form></div>
+    <div class="owner-actions">${canApply ? `${act('priest-apply', p.id, 'owner-apply-btn', `Apply and publish ${p.name} with verification`)}Apply — publish with verification</button></form> ` : ''}${act('priest-approve', p.id, null, `Approve ${p.name}`)}Approve</button></form> ${act('priest-reject', p.id, null, `Reject ${p.name}`)}Reject</button></form></div>
     </article>`;
   }).join('') || '<p>None</p>';
   const reportRows = pendingReports.map((r) => {
@@ -7051,7 +7188,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${revLine}
     <p class="owner-meta small">${submittedLine(r)}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${act('report-resolve', r.id)}Resolve</button></form></div>
+    <div class="owner-actions">${act('report-resolve', r.id, null, `Resolve report about ${p ? p.name : 'a review'}`)}Resolve</button></form></div>
     </article>`;
   }).join('') || '<p>None</p>';
   const corrTypeWord = (t) => ({ correction: 'Correction request', reply: 'Right of reply', removal: 'Removal request' }[t] || t);
@@ -7068,7 +7205,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : ''}
       <p class="owner-why"><strong>Why it needs you:</strong> Someone says the Mass times for this parish are wrong.</p>
       <p class="owner-verdict"><strong>Recommendation: check the parish&rsquo;s Mass times; if they are wrong, fix the schedule, then Resolve.</strong> Resolve only closes this report.</p>
-      <div class="owner-actions">${act('correction-resolve', r.id)}Resolve</button></form></div>
+      <div class="owner-actions">${act('correction-resolve', r.id, null, `Resolve Mass times report for ${r.parish_name || 'this parish'}`)}Resolve</button></form></div>
       </article>`;
     }
     const p = priestById(r.priest_id);
@@ -7122,7 +7259,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${whatLine ? `<p class="owner-apply-what"><strong>What Apply does:</strong> ${esc(whatLine)} The old listing is backed up and the change can be undone below.</p>` : ''}
     <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${whatLine ? `${act('correction-apply', r.id, 'owner-apply-btn')}Apply this change</button></form> ` : ''}${act('correction-resolve', r.id)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id)}Verify priest</button></form></div>
+    <div class="owner-actions">${whatLine ? `${act('correction-apply', r.id, 'owner-apply-btn', `Apply this change for ${p ? p.name : 'this priest'}`)}Apply this change</button></form> ` : ''}${act('correction-resolve', r.id, null, `Resolve ${corrTypeWord(r.type).toLowerCase()} for ${p ? p.name : 'this priest'}`)}Resolve</button></form>${r.type === 'reply' ? ` ${act('correction-publish-response', r.id, null, `Publish response from ${p ? p.name : 'this priest'}`)}Publish response</button></form>` : ''} ${act('priest-verify', r.priest_id, null, `Verify ${p ? p.name : 'this priest'}`)}Verify priest</button></form></div>
     </article>`;
   }).join('') || '<p>None</p>';
   const legalRows = pendingLegal.map((r) => `<article class="owner-item">
@@ -7131,7 +7268,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   <p class="owner-meta small">${submittedLine(r)}</p>
   <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
   <p class="owner-verdict"><strong>Recommendation: read it, then Resolve.</strong> Resolve only closes it.</p>
-  <div class="owner-actions">${act('legal-resolve', r.id)}Resolve</button></form></div>
+  <div class="owner-actions">${act('legal-resolve', r.id, null, `Resolve legal notice submitted ${new Date(r.created_at).toISOString().slice(0, 10)}`)}Resolve</button></form></div>
   </article>`).join('') || '<p>None</p>';
   const avRows = avLog.map((l) => {
     const ev = l.evidence || {};
@@ -7153,12 +7290,12 @@ app.get('/owner', requireOwner, async (req, res) => {
       : l.status === 'needs_owner' ? ' (interrupted apply, needs your ruling)'
       : l.status === 'applying' ? ' (apply interrupted, recovery pending)'
       : l.status === 'failed' ? ' (failed)' : '';
-    const undoBtn = (l.status === 'applied' || l.status === 'recovered') && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
+    const undoBtn = (l.status === 'applied' || l.status === 'recovered') && !l.undone_at ? ` ${act('auto-verify/undo', l.id, null, `Undo change for ${l.priest_name || 'this priest'}`)}Undo</button></form>` : '';
     const byOwner = l.process === autoVerify.OWNER_PROCESS ? ' <span class="small">(applied by you)</span>' : '';
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${esc(l.kind)}: ${esc(l.priest_name || '')} &mdash; <strong>${esc(l.classification)}</strong>${state}${byOwner}${note}${recNote}${src}${undoBtn}</li>`;
   }).join('') || '<li>No auto-verification activity yet.</li>';
   const avStuckBlock = avStuck.length ? `<p><strong>${avStuck.length} interrupted appl${avStuck.length === 1 ? 'y' : 'ies'} need${avStuck.length === 1 ? 's' : ''} recovery.</strong> <span class="small">The process died mid-apply; nothing further was applied. Recovery checks each one against its stored before-state and either completes it (only if it fully landed), rolls it back exactly, or flags it for your ruling.</span></p>
-    <form action="/owner/auto-verify/recover" method="post" style="display:inline"><button type="submit">Recover interrupted applies now</button></form>` : '';
+    <form action="/owner/auto-verify/recover" method="post" class="inline-form"><button type="submit">Recover interrupted applies now</button></form>` : '';
   // Re-verification cadence (Dec 6, 2026): oldest-first sweep of
   // verified-current assignments, post-appointment-season. Progress
   // is computed live from the re-verification log rows, so the
@@ -7183,7 +7320,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const note = ev.notes && ev.notes.length ? ` <span class="small">${esc(ev.notes[ev.notes.length - 1])}</span>` : '';
     const src = ev.confirming && ev.confirming.url ? ` <a href="${esc(ev.confirming.url)}" target="_blank" rel="noopener">evidence</a>` : '';
     const state = l.undone_at ? ' (undone)' : (l.status === 'applied' ? ' (verification date refreshed)' : '');
-    const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id)}Undo</button></form>` : '';
+    const undoBtn = l.status === 'applied' && !l.undone_at ? ` ${act('auto-verify/undo', l.id, null, `Undo change for ${(priestById(l.priest_id) || {}).name || 'this priest'}`)}Undo</button></form>` : '';
     return `<li>${esc(new Date(l.created_at).toISOString().slice(0, 16).replace('T', ' '))} ${priestLine(priestById(l.priest_id))} &mdash; <strong>${esc(RV_LABELS[l.classification] || l.classification)}</strong>${state}${note}${src}${undoBtn}</li>`;
   }).join('') || '<li>No re-verification checks yet this cycle.</li>';
   // ---- Stuck section rendering (round 2) ----
@@ -7227,7 +7364,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-why"><strong>What they are:</strong> ${cl.n} identical star-only reviews (Pace ${cl.pace}, Homily ${cl.homily}, Likability ${cl.likability}), no written text, arrived ${first} – ${last} (${spanH}h ${spanM}m apart), from ${srcHashes} different source hashes and ${brHashes} different browser hashes.</p>
     <p class="owner-why"><strong>Why it needs you:</strong> These reviews are live on the site. Only you can take them down.</p>
     <p class="owner-verdict"><strong>Recommendation: Reject them.</strong> ${cl.n} identical star-only ratings in a few hours reads as one person rating the same priest repeatedly. Reject keeps each one off the site and on record.</p>
-    <div class="owner-actions">${rs.map((x) => `${act('review-reject', x.id)}Reject review of ${fmtShort(x.created_at)}</button></form>`).join(' ')}</div>
+    <div class="owner-actions">${rs.map((x) => `${act('review-reject', x.id, null, `Reject review of ${p ? p.name : 'this priest'} from ${fmtShort(x.created_at)}`)}Reject review of ${fmtShort(x.created_at)}</button></form>`).join(' ')}</div>
     </article>`);
   }
   // Variant-name pairs where both sides are rated (Polache/Poloche).
@@ -7253,7 +7390,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-priest">${priestLine(p)}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> This review was submitted as a test of the review hold, not by a parishioner.</p>
     <p class="owner-verdict"><strong>Recommendation: Reject.</strong> Reject keeps it off the site and on record; Delete removes it entirely.</p>
-    <div class="owner-actions">${act('review-reject', 70)}Reject</button></form> ${act('review-delete', 70)}Delete</button></form></div>
+    <div class="owner-actions">${act('review-reject', 70, null, `Reject test review of ${p ? p.name : 'this priest'}`)}Reject</button></form> ${act('review-delete', 70, null, `Delete test review of ${p ? p.name : 'this priest'}`)}Delete</button></form></div>
     </article>`);
   }
   const settledLines = [];
@@ -7329,18 +7466,18 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${avMode.startsWith('off')
       ? '<p class="notice"><strong>The one switch.</strong> Automatic changes are off. If you switch them on (in the Render dashboard, set AUTO_VERIFY=on), the checker would apply only changes an official source clearly verifies — a priest&rsquo;s move, a new priest, a retirement, a confirmed death — and never ratings, replies, duplicates, or anything ambiguous. Every automatic change can be undone below. Until then, every change needs your hand.</p>'
       : '<p class="notice"><strong>Automatic changes are on.</strong> The checker applies only changes an official source clearly verifies — a priest&rsquo;s move, a new priest, a retirement, a confirmed death — and never ratings, replies, duplicates, or anything ambiguous. Every automatic change is listed below and can be undone.</p>'}
-    <form action="/owner/auto-verify/run" method="post" style="display:inline"><button type="submit">Run auto-verification now</button></form>
-    <form action="/owner/auto-verify/toggle" method="post" style="display:inline"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
+    <form action="/owner/auto-verify/run" method="post" class="inline-form"><button type="submit">Run auto-verification now</button></form>
+    <form action="/owner/auto-verify/toggle" method="post" class="inline-form"><button type="submit">${avPaused ? 'Resume auto-verification' : 'Pause auto-verification'}</button></form>
     ${avStuckBlock}
     <ul>${avRows}</ul>
     <h2 id="owner-reverify">Re-verification cadence</h2>
     <p class="small">A sweep that re-checks verified-current assignments against official sources, oldest first. Mode: <strong>${esc(rvStatus.mode)}</strong>${rvStatus.mode === 'apply' ? ' &mdash; a confirmed assignment refreshes that fact&rsquo;s verification date (undoable above); nothing else is ever changed by the sweep.' : ' &mdash; research only: checks are logged and nothing is changed.'} A stale verification date alone never downgrades a badge; a contradicted assignment stays listed until you rule on it.</p>
     <p class="small">${esc(rvOutcomeLine)}</p>
-    <form action="/owner/reverify/run" method="post" style="display:inline"><button type="submit">Run re-verification now</button></form>
-    <form action="/owner/reverify/toggle" method="post" style="display:inline"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
-    <form action="/owner/reverify/mode" method="post" style="display:inline"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
-    <form action="/owner/reverify/seasonal" method="post" style="display:inline"><button type="submit">${rvStatus.seasonal ? 'Turn off seasonal auto-run' : 'Turn on seasonal auto-run'}</button></form>
-    <form action="/owner/reverify/new-cycle" method="post" style="display:inline"><button type="submit">Start new cycle</button></form>
+    <form action="/owner/reverify/run" method="post" class="inline-form"><button type="submit">Run re-verification now</button></form>
+    <form action="/owner/reverify/toggle" method="post" class="inline-form"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
+    <form action="/owner/reverify/mode" method="post" class="inline-form"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
+    <form action="/owner/reverify/seasonal" method="post" class="inline-form"><button type="submit">${rvStatus.seasonal ? 'Turn off seasonal auto-run' : 'Turn on seasonal auto-run'}</button></form>
+    <form action="/owner/reverify/new-cycle" method="post" class="inline-form"><button type="submit">Start new cycle</button></form>
     <h3>Needs your ruling (stale-conflict)</h3>
     <ul>${rvFlaggedRows}</ul>
     <h3>Recent checks this cycle</h3>
@@ -7501,7 +7638,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
       const name = r.name ? `<a href="/priest/${r.id}">${esc(r.name)}</a>` : `Priest ${r.priest_id} (no longer in the browse population)`;
       const score = r.score == null ? 'n/a' : String(r.score);
       return `<li><strong>${name}</strong> &mdash; score ${score}${r.note ? `: ${esc(r.note)}` : ''} <span class="small">(dismissed ${esc(new Date(r.dismissed_at).toISOString().slice(0, 10))})</span>
-        <form action="/owner/data-quality/restore/${r.priest_id}" method="post" style="display:inline"><input type="hidden" name="return_to" value="${esc(here)}"><button type="submit">Restore to queue</button></form></li>`;
+        <form action="/owner/data-quality/restore/${r.priest_id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><button type="submit" aria-label="Restore ${esc(r.name || 'this priest')} to the data-quality queue">Restore to queue</button></form></li>`;
     }).join('') || '<li>Nothing dismissed.</li>';
     const nav = `${pageNum > 1 ? `<a href="/owner/data-quality?min=${min}&show=dismissed&page=${pageNum - 1}">&larr; Previous</a>` : ''} ${pageNum < pages ? `<a href="/owner/data-quality?min=${min}&show=dismissed&page=${pageNum + 1}">Next &rarr;</a>` : ''}`;
     body = `<h2>Dismissed (${total})</h2><p class="small">Dismissed records leave the queue with your note. Restoring puts the record back at its live score.</p><ul>${rowHtml}</ul><p>${nav}</p>`;
@@ -7554,9 +7691,9 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
       return `<li><strong>${r.score}</strong> &mdash; <a href="/priest/${r.id}">${esc(r.name)}</a> (${listingLine(r)})<br>
         <span class="small">${reasonLine(r)}</span>${dups}${evLine}<br>
         <a href="/priest/${r.id}/correct">Correction flow</a> &middot;
-        <form action="/owner/priest-verify/${r.id}" method="post" style="display:inline"><button type="submit">Verify priest</button></form>
-        <form action="/owner/data-quality/dismiss/${r.id}" method="post" style="display:inline"><input type="hidden" name="return_to" value="${esc(here)}"><input type="text" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit">Dismiss</button></form>
-        <form action="/owner/data-quality/dismiss/${r.id}" method="post" style="display:inline"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn">Defer — park it, decide later</button></form></li>`;
+        <form action="/owner/priest-verify/${r.id}" method="post" class="inline-form"><button type="submit" aria-label="Verify ${esc(r.name)}">Verify priest</button></form>
+        <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><label class="sr-only" for="dq-note-${r.id}">Dismiss note for ${esc(r.name)} (optional)</label><input type="text" id="dq-note-${r.id}" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit" aria-label="Dismiss ${esc(r.name)} from the data-quality queue">Dismiss</button></form>
+        <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn" aria-label="Defer ${esc(r.name)} in the data-quality queue">Defer — park it, decide later</button></form></li>`;
     }).join('') || '<li>No records at this threshold.</li>';
     const nav = `${pageNum > 1 ? `<a href="/owner/data-quality?min=${min}&page=${pageNum - 1}">&larr; Previous</a>` : ''} ${pageNum < pages ? `<a href="/owner/data-quality?min=${min}&page=${pageNum + 1}">Next &rarr;</a>` : ''}`;
     body = `<h2>Queue &mdash; score ${min}+ (${Number(total).toLocaleString()} records, page ${pageNum} of ${pages})</h2>

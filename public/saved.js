@@ -38,6 +38,10 @@
       b.setAttribute('aria-pressed', saved ? 'true' : 'false');
       b.classList.toggle('is-saved', saved);
       b.textContent = saved ? '★ Saved' : '☆ ' + (b.dataset.label || 'Save');
+      // Accessible name carries priest and state, and contains the
+      // visible label in both states (P3-6).
+      var nm = b.dataset.priestName || '';
+      b.setAttribute('aria-label', saved ? 'Saved ' + nm + ', tap to remove' : (b.dataset.label || 'Save') + ' ' + nm);
     });
   }
 
@@ -54,7 +58,7 @@
     if (avg != null) {
       var filled = Math.round(avg);
       for (var i = 1; i <= 5; i++) stars += i <= filled ? '★' : '<span class="empty">★</span>';
-      stars = '<span class="stars" aria-label="' + avg.toFixed(1) + ' out of 5">' + stars + '</span>';
+      stars = '<span class="stars" role="img" aria-label="' + avg.toFixed(1) + ' out of 5"><span aria-hidden="true">' + stars + '</span></span>';
     }
     // Assignment text comes from the server (the batch API computes it
     // with the same rules as every other surface); the local fallback
@@ -79,7 +83,7 @@
       (!p.user_added && p.verified ? '<span class="badge badge-verified">Assignment verified</span>' : '') +
       (p.hasNewReviews ? '<span class="badge">New review' + (p.newReviewCount === 1 ? '' : 's') + ' since you last looked</span>' : '') + scores +
       '</span><span class="chevron" aria-hidden="true">&rsaquo;</span></a>' +
-      '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Save ' + esc(p.name) + '">★ Saved</button>' +
+      '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Saved ' + esc(p.name) + ', tap to remove">★ Saved</button>' +
       '</div>';
   }
 
@@ -88,7 +92,7 @@
   // into the priest's scores.
   function compareHtml(rows) {
     if (rows.length < 2) return '';
-    function cell(p, key) { return p.n ? fmt(p[key]) : 'Not rated yet'; }
+    function cell(p, key) { return p.n ? fmt(p[key]) : 'Not yet rated'; }
     var head = '<tr><th>Priest</th><th>Parish</th><th>City, state</th><th>Ordination</th><th>Pace</th><th>Homily</th><th>Likability</th><th>Overall</th><th>Reviews</th><th>Church beauty (building)</th></tr>';
     var body = rows.map(function (p) {
       var avg = p.n ? (Number(p.homily) + Number(p.likability)) / 2 : null;
@@ -97,9 +101,9 @@
         '<td>' + esc([p.city, p.state].filter(Boolean).join(', ') || '—') + '</td>' +
         '<td>' + (p.ordination_year ? esc(p.ordination_year) : '—') + '</td>' +
         '<td>' + cell(p, 'pace') + '</td><td>' + cell(p, 'homily') + '</td><td>' + cell(p, 'likability') + '</td>' +
-        '<td>' + (avg == null ? 'Not rated yet' : avg.toFixed(1)) + '</td>' +
+        '<td>' + (avg == null ? 'Not yet rated' : avg.toFixed(1)) + '</td>' +
         '<td>' + p.n + '</td>' +
-        '<td>' + (p.church_n ? fmt(p.church_avg) + ' (' + p.church_n + ')' : 'Not rated yet') + '</td></tr>';
+        '<td>' + (p.church_n ? fmt(p.church_avg) + ' (' + p.church_n + ')' : 'Not yet rated') + '</td></tr>';
     }).join('');
     return '<section class="home-section"><div class="section-head"><p class="eyebrow">Side by side</p><h2>Compare</h2>' +
       '<p class="lede">Your saved priests, side by side. Pace is speed only, not a quality grade. Church beauty rates the building, not the priest.</p></div>' +
@@ -114,7 +118,7 @@
       root.innerHTML = '<p>You have not saved any priests yet. When you find a priest you want to keep track of, tap <strong>Save</strong> on their card or profile.</p><p><a class="btn btn--gold btn-pill press" href="/browse">Search &amp; browse priests</a></p>';
       return;
     }
-    root.innerHTML = '<p>Loading your saved priests…</p><div class="skeleton" style="height:96px;margin-top:12px"></div><div class="skeleton" style="height:96px;margin-top:12px"></div>';
+    root.innerHTML = '<p>Loading your saved priests…</p><div class="skeleton skeleton-96"></div><div class="skeleton skeleton-96"></div>';
     fetch('/api/priests/batch?ids=' + ids.join(','))
       .then(function (r) { return r.json(); })
       .then(function (rows) {

@@ -31,11 +31,11 @@
   function writeDiff(id, v) { storeSet('rmf-arcade-diff-' + id, v); }
   // Three buttons for the start screen. The current one reads burgundy.
   function diffPickerHtml(id, cur) {
-    return '<div class="diff-row" data-diff-for="' + id + '" style="margin:0 0 14px;">' +
-      '<div style="font-size:11px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:#6b5636;margin-bottom:6px;">Difficulty</div>' +
+    return '<div class="diff-row ax-mb14" data-diff-for="' + id + '">' +
+      '<div class="ax-label ax-mb6">Difficulty</div>' +
       DIFFS.map(function (d) {
         var on = d === cur;
-        return '<button type="button" class="press diff-btn" data-diff="' + d + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="margin:0 4px;padding:8px 16px;' + (on ? 'background:#6e1a26;color:#f7ecd4;' : '') + '">' + DIFF_LABEL[d] + '</button>';
+        return '<button type="button" class="press diff-btn ax-diff-btn" data-diff="' + d + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + DIFF_LABEL[d] + '</button>';
       }).join('') + '</div>';
   }
   // Wire the picker inside a container (a stage overlay, or the Pastor
@@ -49,8 +49,6 @@
         btns.forEach(function (x) {
           var on = x.getAttribute('data-diff') === get();
           x.setAttribute('aria-pressed', on ? 'true' : 'false');
-          x.style.background = on ? '#6e1a26' : '';
-          x.style.color = on ? '#f7ecd4' : '';
         });
       });
     });
@@ -457,12 +455,12 @@
   function gameNote(desktop, touch) { return hasKeyboard() ? desktop : touch; }
   function kbdChip(key) {
     if (!hasKeyboard()) return '';
-    return '<span style="display:inline-block;min-width:20px;padding:2px 7px;margin-left:10px;border:1.5px solid rgba(46,34,5,.55);border-radius:5px;font-size:11px;font-weight:700;letter-spacing:.08em;vertical-align:2px;">' + key + '</span>';
+    return '<span class="ax-key ax-key-dark">' + key + '</span>';
   }
   // One line under a big button, naming the keyboard way to press it.
   function kbdHint(text) {
     if (!hasKeyboard()) return '';
-    return '<p style="margin:10px 0 0;font-size:12px;line-height:1.5;color:#6b5636;">' + text + '</p>';
+    return '<p class="ax-note">' + text + '</p>';
   }
   // Never swallow keys while the player is typing in a text field, and
   // never double-fire a key that would also activate a focused button:
@@ -667,7 +665,7 @@
         row.style.cssText = 'margin:0 0 6px;font-size:15px;' + (mine ? 'font-weight:700;' : '');
         row.innerHTML = '<strong>#' + (i + 1) + '</strong> ' + esc(r.parish) + ', ' + esc(r.city) + (r.state ? ', ' + esc(r.state) : '') +
           ' — <strong>' + Number(r.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + r.games_played + ' game' + (r.games_played === 1 ? '' : 's') + ' · best ' + Number(r.best_score).toLocaleString() + '</span>' +
-          (mine ? ' <span class="small" style="color:#6e1a26;font-weight:700;">Your parish</span>' : '');
+          (mine ? ' <span class="small ax-your-parish">Your parish</span>' : '');
         list.appendChild(row);
       });
       if (data.yours && data.yours.rank > rows.length) {
@@ -675,7 +673,7 @@
         var yours = el('p', 'board-row');
         yours.style.cssText = 'margin:10px 0 0;font-size:15px;font-weight:700;';
         yours.innerHTML = '<strong>#' + y.rank + '</strong> ' + esc(y.parish) + ', ' + esc(y.city) + (y.state ? ', ' + esc(y.state) : '') +
-          ' — <strong>' + Number(y.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + y.games_played + ' game' + (y.games_played === 1 ? '' : 's') + ' · best ' + Number(y.best_score).toLocaleString() + '</span> <span class="small" style="color:#6e1a26;font-weight:700;">Your parish</span>';
+          ' — <strong>' + Number(y.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + y.games_played + ' game' + (y.games_played === 1 ? '' : 's') + ' · best ' + Number(y.best_score).toLocaleString() + '</span> <span class="small ax-your-parish">Your parish</span>';
         list.appendChild(yours);
       }
     }).catch(function () {
@@ -998,18 +996,18 @@
   var BOWL_SEG_STYLE = 'flex:1 1 0;min-width:0;margin:0;padding:6px 2px;';
   var BOWL_SEG_ON = 'background:#6e1a26;color:#f7ecd4;box-shadow:0 0 0 2px #b28a2e;';
   function bowlSegLabel(text) {
-    return '<div style="font-size:10px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;color:#6b5636;margin-bottom:4px;">' + text + '</div>';
+    return '<div class="ax-label ax-mb4">' + text + '</div>';
   }
-  function bowlSegRow(inner) { return '<div style="display:flex;gap:4px;">' + inner + '</div>'; }
+  function bowlSegRow(inner) { return '<div class="ax-seg-row">' + inner + '</div>'; }
   function uniformPickerHtml(cur) {
-    return '<div class="uniform-row" style="margin:0 0 9px;">' + bowlSegLabel('Uniforms') + bowlSegRow(
+    return '<div class="uniform-row ax-mb9">' + bowlSegLabel('Uniforms') + bowlSegRow(
       BOWL_UNIFORMS.map(function (u) {
         var on = u.id === cur;
-        return '<button type="button" class="press uniform-btn" data-uniform="' + u.id + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="' + BOWL_SEG_STYLE + (on ? BOWL_SEG_ON : '') + '">' +
-          '<span style="display:block;margin-bottom:3px;">' +
-          '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:' + u.home.bright + ';border:2px solid ' + u.home.ring + ';vertical-align:middle;"></span>' +
-          '<span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:' + u.away.bright + ';border:2px solid ' + u.away.ring + ';vertical-align:middle;margin-left:3px;"></span></span>' +
-          '<span style="display:block;font-size:10px;letter-spacing:.03em;">' + u.name + '</span></button>';
+        return '<button type="button" class="press uniform-btn ax-seg-btn" data-uniform="' + u.id + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+          '<span class="ax-block-mb3">' +
+          '<span class="ax-swatch ax-swatch-' + u.id + '-home"></span>' +
+          '<span class="ax-swatch ax-swatch-' + u.id + '-away ax-ml3"></span></span>' +
+          '<span class="ax-uniform-name">' + u.name + '</span></button>';
       }).join('')) + '</div>';
   }
   // The Bowl's own compact difficulty row: same .diff-btn wiring as the
@@ -1017,10 +1015,10 @@
   // (No gold ring in the on-style: wireDiffButtons resets background
   // and colour only, so a ring would never clear.)
   function bowlDiffRowHtml(cur) {
-    return '<div class="diff-row" style="margin:0 0 9px;">' + bowlSegLabel('Difficulty') + bowlSegRow(
+    return '<div class="diff-row ax-mb9">' + bowlSegLabel('Difficulty') + bowlSegRow(
       DIFFS.map(function (d) {
         var on = d === cur;
-        return '<button type="button" class="press diff-btn" data-diff="' + d + '" aria-pressed="' + (on ? 'true' : 'false') + '" style="' + BOWL_SEG_STYLE + 'font-size:12px;' + (on ? 'background:#6e1a26;color:#f7ecd4;' : '') + '">' + DIFF_LABEL[d] + '</button>';
+        return '<button type="button" class="press diff-btn ax-seg-btn ax-seg-diff" data-diff="' + d + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + DIFF_LABEL[d] + '</button>';
       }).join('')) + '</div>';
   }
   // Field surface: the Bowl plays on the normal green field only
@@ -1035,9 +1033,6 @@
         btns.forEach(function (x) {
           var on = x.getAttribute('data-uniform') === get();
           x.setAttribute('aria-pressed', on ? 'true' : 'false');
-          x.style.background = on ? '#6e1a26' : '';
-          x.style.color = on ? '#f7ecd4' : '';
-          x.style.boxShadow = on ? '0 0 0 2px #b28a2e' : '';
         });
       });
     });
@@ -1593,8 +1588,8 @@
     function showTurnoverOnDowns(main, sub) {
       state = 'turnover';
       api.showOverlay(bowlCard('Quarter ' + quarter + ' · ' + esc(parishName), 'Turnover on downs',
-        '<p style="margin:0 0 4px;font-size:15px;">' + esc(main) + ' ' + esc(sub) + '</p>' +
-        '<p style="margin:0 0 16px;font-size:15px;line-height:1.45;">Four downs and the line to gain was not made, so the drive is over and St Swithin\u2019s take over. Your next drive starts back at the 80.</p>',
+        '<p class="ax-p15-mb4">' + esc(main) + ' ' + esc(sub) + '</p>' +
+        '<p class="ax-p15-mb16">Four downs and the line to gain was not made, so the drive is over and St Swithin\u2019s take over. Your next drive starts back at the 80.</p>',
         bowlBtn('bowl-turnover-next', 'Next drive') + keyHint('Keyboard: Space or Enter starts the next drive.')));
       var nx = document.getElementById('bowl-turnover-next');
       if (nx) nx.addEventListener('click', continueAfterTurnover);
@@ -1646,10 +1641,10 @@
             : 'They could not read you — a balanced half gives them nothing to key on, so the defence is just a step quicker everywhere.';
         coachLine = 'Monsignor Coach: Second half — St Swithin\u2019s have tightened up. Your ball.';
         api.showOverlay(bowlCard('Half time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
-          '<p style="margin:0 0 4px;font-size:15px;">' + oppLine + ' ' + matchLine + '</p>' +
-          '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + halfYards + ' yards gained · ' + score + ' game points.</p>' +
-          (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
-          '<p style="margin:0 0 16px;font-size:14px;line-height:1.45;">Second half: St Swithin\u2019s have made their adjustments. ' + adjText + '</p>',
+          '<p class="ax-p15-mb4">' + oppLine + ' ' + matchLine + '</p>' +
+          '<p class="ax-p15-mb4">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + halfYards + ' yards gained · ' + score + ' game points.</p>' +
+          (bestPlay > 0 ? '<p class="ax-p15-mb4">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
+          '<p class="ax-p14-mb16">Second half: St Swithin\u2019s have made their adjustments. ' + adjText + '</p>',
           bowlBtn('bowl-second-half', 'Second half') + keyHint('Keyboard: Space or Enter starts the second half.')));
         var sh = document.getElementById('bowl-second-half');
         if (sh) sh.addEventListener('click', function () { state = 'choose'; showChoose(); });
@@ -1668,10 +1663,10 @@
       best = finalBest;
       var yardsGained = totalYards;
       api.showOverlay(bowlCard('Full time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
-        '<p style="margin:0 0 4px;font-size:15px;">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + yardsGained + ' yards gained · ' + score + ' game points.</p>' +
-        (bestPlay > 0 ? '<p style="margin:0 0 4px;font-size:15px;">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
-        '<p style="margin:0 0 16px;font-size:14px;">Best: ' + finalBest + '</p>' + parishNoteSlot('rungun'),
-        '<button type="button" class="big-btn press" id="bowl-again" style="background:' + BOWL_BURGUNDY + ';color:' + BOWL_PARCHMENT + ';letter-spacing:.14em;text-transform:uppercase;">Play again</button>' +
+        '<p class="ax-p15-mb4">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + yardsGained + ' yards gained · ' + score + ' game points.</p>' +
+        (bestPlay > 0 ? '<p class="ax-p15-mb4">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
+        '<p class="ax-p14-mb16b">Best: ' + finalBest + '</p>' + parishNoteSlot('rungun'),
+        '<button type="button" class="big-btn press ax-bowl-btn" id="bowl-again">Play again</button>' +
         '<button type="button" class="linklike" id="bowl-back">Back to arcade</button>' +
         keyHint('Keyboard: Space or Enter plays again.')));
       var again = document.getElementById('bowl-again');
@@ -1701,32 +1696,32 @@
       // (cosmetics pass, Dec 6, 2026), so the Bowl card no longer draws
       // its own parchment box — it keeps only its typography (eyebrow,
       // title, gold rule) and lets the shared shell carry the surface.
-      return '<div style="text-align:center;color:' + BOWL_INK + ';font-family:Georgia,serif;">' +
-        '<div style="font-size:' + (slim ? '10px' : '11px') + ';font-weight:700;letter-spacing:.34em;text-transform:uppercase;color:' + BOWL_BURGUNDY_BRIGHT + '">' + eyebrow + '</div>' +
-        '<div style="font-size:' + (slim ? '25px' : '32px') + ';font-weight:700;line-height:1.05;margin:' + (slim ? '6px 0 1px' : '10px 0 2px') + ';letter-spacing:.01em;">' + title + '</div>' +
-        '<div style="width:64px;height:3px;background:' + BOWL_GOLD + ';margin:' + (slim ? '7px auto' : '12px auto') + ';"></div>' +
+      return '<div class="ax-bowl-title">' +
+        '<div class="ax-bowl-eyebrow">' + eyebrow + '</div>' +
+        '<div class="' + (slim ? 'ax-bowl-h-slim' : 'ax-bowl-h') + '">' + title + '</div>' +
+        '<div class="' + (slim ? 'ax-bowl-rule-slim' : 'ax-bowl-rule') + '"></div>' +
         body + (extra || '') + '</div>';
     }
     function bowlBtn(id, label) {
-      return '<button type="button" class="big-btn press" id="' + id + '" style="background:' + BOWL_BURGUNDY + ';color:' + BOWL_PARCHMENT + ';letter-spacing:.14em;text-transform:uppercase;">' + label + '</button>';
+      return '<button type="button" class="big-btn press ax-bowl-btn" id="' + id + '">' + label + '</button>';
     }
     // A key shown on the button itself, so a keyboard player sees at a
     // glance which key picks it — no hunting through the fine print.
     function keyChip(key) {
       if (!hasKeyboard()) return '';
-      return '<span style="display:inline-block;min-width:20px;padding:2px 7px;margin-left:10px;border:1.5px solid rgba(255,244,214,.7);border-radius:5px;font-size:11px;font-weight:700;letter-spacing:.08em;vertical-align:2px;">' + key + '</span>';
+      return '<span class="ax-key ax-key-light">' + key + '</span>';
     }
     // One line under a big button, naming the keyboard way to press it.
     function keyHint(text) {
       if (!hasKeyboard()) return '';
-      return '<p style="margin:10px 0 0;font-size:12px;line-height:1.5;color:#6b5636;">' + text + '</p>';
+      return '<p class="ax-note">' + text + '</p>';
     }
     function showStart() {
       state = 'ready';
       gamePlays = 0; // a new game starts here, so the snap pause opens long again
       customizing = false;
       api.showOverlay(bowlCard(esc(parishName) + ' vs ' + esc(opponent), 'The Parish Bowl',
-        '<p style="margin:0 0 10px;font-size:13.5px;line-height:1.4;max-width:none;">Four 45-second quarters. Run or pass: four downs to gain ten yards, a touchdown worth the yards plus a hundred. St Swithin\u2019s drive after every quarter. Two blockers sometimes clear your lane \u2014 always, on Easy. <span style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#6b5636;">' + gameMark('rungun') + '</span></p>',
+        '<p class="ax-intro">Four 45-second quarters. Run or pass: four downs to gain ten yards, a touchdown worth the yards plus a hundred. St Swithin\u2019s drive after every quarter. Two blockers sometimes clear your lane \u2014 always, on Easy. <span class="ax-mark">' + gameMark('rungun') + '</span></p>',
         bowlDiffRowHtml(diff) +
         uniformPickerHtml(uniform.id) +
         bowlBtn('bowl-kickoff', 'Kick off for ' + esc(parishName)) +
@@ -1751,10 +1746,10 @@
     function showCustomize() {
       customizing = true;
       api.showOverlay(bowlCard('Your home parish priest', 'Who\u2019s carrying it?',
-        '<p style="margin:0 0 14px;font-size:14px;line-height:1.45;">Your priest and parish run through the game: the scoreboard, the coach, and the results.</p>' +
-        '<label style="display:block;text-align:left;font-size:11px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;margin-bottom:12px;">Priest name<input id="rungun-priest-name" placeholder="Father" value="' + esc(storeGet('rmf-parish-bowl-priest') || '') + '" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px 12px;border:2px solid ' + BOWL_BURGUNDY + ';border-radius:8px;background:#fff;font-family:Georgia,serif;font-size:15px;letter-spacing:0;text-transform:none;font-weight:400;"></label>' +
-        '<label style="display:block;text-align:left;font-size:11px;font-weight:700;letter-spacing:.22em;text-transform:uppercase;margin-bottom:16px;">Parish name<input id="rungun-parish-name" placeholder="St Patrick\u2019s" value="' + esc(storeGet('rmf-parish-bowl-parish') || (readHomeParish() || {}).parish || '') + '" style="display:block;width:100%;box-sizing:border-box;margin-top:5px;padding:10px 12px;border:2px solid ' + BOWL_BURGUNDY + ';border-radius:8px;background:#fff;font-family:Georgia,serif;font-size:15px;letter-spacing:0;text-transform:none;font-weight:400;"></label>',
-        '<button type="button" class="big-btn press" id="bowl-save-names" style="background:' + BOWL_BURGUNDY + ';color:' + BOWL_PARCHMENT + ';letter-spacing:.14em;text-transform:uppercase;">Save</button>' +
+        '<p class="ax-p14-mb14">Your priest and parish run through the game: the scoreboard, the coach, and the results.</p>' +
+        '<label class="ax-name-label ax-mb12">Priest name<input id="rungun-priest-name" placeholder="Father" value="' + esc(storeGet('rmf-parish-bowl-priest') || '') + '" class="ax-name-input"></label>' +
+        '<label class="ax-name-label ax-mb16">Parish name<input id="rungun-parish-name" placeholder="St Patrick\u2019s" value="' + esc(storeGet('rmf-parish-bowl-parish') || (readHomeParish() || {}).parish || '') + '" class="ax-name-input"></label>',
+        '<button type="button" class="big-btn press ax-bowl-btn" id="bowl-save-names">Save</button>' +
         '<button type="button" class="linklike" id="bowl-forget-names">Forget my names</button>' +
         '<button type="button" class="linklike" id="bowl-custom-back">Back</button>'));
       var save = document.getElementById('bowl-save-names');
@@ -1781,11 +1776,11 @@
     function showChoose() {
       state = 'choose';
       api.showOverlay(bowlCard('Quarter ' + quarter + ' · ' + esc(parishName), esc(downLabel()),
-        '<p style="margin:0 0 4px;font-size:15px;">' + yardsToGo() + ' yards to the end zone.</p>' +
-        '<p style="margin:0 0 4px;font-size:14px;line-height:1.45;">Coach: ' + esc(coachLine) + '</p>' +
-        (drivePlays > 0 ? '<p style="margin:0 0 16px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#6b5636;">Drive: ' + drivePlays + (drivePlays === 1 ? ' play' : ' plays') + ' · +' + driveYards + ' yards</p>' : '<p style="margin:0 0 16px;font-size:14px;line-height:1.45;">&nbsp;</p>'),
+        '<p class="ax-p15-mb4">' + yardsToGo() + ' yards to the end zone.</p>' +
+        '<p class="ax-p14-mb4">Coach: ' + esc(coachLine) + '</p>' +
+        (drivePlays > 0 ? '<p class="ax-drive-line">Drive: ' + drivePlays + (drivePlays === 1 ? ' play' : ' plays') + ' · +' + driveYards + ' yards</p>' : '<p class="ax-p14-mb16">&nbsp;</p>'),
         bowlBtn('bowl-run', 'Run' + keyChip('R')) + bowlBtn('bowl-pass', 'Pass' + keyChip('T')) +
-        '<p style="margin:12px 0 0;font-size:12px;line-height:1.5;color:#6b5636;">Clock stops while you choose. Pass: you have ' + passLimit.toFixed(1) + ' seconds to reach the gold X, and the defence will hold you up on the way, so beat them to the spot and be in the gold circle as the ball arrives, then run it in. A tackle before the catch is pass interference — +10 yards and a first down. The clock running out is incomplete.' + (hasKeyboard() ? ' Keys: R runs, T throws.' : '') + '</p>'));
+        '<p class="ax-note ax-mt12">Clock stops while you choose. Pass: you have ' + passLimit.toFixed(1) + ' seconds to reach the gold X, and the defence will hold you up on the way, so beat them to the spot and be in the gold circle as the ball arrives, then run it in. A tackle before the catch is pass interference — +10 yards and a first down. The clock running out is incomplete.' + (hasKeyboard() ? ' Keys: R runs, T throws.' : '') + '</p>'));
       var run = document.getElementById('bowl-run');
       if (run) run.addEventListener('click', function () { startPlay('run'); });
       var pass = document.getElementById('bowl-pass');
@@ -1794,17 +1789,17 @@
     }
     // ---- the scoreboard strip: burgundy band, gold numerals ----
     function updateHud() {
-      api.setHud('<div style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px;background:' + BOWL_BURGUNDY + ';border-radius:10px;padding:9px 16px;color:' + BOWL_PARCHMENT + ';font-family:Georgia,serif;">' +
-        '<span style="font-size:11px;font-weight:700;letter-spacing:.24em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">Q' + quarter + '</span>' +
-        '<span style="font-size:20px;font-weight:700;line-height:1;color:#fff">' + Math.ceil(clock) + '<span style="font-size:11px;color:' + BOWL_GOLD_PALE + '">s</span></span>' +
-        '<span style="font-size:14px;font-weight:700;letter-spacing:.1em;color:' + BOWL_GOLD_BRIGHT + '">' + esc(downLabel()) + '</span>' +
-        '<span style="font-size:12px;letter-spacing:.14em;text-transform:uppercase">' + yardsToGo() + ' to go</span>' +
-        (state === 'pass' && !caught && passRoute ? '<span style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">' + passRoute.kind + ' ' + passRoute.dir + ' · ' + passRoute.yards + ' yds</span>' : '') +
-        (state === 'pass' && !caught && !reachedX ? '<span style="font-size:12px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;color:' + (passTimeLeft <= 1 ? '#ff8a7a' : BOWL_GOLD_BRIGHT) + '">Catch ' + Math.max(0, passTimeLeft).toFixed(1) + 's</span>' : '') +
-        '<span style="margin-left:auto;font-size:11px;font-weight:700;letter-spacing:.18em;text-transform:uppercase">' + esc(parishName) + ' <b style="font-size:22px;color:' + BOWL_GOLD_BRIGHT + '">' + score + '</b> <span style="font-size:10px;color:' + BOWL_GOLD_PALE + '">game points</span></span>' +
-        '<span style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">Match ' + (tds * 7) + '–' + (oppTds * 7) + '</span>' +
-        (diff !== 'medium' ? '<span style="font-size:11px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">' + DIFF_LABEL[diff] + '</span>' : '') +
-        '<span style="font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:' + BOWL_GOLD_PALE + '">Best ' + best + '</span>' +
+      api.setHud('<div class="ax-hud">' +
+        '<span class="ax-hud-q">Q' + quarter + '</span>' +
+        '<span class="ax-hud-clock">' + Math.ceil(clock) + '<span class="ax-hud-s">s</span></span>' +
+        '<span class="ax-hud-down">' + esc(downLabel()) + '</span>' +
+        '<span class="ax-hud-togo">' + yardsToGo() + ' to go</span>' +
+        (state === 'pass' && !caught && passRoute ? '<span class="ax-hud-route">' + passRoute.kind + ' ' + passRoute.dir + ' · ' + passRoute.yards + ' yds</span>' : '') +
+        (state === 'pass' && !caught && !reachedX ? '<span class="' + (passTimeLeft <= 1 ? 'ax-hud-catch-late' : 'ax-hud-catch') + '">Catch ' + Math.max(0, passTimeLeft).toFixed(1) + 's</span>' : '') +
+        '<span class="ax-hud-parish">' + esc(parishName) + ' <b class="ax-hud-score">' + score + '</b> <span class="ax-hud-points">game points</span></span>' +
+        '<span class="ax-hud-meta">Match ' + (tds * 7) + '–' + (oppTds * 7) + '</span>' +
+        (diff !== 'medium' ? '<span class="ax-hud-meta-b">' + DIFF_LABEL[diff] + '</span>' : '') +
+        '<span class="ax-hud-meta">Best ' + best + '</span>' +
         '</div>');
     }
     function movePlayer(dt) {
@@ -4220,11 +4215,11 @@
       var dHappy = histHappy.length > 1 ? happy - histHappy[histHappy.length - 2] : 0;
       var dFunds = histFunds.length > 1 ? funds - histFunds[histFunds.length - 2] : 0;
       var delta = function (d) {
-        return d === 0 ? '' : ' <small style="color:' + (d > 0 ? '#2e7d32' : '#b8452a') + '">(' + (d > 0 ? '+' : '') + d + ')</small>';
+        return d === 0 ? '' : ' <small class="' + (d > 0 ? 'ax-pos' : 'ax-neg') + '">(' + (d > 0 ? '+' : '') + d + ')</small>';
       };
       var deltaMoney = function (d) {
         if (d === 0) return '';
-        return ' <small style="color:' + (d > 0 ? '#2e7d32' : '#b8452a') + '">(' + (d > 0 ? '+$' : '-$') + Math.abs(d).toLocaleString() + ')</small>';
+        return ' <small class="' + (d > 0 ? 'ax-pos' : 'ax-neg') + '">(' + (d > 0 ? '+$' : '-$') + Math.abs(d).toLocaleString() + ')</small>';
       };
       // Danger warnings, in plain words, before the season ends on the
       // player without warning: the overdraft rule, thinning pews, and
@@ -4252,7 +4247,7 @@
         // they are playing for as it moves.
         '<span>Score: <b>' + pastorScore() + '</b></span>' +
         '<span>' + parishMood() + '</span>' +
-        (warns.length ? '<span style="color:#b8452a;font-weight:700;">' + esc(warns.join('. ')) + '.</span>' : '') +
+        (warns.length ? '<span class="ax-neg-b">' + esc(warns.join('. ')) + '.</span>' : '') +
         (diff !== 'medium' ? '<span>Difficulty: ' + DIFF_LABEL[diff] + '</span>' : '') +
         '<span>Best: ' + best + '</span>';
       // The season's arc, as a small chart: congregation in burgundy and
@@ -4274,7 +4269,7 @@
         '<line x1="0" y1="52" x2="300" y2="52" stroke="#d8cdb8" stroke-width="1"/>' +
         '<polyline points="' + pts(histCong, 250) + '" fill="none" stroke="#6e1a26" stroke-width="2"/>' +
         '<polyline points="' + pts(histHappy, 100) + '" fill="none" stroke="#b28a2e" stroke-width="2"/>' +
-        '</svg><p class="small" style="margin:2px 0 0;">Congregation in burgundy, happiness in gold, week by week.</p>';
+        '</svg><p class="small ax-mt2">Congregation in burgundy, happiness in gold, week by week.</p>';
     }
     function ledgerEntry(html) {
       var d = document.createElement('div');
@@ -4334,7 +4329,7 @@
       // Second chance, once per season: take back last week and choose
       // again. Offered only after a choice has been made.
       if (PASTOR_UNDO_FEATURE && undoAvailable && week > 0 && !over) {
-        html += '<p style="margin:10px 0 0;"><button type="button" class="linklike" id="pastor-undo">Take back last week (once per season)</button></p>';
+        html += '<p class="ax-mt10"><button type="button" class="linklike" id="pastor-undo">Take back last week (once per season)</button></p>';
       }
       card.innerHTML = html;
       card.querySelectorAll('.pastor-choice').forEach(function (btn) {
@@ -6795,7 +6790,7 @@
       var W = 340, y = 46;
       var x0 = 26, x1 = W - 34;
       function xAt(f) { return x0 + (x1 - x0) * f; }
-      var s = '<svg viewBox="0 0 ' + W + ' 96" width="100%" style="max-width:420px;display:block;margin:0 auto;" role="img" aria-label="The road: ' + PILGRIM_STAGES[stage()] + ', ' + leagues + ' of ' + totalLeagues + ' leagues walked">';
+      var s = '<svg viewBox="0 0 ' + W + ' 96" width="100%" class="ax-pilgrim-svg" role="img" aria-label="The road: ' + PILGRIM_STAGES[stage()] + ', ' + leagues + ' of ' + totalLeagues + ' leagues walked">';
       s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + x1 + '" y2="' + y + '" stroke="#d8cbae" stroke-width="5" stroke-linecap="round"/>';
       s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + xAt(Math.min(1, leagues / totalLeagues)) + '" y2="' + y + '" stroke="#6e1a26" stroke-width="5" stroke-linecap="round"/>';
       var labels = ['Village', 'River', 'Forest', 'Pass', 'Shrine'];
@@ -6885,7 +6880,7 @@
       var fb = writeBest('pilgrim', score); best = fb;
       submitParishScore('pilgrim', score);
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
-        '<p class="pilgrim-grade" style="font-size:19px;font-weight:700;color:#6e1a26;margin:2px 0 6px;">' + esc(g.title) + '</p>' +
+        '<p class="pilgrim-grade ax-pilgrim-grade">' + esc(g.title) + '</p>' +
         '<p>' + g.lines.map(esc).join('<br>') + '<br>' +
         'Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('pilgrim') +
         '<button type="button" class="big-btn press" id="pilgrim-again">Walk the road again</button> ' +
@@ -6928,8 +6923,8 @@
         var visible = [];
         ev.options.forEach(function (o, i) { if (!o.only || o.only(stateView())) visible.push({ o: o, i: i }); });
         pendingVisible = visible.map(function (v) { return v.i; });
-        html += '<div class="pilgrim-crossroads"><h4 style="margin:4px 0 6px;">' + esc(ev.title) + '</h4>' +
-          '<p style="margin:0 0 10px;">' + esc(ev.text) + '</p><div class="pilgrim-actions">' +
+        html += '<div class="pilgrim-crossroads"><h4 class="ax-m4-6">' + esc(ev.title) + '</h4>' +
+          '<p class="ax-mb10">' + esc(ev.text) + '</p><div class="pilgrim-actions">' +
           visible.map(function (v, n) {
             var o = v.o;
             var dis = o.needs && !o.needs(stateView());
@@ -6952,13 +6947,13 @@
       });
       html += '</div>';
       if (PILGRIM_MARKETS[st]) {
-        html += '<p style="margin:12px 0 0;"><b>The market</b> <span class="pilgrim-nums">(one purchase a day — the stall-keeper keeps pilgrim hours)</span>:</p><p style="margin:6px 0 0;">' +
+        html += '<p class="ax-mt12b"><b>The market</b> <span class="pilgrim-nums">(one purchase a day — the stall-keeper keeps pilgrim hours)</span>:</p><p class="ax-mt6">' +
           '<button type="button" class="chip press" id="buy-bread">Bread \u00b7 ' + breadPrice() + ' coins (Food +1)</button> ' +
           '<button type="button" class="chip press" id="buy-meat">Salt meat \u00b7 ' + meatPrice() + ' coins (Food +2)</button>' +
           (!flags.cloak && (st === 1 || st === 3) ? ' <button type="button" class="chip press" id="buy-cloak">Warm cloak \u00b7 ' + cloakPrice() + ' coins (the pass will be cold)</button>' : '') +
           '</p>';
       }
-      html += '<p style="margin:14px 0 0;">' +
+      html += '<p class="ax-mt14">' +
         '<button type="button" class="pilgrim-rest press" id="rest-camp">Camp by the road \u00b7 free</button> ' +
         (PILGRIM_MARKETS[st] ? '<button type="button" class="pilgrim-rest press" id="rest-inn"' + (coins < 4 ? ' disabled' : '') + '>Sleep at an inn \u00b7 4 coins, Health +2</button>' : '') +
         '</p>' +
