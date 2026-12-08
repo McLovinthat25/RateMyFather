@@ -272,3 +272,8 @@ button.owner-defer-btn{background:var(--surface);color:var(--text);border:1px so
    its zone; this is the fade for that. */
 #chat-toggle{transition:opacity 180ms ease}
 #chat-widget.chat-hidden #chat-toggle{opacity:0;pointer-events:none}
+
+/* Proportional star fill (P1-9, Batch 2): a muted five-star track
+   with a clipped filled overlay whose width is the average / 5. */
+.stars-track{position:relative;display:inline-block;color:var(--border);letter-spacing:2px;line-height:1}
+.stars-fill{position:absolute;left:0;top:0;overflow:hidden;white-space:nowrap;color:var(--season-accent,var(--gold))}

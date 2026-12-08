@@ -6,9 +6,11 @@
 // 10,558 vs a stale internal 10,571). The definitions are now:
 //
 //   approved reviews   = reviews WHERE status='approved'
-//   verified current   = priests WHERE vf_assignment_current
-//                        (the migration-016 derived cache of current
-//                        assignment_current verification_facts)
+//   verified current   = approved priests, checked (verification_status
+//                        non-empty) AND vf_assignment_current, matching
+//                        the About page's mutually exclusive buckets
+//                        (P1-10, Batch 2); the five About bucket rows
+//                        must also sum exactly to the printed total
 //   Erie schedules     = parishes in diocese E with a live schedule
 //                        (PARISH_LIVE_SCHEDULE_SQL in server.js:
 //                        current version, >= 1 rule, checked <= 365d)
@@ -73,7 +75,7 @@ function findNum(html, re, label, failures) {
   const failures = [];
 
   const [rev] = await sql.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
-  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE vf_assignment_current`);
+  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND verification_status IS NOT NULL AND verification_status <> '' AND vf_assignment_current`);
   const [erie] = await sql.query(`
     SELECT COUNT(*)::int AS n FROM parishes par
     WHERE par.status='active' AND par.diocese_code='E'
@@ -100,6 +102,14 @@ function findNum(html, re, label, failures) {
   if (aboutVc !== null && aboutVc !== canon.verified) failures.push(`about verified current: page ${aboutVc} != DB ${canon.verified}`);
   const aboutRev = findNum(about, /published ([\d,]+) approved reviews/, 'about review total', failures);
   if (aboutRev !== null && aboutRev !== canon.reviews) failures.push(`about reviews: page ${aboutRev} != DB ${canon.reviews}`);
+  // About bucket table (P1-10): five mutually exclusive rows, read
+  // from their data attributes, must sum to the printed total.
+  const bucketRows = [...about.matchAll(/data-bucket="([a-z_]+)" data-count="(\d+)"/g)]
+    .map((m) => ({ key: m[1], count: parseInt(m[2], 10) }));
+  const bucketTotal = bucketRows.find((b) => b.key === 'total');
+  const bucketSum = bucketRows.filter((b) => b.key !== 'total').reduce((a, b) => a + b.count, 0);
+  if (bucketRows.length !== 6 || !bucketTotal) failures.push(`about buckets: expected 5 bucket rows + total, found ${bucketRows.length} row(s)`);
+  else if (bucketSum !== bucketTotal.count) failures.push(`about buckets: rows sum ${bucketSum} != total ${bucketTotal.count}`);
 
   const mod = await getText(base + '/moderation');
   const modPub = findNum(mod, /Reviews published: ([\d,]+)/, 'moderation published', failures);

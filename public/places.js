@@ -25,16 +25,46 @@
     note.textContent = 'Place lists could not be loaded. You can still search by name, parish, or city above.';
     box.insertAdjacentElement('afterend', note);
   }
+  // Items arrive in final display order from the API (states grouped
+  // and alphabetical by display name; cities and dioceses
+  // alphabetical). fill() preserves that order exactly, building an
+  // <optgroup> whenever consecutive items carry a group, so the
+  // no-JavaScript options, the native select, and the combobox all
+  // show the same grouped order (P1-4).
   function fill(sel, items, valueKey, labelFn, placeholder) {
     sel.innerHTML = '';
     const ph = document.createElement('option');
     ph.value = ''; ph.textContent = placeholder;
     sel.appendChild(ph);
+    let groupEl = null;
+    let groupName = null;
     for (const item of items) {
       const opt = document.createElement('option');
       opt.value = item[valueKey];
       opt.textContent = labelFn(item);
-      sel.appendChild(opt);
+      if (item.group) {
+        if (item.group !== groupName) {
+          groupName = item.group;
+          groupEl = document.createElement('optgroup');
+          groupEl.label = item.group;
+          sel.appendChild(groupEl);
+        }
+        groupEl.appendChild(opt);
+      } else {
+        groupEl = null;
+        groupName = null;
+        sel.appendChild(opt);
+      }
+    }
+  }
+  // Restore a selected value case-insensitively: stored values such
+  // as "Italy" are not upper-case codes, and the block's data
+  // attributes may carry either case.
+  function restoreValue(sel, wanted) {
+    if (!wanted) return;
+    const w = String(wanted).toUpperCase();
+    for (const o of sel.options) {
+      if (o.value.toUpperCase() === w) { sel.value = o.value; return; }
     }
   }
 
@@ -133,13 +163,16 @@
     }
     function renderList() {
       const q = currentQuery().trim();
+      // Preserve the select's own order (grouped, alphabetical by
+      // display name) instead of flat re-sorting, and carry each
+      // option's group so the panel can head each group.
       const all = [];
       for (const o of sel.options) {
         if (o.value === '') continue;
-        all.push({ value: o.value, label: o.textContent });
+        const parent = o.parentElement;
+        const group = parent && parent.tagName === 'OPTGROUP' ? parent.label : '';
+        all.push({ value: o.value, label: o.textContent, group });
       }
-      // Alphabetical, so a long list is scannable when browsing.
-      all.sort((a, b) => a.label.localeCompare(b.label));
       visible = q ? all.filter((it) => matches(it.label, q) || matches(it.value, q)) : all;
       panel.innerHTML = '';
       activeIdx = -1;
@@ -151,7 +184,16 @@
         panel.appendChild(empty);
         return;
       }
+      let lastGroup = null;
       visible.forEach((it, i) => {
+        if (it.group && it.group !== lastGroup) {
+          lastGroup = it.group;
+          const head = document.createElement('div');
+          head.className = 'combo-empty';
+          head.setAttribute('role', 'presentation');
+          head.textContent = it.group;
+          panel.appendChild(head);
+        }
         const el = document.createElement('div');
         el.className = 'combo-option';
         el.setAttribute('role', 'option');
@@ -290,11 +332,11 @@
       const cities = await (await fetch('/api/places/cities?state=' + encodeURIComponent(state))).json();
       fill(citySel, cities, 'city', (c) => c.city, 'Choose a city');
       citySel.disabled = false;
-      if (restore && selectedCity) citySel.value = selectedCity;
+      if (restore && selectedCity) restoreValue(citySel, selectedCity);
       const dioceses = await (await fetch('/api/places/dioceses?state=' + encodeURIComponent(state))).json();
       fill(dioceseSel, dioceses, 'code', (d) => d.name, 'Choose a diocese');
       dioceseSel.disabled = false;
-      if (restore && selectedDiocese) dioceseSel.value = selectedDiocese;
+      if (restore && selectedDiocese) restoreValue(dioceseSel, selectedDiocese);
       restored = true;
       cityCombo.refresh();
       dioceseCombo.refresh();
@@ -310,12 +352,12 @@
   (async () => {
     try {
       const states = await (await fetch('/api/places/states')).json();
-      fill(stateSel, states, 'state', (s) => stateName(s.state), 'Choose a state');
+      fill(stateSel, states, 'state', (s) => s.name || stateName(s.state), 'Choose a state');
       stateCombo.refresh();
       if (selectedState) {
-        stateSel.value = selectedState;
+        restoreValue(stateSel, selectedState);
         stateCombo.refresh();
-        await loadCities(selectedState, !restored);
+        await loadCities(stateSel.value || selectedState, !restored);
       }
     } catch (e) { showPlacesError(); /* leave the selects as-is; the text search still works */ }
   })();
