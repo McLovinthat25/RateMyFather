@@ -57,7 +57,8 @@
       (data.cards || []).forEach((c) => {
         html += `<div class="chat-card"><a href="${escapeHtml(c.url)}">${escapeHtml(c.name)}</a><br>${escapeHtml(c.assignment)}<br>${escapeHtml(c.ratedText)}${c.verified ? '<br><em>Assignment verified</em>' : ''}${c.userAdded ? '<br><em>User-added profile</em>' : ''}</div>`;
       });
-      if (data.addLink) html += `<div class="msg"><a href="${data.addLink}">Add this priest</a></div>`;
+      const addLink = safeAddLink(data.addLink);
+      if (addLink) html += `<div class="msg"><a href="${escapeHtml(addLink)}">Add this priest</a></div>`;
       log.insertAdjacentHTML('beforeend', html);
     } catch (err) {
       document.getElementById('chat-wait')?.remove();
@@ -66,4 +67,12 @@
     log.scrollTop = log.scrollHeight;
   });
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  // P1-12: addLink is rendered into innerHTML, so accept only a plain
+  // same-origin path. Anything else (javascript:, //host, quotes,
+  // angle brackets, whitespace, backslashes) renders no link at all.
+  function safeAddLink(v) {
+    if (typeof v !== 'string') return null;
+    if (!/^\/(?![/\\])[^\s"'<>\\]*$/.test(v)) return null;
+    return v;
+  }
 })();

@@ -16,7 +16,7 @@ const { screenBody, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD } = require('.
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
-const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions } = require('./lib/trivia');
+const { TRIVIA_QUESTIONS, easternDateStr, dailyTriviaQuestions, triviaPoints } = require('./lib/trivia');
 const { currentSeason } = require('./lib/liturgical');
 const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
@@ -76,14 +76,31 @@ app.use((req, res, next) => {
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' https://www.googletagmanager.com https://www.google-analytics.com`,
     "connect-src 'self' https://www.google-analytics.com https://region1.google-analytics.com",
+    // P4-7 (Dec 8, 2026): googletagmanager.com is deliberately NOT in
+    // img-src. gtag.js loads as a script from googletagmanager and
+    // collects via connect-src / image pixels to google-analytics.com;
+    // nothing loads images from googletagmanager. Do not "fix" this
+    // by widening img-src unless a GTM container is ever added.
     "img-src 'self' https://www.google-analytics.com",
     "style-src 'self' 'unsafe-inline'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
     "form-action 'self'",
   ].join('; ');
-  // HSTS without includeSubDomains: subdomain HTTPS status is unverified.
+  // HSTS without includeSubDomains (P4-4 staged, Dec 8, 2026):
+  // www.ratemyfather.com is verified HTTPS (301 to apex), but no
+  // inventory proves every other subdomain serves HTTPS, and
+  // includeSubDomains would break any http-only subdomain for a year
+  // in browsers that saw it. Add it only after a DNS/subdomain
+  // inventory; never add preload without a separate owner decision.
   res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  // R2-10 partial (Dec 8, 2026): cross-origin isolation headers. The
+  // site has no window.opener flows (share uses navigator.share /
+  // clipboard) and no cross-origin embeds of its own assets, so
+  // same-origin is compatible. Social scrapers fetch og-image.png
+  // server-side, where CORP does not apply.
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -180,9 +197,96 @@ function ownerCsrf(req, res, next) {
 // consuming their one-review slot for that priest — or burn their
 // submission quota. Legitimate forms are same-origin and send a
 // matching Origin; non-browser clients send neither header and are
-// allowed, exactly as with the owner guard. (Arcade score POSTs are
-// deliberately not touched here; they are owned by the arcade cycle.)
+// allowed, exactly as with the owner guard. Batch 1 (Dec 8, 2026,
+// P1-2) extends this guard to the two score POSTs and the new
+// trivia/arcade session POSTs, so every POST route is covered.
 const publicCsrf = ownerCsrf;
+
+// ---- signed opaque tokens (Batch 1, Dec 8, 2026) ----
+// Server-scored trivia (P1-1), arcade game sessions (R2-3), and the
+// public-form minimum-time stamp (P1-2) all use short-lived
+// HMAC-signed payloads. The signing key is domain-separated from the
+// owner session key (same SESSION_SECRET-or-OWNER_SECRET source,
+// different derivation), so a token minted here can never double as
+// an owner session cookie or vice versa. If neither secret is set
+// (local dev only; owner moderation already refuses to run then), an
+// ephemeral per-process key keeps the games/forms working locally.
+// Replay protection is an in-memory consumed-nonce set: correct for
+// the single-instance deployment (same caveat as the rate limiter
+// above); a restart forgets consumed nonces, but tokens also expire
+// (15 minutes trivia, 6 hours arcade), which bounds the window.
+const BATCH1_EPHEMERAL_KEY = crypto.randomBytes(32);
+function batch1SigningKey() {
+  const base = SESSION_SECRET || OWNER_SECRET;
+  if (!base) return BATCH1_EPHEMERAL_KEY;
+  return crypto.createHash('sha256').update('rmf-batch1-tokens:' + base).digest();
+}
+// Tokens are opaque as well as tamper-proof: AES-256-GCM encrypted,
+// so payload contents (trivia answer order, accumulated score) are
+// not readable by the client. Any tampering fails GCM authentication.
+function signToken(kind, payload) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', batch1SigningKey(), iv);
+  const data = Buffer.concat([cipher.update(JSON.stringify({ k: kind, ...payload }), 'utf8'), cipher.final()]);
+  return [iv, data, cipher.getAuthTag()].map((b) => b.toString('base64url')).join('.');
+}
+function verifyToken(token, kind) {
+  if (typeof token !== 'string' || token.length > 4096) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let payload;
+  try {
+    const decipher = crypto.createDecipheriv('aes-256-gcm', batch1SigningKey(), Buffer.from(parts[0], 'base64url'));
+    decipher.setAuthTag(Buffer.from(parts[2], 'base64url'));
+    const plain = Buffer.concat([decipher.update(Buffer.from(parts[1], 'base64url')), decipher.final()]);
+    payload = JSON.parse(plain.toString('utf8'));
+  } catch { return null; }
+  if (!payload || payload.k !== kind) return null;
+  if (!Number.isFinite(payload.exp) || payload.exp <= Date.now()) return null;
+  return payload;
+}
+const consumedNonces = new Map(); // nonce -> expiry ms
+function consumeNonce(nonce, exp) {
+  if (typeof nonce !== 'string' || !nonce) return false;
+  const now = Date.now();
+  if (consumedNonces.size > 10000) {
+    for (const [n, e] of consumedNonces) if (e <= now) consumedNonces.delete(n);
+  }
+  if (consumedNonces.has(nonce)) return false;
+  consumedNonces.set(nonce, Number.isFinite(exp) ? exp : now + 15 * 60 * 1000);
+  return true;
+}
+function newNonce() { return crypto.randomBytes(16).toString('base64url'); }
+
+// ---- public-form bot guard: honeypot + minimum time (P1-2) ----
+// Every public form (review, add-priest, report, correction/reply/
+// removal, schedule report, legal notice) carries a honeypot field a
+// human never sees or tabs to, plus a signed render timestamp. A
+// filled honeypot, a missing/forged timestamp, a submission faster
+// than a human could plausibly complete the form (2 s), or a form
+// left open over 6 hours is refused with a plain 400 before any
+// database write, so bot hits create no moderation-queue noise and
+// burn no submission quota. The honeypot uses the existing .sr-only
+// class (offscreen, not display:none), aria-hidden, tabindex=-1 and
+// an obscure field name autofill will not fill. Owner login and the
+// chat API are deliberately not guarded this way (lockout and
+// conversational rate limits already cover them).
+const FORM_MIN_MS = 2000;
+const FORM_MAX_MS = 6 * 60 * 60 * 1000;
+function formGuardFields() {
+  const ts = signToken('form', { iat: Date.now(), exp: Date.now() + FORM_MAX_MS, nonce: newNonce() });
+  return `<span class="sr-only" aria-hidden="true"><label>Leave this field empty<input name="rmf_hp_field" tabindex="-1" autocomplete="off"></label></span><input type="hidden" name="rmf_form_ts" value="${ts}">`;
+}
+function publicFormGuard(req, res, next) {
+  const body = req.body || {};
+  const refuse = () => res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Your submission could not be accepted. Please go back, reload the form, and try again.</p>'));
+  if (typeof body.rmf_hp_field === 'string' && body.rmf_hp_field.trim() !== '') return refuse();
+  const payload = verifyToken(body.rmf_form_ts, 'form');
+  if (!payload || !Number.isFinite(payload.iat)) return refuse();
+  const age = Date.now() - payload.iat;
+  if (age < FORM_MIN_MS || age > FORM_MAX_MS) return refuse();
+  return next();
+}
 app.use(express.urlencoded({ extended: true, limit: '50kb' }));
 app.use(express.json({ limit: '50kb' }));
 // Static assets: explicit 1-day cache (audit F-19, Iteration 2). Safe
@@ -1043,7 +1147,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <footer class="wrap site-footer">${glassStrip('gs-7')}
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
   <p class="footer-tagline small">Anonymous ratings.</p>
-  <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/owner/login">Owner moderation</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
+  <nav class="footer-nav"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/add-priest">Add a priest</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
@@ -1439,8 +1543,12 @@ const LOST_SHEEP_SCRIPT = `
 // sending). The hashes are computed at boot from the exact strings
 // inserted into the page, so they can never go stale: if
 // ERROR_CSS or LOST_SHEEP_SCRIPT changes, the header changes with it.
-// style-src keeps 'unsafe-inline' (same accepted residual as the main
-// CSP). The inline `onclick` handlers that used to live on these pages
+// style-src carries NO 'unsafe-inline' here (Batch 1, Dec 8, 2026,
+// R2-10 partial): the one style element is pinned by hash and the
+// error pages use no style attributes (the game sets bar width via
+// CSSOM, which style-src does not govern). The main site CSP still
+// keeps 'unsafe-inline' until its 95 inline style attributes are
+// migrated (Batch 3). The inline `onclick` handlers that used to live on these pages
 // are gone — the 500 retry button is wired in LOST_SHEEP_SCRIPT and
 // the games fallback uses addEventListener — because inline event
 // handlers need 'unsafe-inline' in script-src, which we do not ship.
@@ -1452,7 +1560,7 @@ function errorCspHeader() {
     _errorCsp = [
       "default-src 'self'",
       `script-src 'self' 'sha256-${jsHash}'`,
-      `style-src 'self' 'unsafe-inline' 'sha256-${cssHash}'`,
+      `style-src 'self' 'sha256-${cssHash}'`,
       "frame-ancestors 'none'",
       "base-uri 'self'",
       "form-action 'self'",
@@ -1642,10 +1750,13 @@ app.get('/', async (req, res) => {
   // Daily trivia (the scored round) lives here (moved back Dec 1, 2026
   // at the owner's direction: it was in the way of the games on /games).
   // The full presentation — display name, speed-decayed points, the
-  // shared daily leaderboard in trivia_daily_scores — with every
-  // element id and the window.RMF_TRIVIA payload trivia.js has always
-  // used. It sits last on the page, below the verse, so the page reads
-  // hero, three ways in, ratings, discover, verse, then the round.
+  // shared daily leaderboard in trivia_daily_scores. Batch 1 (Dec 8,
+  // 2026, P1-1) server-scores the round: no questions, correct
+  // answers, or explanations ship in this HTML any more; trivia.js
+  // fetches one question at a time from /api/trivia/start and the
+  // server reveals each answer only after it is submitted. It sits
+  // last on the page, below the verse, so the page reads hero, three
+  // ways in, ratings, discover, verse, then the round.
   const triviaRound = dailyTriviaQuestions();
   let triviaTop = [];
   const triviaPromise = (async () => {
@@ -1673,7 +1784,6 @@ app.get('/', async (req, res) => {
   <div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn btn--gold press" id="trivia-start">Start</button></div>
   </div>
   <div id="trivia-panel" aria-live="polite"></div>
-  <script${cspNonceAttr()}>window.RMF_TRIVIA = ${JSON.stringify(triviaRound).replace(/</g, '\\u003c')};</script>
   <script src="/trivia.js?v=${TRIVIA_VERSION}"></script>
   </section>`;
   // Three ways in (product upgrade, Dec 4, 2026): the homepage's three
@@ -2087,6 +2197,23 @@ const ARCADE_GAME_MAX = {
   cross: 10000, pastor: 2500, defence: 10000, pilgrim: 2500,
   procession: 8000, rose: 15000, ember: 15000,
 };
+// Minimum plausible play time per game (Batch 1, Dec 8, 2026, R2-3):
+// a score POST must present a signed game-session token minted when
+// the game was opened, aged at least this long. Values are floors a
+// real finished game clears easily (the session starts at the game's
+// start screen, before play), not typical durations: quick-death
+// games get 2-3 s, the 16-week/season strategy games 8-10 s. This is
+// proof-of-waiting, not proof-of-play: a determined attacker can
+// still mint a session, wait, and post a capped score. The per-game
+// caps, 30 s rate limit, and 5,000/day parish cap bound that, and
+// the board is parish bragging rights, not prizes.
+const ARCADE_GAME_MIN_MS = {
+  rungun: 10000, stack: 5000, maze: 5000, steeple: 2000, dash: 2000,
+  cross: 5000, pastor: 10000, defence: 8000, pilgrim: 10000,
+  procession: 3000, rose: 5000, ember: 5000,
+};
+const ARCADE_SESSION_MS = 6 * 60 * 60 * 1000;
+const arcadeSessionLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 120, message: 'Too many requests. Please try again later.' });
 function parishKey(parish, city, state) {
   return [parish, city, state].map((s) => String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim()).join('|');
 }
@@ -2232,9 +2359,21 @@ app.get('/api/leaderboard/:game', async (req, res) => {
 // the player how much was added, whether they are capped, and their
 // daily total, so the games tab can show it.
 const DAILY_PARISH_CAP = 5000;
+// Mint a signed game session when a game is opened (R2-3). The score
+// POST below requires this token, aged past the game's minimum play
+// time and never used before. Minting is cheap and parish-free: no
+// parish is bound to the session, only the game.
+app.post('/api/leaderboard/session', publicCsrf, arcadeSessionLimiter, (req, res) => {
+  const game = String((req.body || {}).game || '');
+  if (!ARCADE_GAME_IDS.includes(game)) return res.status(400).json({ error: 'unknown game' });
+  const now = Date.now();
+  const token = signToken('arcade-session', { game, iat: now, exp: now + ARCADE_SESSION_MS, nonce: newNonce() });
+  res.setHeader('Cache-Control', 'no-store');
+  return res.json({ ok: true, token });
+});
 // One finished game's score for a home parish. Score is capped per
 // submission, and the rate limit above drops repeats and bursts.
-app.post('/api/leaderboard/score', async (req, res) => {
+app.post('/api/leaderboard/score', publicCsrf, async (req, res) => {
   const game = String(req.body.game || '');
   const parish = String(req.body.parish || '').trim().slice(0, 120);
   const city = String(req.body.city || '').trim().slice(0, 80);
@@ -2247,6 +2386,17 @@ app.post('/api/leaderboard/score', async (req, res) => {
   const score = req.body.score;
   if (!ARCADE_GAME_IDS.includes(game) || !parish || !Number.isInteger(score) || score <= 0 || score > (ARCADE_GAME_MAX[game] || 100000)) {
     return res.status(400).json({ error: 'bad submission' });
+  }
+  // R2-3 session validation: signed token for this game, aged past
+  // the minimum plausible play time, single-use. Consumed here,
+  // before any database work, so a replayed token is refused even if
+  // the first submission then fails downstream.
+  const session = verifyToken(req.body.session, 'arcade-session');
+  if (!session || session.game !== game
+    || !Number.isFinite(session.iat)
+    || Date.now() - session.iat < (ARCADE_GAME_MIN_MS[game] || 3000)
+    || !consumeNonce(session.nonce, session.exp)) {
+    return res.status(400).json({ error: 'invalid session' });
   }
   // F-11 (Iteration 2): the parish must exist in the directory — exact
   // match on the parish key (normalized parish + city + state, the same
@@ -2303,55 +2453,141 @@ app.post('/api/leaderboard/score', async (req, res) => {
 });
 
 // ---- Daily trivia leaderboard (homepage, shared) ----
-// A finished round posts its Kahoot-style points (0-3000: up to 1,000
-// per question, faster right answers worth more), how many were right
-// (0-3), total time, and an optional display name for the day's board.
-// One best row per (day, name), case-insensitive, so one player cannot
-// flood the board under the same name. The day's best is the most
-// points; among equal points the fastest time wins. The name is only a
-// display name for the board: no account, no email, no IP is stored
-// with it. Names are validated server side (length, characters, and the
-// shared profanity filter) before anything is saved, so a blocked name
-// never reaches the table and the score is not saved under it.
-// Rate-limited per visitor like the leaderboard, so a round cannot be
-// farmed by spamming the endpoint. Points are sanity-checked against
-// the correct count (500-1,000 per right answer, 0 per wrong one), so
-// a forged total does not land on the board. Replaces the old anonymous
-// trivia_daily_best (one best per day, no names); that table is left in
-// place, no longer written.
-app.post('/api/trivia/score', async (req, res) => {
-  let points = Number(req.body.points);
-  let correct = Number(req.body.correct);
-  const ms = Number(req.body.ms);
-  // One-day legacy bridge: a stale cached page posts {score} 0-3.
-  if (!Number.isFinite(points) && Number.isInteger(Number(req.body.score))) {
-    correct = Number(req.body.score);
-    points = correct * 500;
+// Server-scored round (Batch 1, Dec 8, 2026, P1-1). The homepage
+// ships no questions or answers. POST /api/trivia/start mints an
+// opaque signed round token and returns only the first question
+// (answers shuffled server-side); POST /api/trivia/answer accepts an
+// answer index, computes correctness and speed-decayed points on the
+// server (lib/trivia.js triviaPoints, the same 500-1,000 decay as
+// before), and only then reveals the correct answer and explanation.
+// POST /api/trivia/next issues the following question when the player
+// taps Next, so feedback-reading time never eats into the next
+// question's decay. Each token is single-use (consumed nonce), so a
+// submitted answer cannot be retried with a different choice, and
+// the final token carries the server-computed points/correct/ms:
+// POST /api/trivia/score ignores any client-claimed score fields
+// entirely. One best row per (day, name), case-insensitive, as
+// before; names are validated server side; the day is the round's
+// Eastern date, so a round started before midnight still counts for
+// its day within the 15-minute token expiry.
+const TRIVIA_TOKEN_MS = 15 * 60 * 1000;
+const triviaStartLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 60, message: 'Too many requests. Please try again later.' });
+function triviaShuffleOrder() {
+  const order = [0, 1, 2, 3];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [order[i], order[j]] = [order[j], order[i]];
   }
-  if (!Number.isInteger(points) || points < 0 || points > 3000
-    || !Number.isInteger(correct) || correct < 0 || correct > 3
-    || !Number.isFinite(ms) || ms < 0 || ms > 3600000
-    || points > correct * 1000 || points < correct * 500
-    // Sanity bounds for a 3-question round (audit F-10, cheap half;
-    // upper bound loosened Iteration 2): at least 2 s per correct
-    // answer to have read and answered it. The upper bound only needs
-    // to catch absurd forgeries — ms spans round start to final answer
-    // INCLUDING the time spent reading the per-question feedback before
-    // tapping Next, so a slow reader legitimately exceeds 30 s; 120 s
-    // (3 questions x 10 s answer time + reading dwell) is the bound
-    // that rejects forgeries without rejecting genuine slow readers.
-    // The lower bound (ms >= correct*2000) is the real anti-forgery
-    // check; it is unchanged.
-    || ms < correct * 2000 || ms > 120000) {
+  return order;
+}
+function triviaQuestionPayload(round, step, orders) {
+  const q = round.questions[step];
+  return { topic: q.topic, q: q.q, answers: orders[step].map((i) => q.answers[i]) };
+}
+// Rebuild the round a token claims and check it matches the token's
+// question ids and answer orders exactly.
+function triviaRoundFromToken(p) {
+  if (!p || typeof p.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)) return null;
+  if (!Array.isArray(p.qids) || p.qids.length !== 3) return null;
+  if (!Array.isArray(p.orders) || p.orders.length !== 3) return null;
+  for (const order of p.orders) {
+    if (!Array.isArray(order) || order.length !== 4) return null;
+    if (new Set(order).size !== 4 || order.some((v) => !Number.isInteger(v) || v < 0 || v > 3)) return null;
+  }
+  const round = dailyTriviaQuestions(p.date);
+  if (round.questions.some((q, i) => q.id !== p.qids[i])) return null;
+  return round;
+}
+app.post('/api/trivia/start', publicCsrf, triviaStartLimiter, (req, res) => {
+  const round = dailyTriviaQuestions();
+  const orders = round.questions.map(() => triviaShuffleOrder());
+  const now = Date.now();
+  const token = signToken('trivia-answer', {
+    date: round.date, qids: round.questions.map((q) => q.id), orders,
+    step: 0, points: 0, correct: 0, startedAt: now, qIssuedAt: now,
+    exp: now + TRIVIA_TOKEN_MS, nonce: newNonce(),
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, date: round.date, index: 0, total: 3, points: 0, correct: 0, question: triviaQuestionPayload(round, 0, orders), token });
+});
+app.post('/api/trivia/next', publicCsrf, (req, res) => {
+  const p = verifyToken((req.body || {}).token, 'trivia-next');
+  const round = triviaRoundFromToken(p);
+  if (!p || !round || !Number.isInteger(p.step) || p.step < 1 || p.step > 2
+    || !consumeNonce(p.nonce, p.exp)) {
     return res.status(400).json({ error: 'bad submission' });
   }
+  const now = Date.now();
+  const token = signToken('trivia-answer', {
+    date: p.date, qids: p.qids, orders: p.orders, step: p.step,
+    points: p.points, correct: p.correct, startedAt: p.startedAt, qIssuedAt: now,
+    exp: now + TRIVIA_TOKEN_MS, nonce: newNonce(),
+  });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ok: true, index: p.step, total: 3, points: p.points, correct: p.correct, question: triviaQuestionPayload(round, p.step, p.orders), token });
+});
+app.post('/api/trivia/answer', publicCsrf, (req, res) => {
+  const p = verifyToken((req.body || {}).token, 'trivia-answer');
+  const answerIndex = (req.body || {}).answerIndex;
+  const round = triviaRoundFromToken(p);
+  if (!p || !round || !Number.isInteger(p.step) || p.step < 0 || p.step > 2
+    || !Number.isInteger(answerIndex) || answerIndex < 0 || answerIndex > 3
+    || !Number.isFinite(p.qIssuedAt) || !Number.isFinite(p.startedAt)
+    || !consumeNonce(p.nonce, p.exp)) {
+    return res.status(400).json({ error: 'bad submission' });
+  }
+  const now = Date.now();
+  const q = round.questions[p.step];
+  const right = p.orders[p.step][answerIndex] === q.correct;
+  const earned = triviaPoints(right, now - p.qIssuedAt);
+  const points = p.points + earned;
+  const correct = p.correct + (right ? 1 : 0);
+  const out = {
+    ok: true, index: p.step, total: 3, right, earned, points, correct,
+    correctIndex: p.orders[p.step].indexOf(q.correct), why: q.why,
+  };
+  if (p.step < 2) {
+    out.nextToken = signToken('trivia-next', {
+      date: p.date, qids: p.qids, orders: p.orders, step: p.step + 1,
+      points, correct, startedAt: p.startedAt,
+      exp: now + TRIVIA_TOKEN_MS, nonce: newNonce(),
+    });
+  } else {
+    out.ms = now - p.startedAt;
+    out.finalToken = signToken('trivia-final', {
+      date: p.date, points, correct, ms: out.ms,
+      exp: now + TRIVIA_TOKEN_MS, nonce: newNonce(),
+    });
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(out);
+});
+app.post('/api/trivia/score', publicCsrf, async (req, res) => {
+  // Only the server-issued final token counts. Any points/correct/ms
+  // fields in the request body are ignored, so a forged claim (for
+  // example 3,000 points without playing) has nothing to attach to.
+  const p = verifyToken((req.body || {}).token, 'trivia-final');
+  if (!p || typeof p.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(p.date)
+    || !Number.isInteger(p.points) || p.points < 0 || p.points > 3000
+    || !Number.isInteger(p.correct) || p.correct < 0 || p.correct > 3
+    || !Number.isFinite(p.ms) || p.ms < 0) {
+    return res.status(400).json({ error: 'bad submission' });
+  }
+  const { points, correct, ms } = p;
+  // Same total-time bound as before server scoring: ms spans round
+  // start to the final answer including feedback dwell, so 120 s
+  // rejects absurd rounds without rejecting genuine slow readers.
+  if (ms > 120000) return res.status(400).json({ error: 'too slow' });
   const checked = cleanTriviaName(req.body.name);
   if (!checked.ok) {
+    // Token deliberately not consumed: the player may retry with a
+    // different name, exactly as before.
     return res.status(400).json({ error: 'bad name', message: 'Please choose a different name for the leaderboard.' });
   }
   const name = checked.name;
+  if (!consumeNonce(p.nonce, p.exp)) return res.status(400).json({ error: 'bad submission' });
   if (!(await scoreRateOk(sourceTokenHash(req), 'trivia', points))) return res.status(429).json({ error: 'too fast' });
-  const day = easternDateStr();
+  const day = p.date;
   try {
     await pool.query(
       `INSERT INTO trivia_daily_scores (day, name, points, correct, ms)
@@ -3409,7 +3645,7 @@ function reviewFormHtml(p) {
       <h2>Rate this priest</h2>
       <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
     </div>
-    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">
+    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">${formGuardFields()}
       <div class="form-progress" data-progress aria-hidden="true">
         <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
         <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
@@ -3435,6 +3671,11 @@ function reviewFormHtml(p) {
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}</select></label></p>
       <p><label>Mass context (optional): <input name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass"></label></p>
       <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
+      <div class="small"><p>Written review rules:</p><ul>
+        <li>Keep it to your own experience and opinion.</li>
+        <li>Do not include phone numbers, email addresses, or bad language.</li>
+        <li>Do not make unverified factual allegations about any person.</li>
+      </ul><p>Reviews that break these rules may be refused, held for moderation, or removed. See the <a href="/moderation">Content &amp; Moderation Policy</a>.</p></div>
       <p><label>Written review (optional):<br><textarea name="body" rows="4" maxlength="2000"></textarea></label></p>
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" name="attest" required> I confirm I am 18 or older and this review is my own honest opinion.</label></p>
@@ -3757,7 +3998,7 @@ ${reviewFormHtml(p)}`, '<script' + cspNonceAttr() + '>window.RMF_ANCHORS = ' + J
 // other public write endpoint carries. It runs before the handler, so
 // it also bounds the token-keyed duplicate/burst checks' input; the
 // duplicate and burst checks themselves are unchanged.
-app.post('/priest/:id/review', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const pid = Number(req.params.id);
   const { rows } = await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND ${ACTIVE_WHERE}`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));
@@ -3871,14 +4112,14 @@ app.post('/priest/:id/review', publicCsrf, submitLimiter, async (req, res) => {
 // ---------- public feed-in: add priest, report, correction, legal ----------
 app.get('/add-priest', (req, res) => res.send(page('Add a priest', `<h1>Add a priest</h1>
   <p>Submitted priests are held for moderation before going public. Approved user-added priests are marked as user-added.</p>
-  <form action="/add-priest" method="post">
+  <form action="/add-priest" method="post">${formGuardFields()}
     <p><label>Name (required): <input name="name" required maxlength="200"></label></p>
     <p><label>Parish: <input name="parish" maxlength="200"></label></p>
     <p><label>City: <input name="city" maxlength="100"></label></p>
     <p><label>State: <input name="state" maxlength="2"></label></p>
     <p><label>ZIP (optional, only used for exact-ZIP matching of this user-added profile): <input name="zip" pattern="\\d{5}"></label></p>
     <button type="submit">Submit for moderation</button></form>`, '', { canonical: '/add-priest', description: 'Add a priest who is missing from the RateMyFather directory. Submissions are held for moderation before going public.' })));
-app.post('/add-priest', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const name = (req.body.name || '').trim();
   if (!name) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name is required.</p>'));
   if (name.length > 200) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>A name must be 200 characters or fewer.</p>'));
@@ -3894,7 +4135,7 @@ app.post('/add-priest', publicCsrf, submitLimiter, async (req, res) => {
 
 app.get('/report', async (req, res) => res.send(page('Report a review', `<h1>Report a review</h1>
   <p>Reporting only flags the review for the moderation queue. It does not remove anything by itself.</p>
-  <form action="/report" method="post">
+  <form action="/report" method="post">${formGuardFields()}
     <input type="hidden" name="review_id" value="${esc(req.query.review || '')}">
     <input type="hidden" name="priest_id" value="${esc(req.query.priest || '')}">
     <p><label>Reason: <select name="reason" required><option value="">Choose</option>
@@ -3903,7 +4144,7 @@ app.get('/report', async (req, res) => res.send(page('Report a review', `<h1>Rep
     <p><label>Details (optional):<br><textarea name="details" rows="4" maxlength="2000"></textarea></label></p>
     <button type="submit">Submit report</button></form>`)));
 const REPORT_REASONS = ['Contains a factual allegation', 'Abusive or harassing', 'Private information', 'Spam', 'Other'];
-app.post('/report', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const reason = REPORT_REASONS.includes(req.body.reason) ? req.body.reason : 'Other';
   const details = (req.body.details || '').trim().slice(0, 2000) || null;
   await pool.query(`INSERT INTO reports (review_id, priest_id, reason, details) VALUES ($1,$2,$3,$4)`,
@@ -3914,13 +4155,13 @@ app.post('/report', publicCsrf, submitLimiter, async (req, res) => {
 
 app.get('/priest/:id/correct', async (req, res) => res.send(page('Correction or removal request', `<h1>Correction, right of reply, or removal request</h1>
   <p>Use this form for a correction to a listing, a right of reply to a review, or a removal request. Submissions go to the moderation queue. Any contact details you provide are never published.</p>
-  <form action="/correction" method="post">
+  <form action="/correction" method="post">${formGuardFields()}
     <input type="hidden" name="priest_id" value="${esc(req.params.id)}">
     <p><label>Type: <select name="type" required><option value="correction">Correction</option><option value="reply">Right of reply</option><option value="removal">Removal request</option></select></label></p>
     <p><label>Details (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit</button></form>`)));
-app.post('/correction', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const priestId = numOrNull(req.body.priest_id);
   const details = (req.body.details || '').trim();
   if (!details || !priestId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a priest are required.</p>'));
@@ -3944,13 +4185,13 @@ app.get('/schedule-report/:parishId', async (req, res) => {
   if (!ent) return res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a listing for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
   res.send(page('Report a wrong Mass time', `<h1>Report a wrong Mass time</h1>
   <p>The Mass schedule shown for <strong>${esc(ent.name)}</strong> (${esc(ent.city)}, ${esc(ent.state)}) is copied from the parish's or diocese's own published schedule, with the source and the date it was checked shown under the times. If a time has changed, tell us here. Reports go to the moderation queue; a confirmed error gets the schedule corrected or hidden. Any contact details you provide are never published.</p>
-  <form action="/schedule-report" method="post">
+  <form action="/schedule-report" method="post">${formGuardFields()}
     <input type="hidden" name="parish_id" value="${ent.id}">
     <p><label>What is wrong, and what should it be? (required):<br><textarea name="details" rows="5" maxlength="3000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit report</button></form>`, '', { noindex: true }));
 });
-app.post('/schedule-report', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/schedule-report', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const parishId = numOrNull(req.body.parish_id);
   const details = (req.body.details || '').trim();
   if (!details || !parishId) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Details and a parish are required.</p>'));
@@ -3967,11 +4208,11 @@ app.post('/schedule-report', publicCsrf, submitLimiter, async (req, res) => {
 
 app.get('/legal', (req, res) => res.send(page('Legal notices', `<h1>Legal notices</h1>
   <p>Use this form to submit a legal notice. Notices go to the moderation queue. No personal email is published on this site.</p>
-  <form action="/legal" method="post">
+  <form action="/legal" method="post">${formGuardFields()}
     <p><label>Notice (required):<br><textarea name="details" rows="6" maxlength="5000" required></textarea></label></p>
     <p><label>Contact (optional, never published): <input name="contact" maxlength="200"></label></p>
     <button type="submit">Submit notice</button></form>`, '', { canonical: '/legal', description: 'Legal notices for RateMyFather: how to submit a notice about content on the site, and how notices are handled.' })));
-app.post('/legal', publicCsrf, submitLimiter, async (req, res) => {
+app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const details = (req.body.details || '').trim();
   if (!details) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text is required.</p>'));
   if (details.length > 5000) return res.status(400).send(page('Not submitted', '<h1>Not submitted</h1><p>Notice text must be 5000 characters or fewer.</p>'));
@@ -4862,6 +5103,16 @@ app.get('/sitemap.xml', async (req, res) => {
     res.type('application/xml').send(sitemapCache.xml);
   } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
 });
+// R2-9 (Batch 1, Dec 8, 2026): RFC 9116 security contact. The
+// contact is the existing site mailbox (already sent as the
+// auto-verification crawler contact in lib/auto-verify.js), never a
+// personal address. Explicit route because express.static ignores
+// dotfile directories. Renew Expires before Dec 2027.
+app.get('/.well-known/security.txt', (req, res) => res.type('text/plain').send(
+  'Contact: mailto:ratemyfather@gmail.com\n'
+  + 'Expires: 2027-12-08T00:00:00Z\n'
+  + 'Canonical: https://ratemyfather.com/.well-known/security.txt\n'
+  + 'Preferred-Languages: en\n'));
 app.get('/robots.txt', (req, res) => res.type('text/plain').send(
   `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
 // Search Console verification (audit item 6): the meta-tag method is

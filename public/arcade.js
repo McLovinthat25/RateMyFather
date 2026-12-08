@@ -82,6 +82,27 @@
   // one finished game; each game's start function clears it for the
   // next game.
   var parishSubmitted = {};
+  // Signed game sessions (Batch 1, Dec 8, 2026, R2-3): opening a
+  // game mints a server session token for it (only when a home
+  // parish is set, since only then is a score ever sent). The score
+  // POST presents the token; the server checks its age against the
+  // game's minimum plausible play time and refuses replays. A failed
+  // mint never blocks play — the score simply is not sent, exactly
+  // like a failed score post today.
+  var arcadeSessions = {}; // gameId -> Promise<token|null>
+  function requestArcadeSession(gameId) {
+    if (typeof fetch !== 'function' || !readHomeParish()) {
+      arcadeSessions[gameId] = Promise.resolve(null);
+      return arcadeSessions[gameId];
+    }
+    arcadeSessions[gameId] = fetch('/api/leaderboard/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game: gameId }),
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      return d && d.token ? d.token : null;
+    }).catch(function () { return null; });
+    return arcadeSessions[gameId];
+  }
 
   // ---- honours (local achievements) ----
   // A modest, local-only set of honours: they live in this browser,
@@ -146,23 +167,32 @@
     if (parishSubmitted[gameId]) return;
     parishSubmitted[gameId] = true;
     if (typeof fetch !== 'function') { setParishNote(gameId, 'No connection, so nothing was sent — your personal best is saved in this browser.' + honourLine); return; }
-    try {
-      fetch('/api/leaderboard/score', {
+    var sessionPromise = arcadeSessions[gameId] || Promise.resolve(null);
+    sessionPromise.then(function (sessionToken) {
+      if (!sessionToken) {
+        setParishNote(gameId, 'The parish score could not be sent — your personal best is saved in this browser.' + honourLine);
+        requestArcadeSession(gameId);
+        return null;
+      }
+      return fetch('/api/leaderboard/score', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ game: gameId, parish: hp.parish, city: hp.city || '', state: hp.state || '', score: Math.round(score) }),
+        body: JSON.stringify({ game: gameId, parish: hp.parish, city: hp.city || '', state: hp.state || '', score: Math.round(score), session: sessionToken }),
       }).then(function (r) { return r.json(); }).then(function (data) {
+        // The session is single-use; mint the next game's now, so a
+        // play-again round in the same mount has its own token aged
+        // from before it starts.
+        requestArcadeSession(gameId);
         var line;
         if (data && data.added > 0) line = '+' + Number(data.added).toLocaleString() + ' counted toward ' + homeParishLabel(hp) + ' today (' + Number(data.dailyTotal || data.added).toLocaleString() + ' of ' + Number(data.dailyCap || 5000).toLocaleString() + ').';
         else if (data && data.capped) line = 'Today\u2019s parish limit for this game is already reached, so this score was not added — your personal best still counts.';
         else line = 'This score was not added to your parish — your personal best still counts.';
         setParishNote(gameId, esc(line) + honourLine);
         if (typeof onResult === 'function') { try { onResult(data); } catch (e) {} }
-      }).catch(function () {
-        setParishNote(gameId, 'The parish score could not be sent — your personal best is saved in this browser.' + honourLine);
       });
-    } catch (e) {
+    }).catch(function () {
       setParishNote(gameId, 'The parish score could not be sent — your personal best is saved in this browser.' + honourLine);
-    }
+      requestArcadeSession(gameId);
+    });
   }
 
   // Canvas point: converts a pointer event on a game canvas to canvas
@@ -801,6 +831,7 @@
     if (currentCleanup) { currentCleanup(); currentCleanup = null; }
     drainStageTeardowns();
     root.innerHTML = '';
+    requestArcadeSession(id);
     currentCleanup = def.mount(root, function () { renderShelf(); }) || null;
     setChatVisible(false);
     // Bring the game itself into view, not the top of the page: the

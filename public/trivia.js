@@ -7,43 +7,42 @@
 // 500. The decaying value is never shown while a question is open:
 // the player only sees what an answer earned after answering. A
 // wrong answer earns nothing for that question. After each answer
-// the correct one is shown with a
-// one-line explanation and the points earned, then the next question.
-// The round posts its points, correct count, total time, and an optional
+// the correct one is shown with a one-line explanation and the
+// points earned, then the next question.
+// Server-scored (Batch 1, Dec 8, 2026, P1-1): the homepage ships no
+// questions or answers. Starting a round fetches the first question
+// from /api/trivia/start; each answer index is posted to
+// /api/trivia/answer, which computes correctness and points on the
+// server and only then reveals the answer; /api/trivia/next issues
+// the following question when Next is tapped, so reading the
+// explanation never eats into the next question's decay. The final
+// score post carries only the server-issued final token and the
 // display name for the shared daily leaderboard (top five names and
-// points for the day, most points first, fastest time breaking ties).
-// The name is remembered in this browser only, so a returning player
-// does not type it twice. A blocked name is refused by the server and
-// the score is not saved under it; the player is asked to pick a
-// different name.
-// The day's questions come from window.RMF_TRIVIA (rendered into the
-// home page by the server); the answer order is shuffled per round so the
-// right answer is not always in the same spot. Keyboard: 1-4 or A-D
-// answers a question, Enter moves on, so a round can be played without
-// touching the mouse.
+// points for the day, most points first, fastest time breaking
+// ties). The name is remembered in this browser only, so a returning
+// player does not type it twice. A blocked name is refused by the
+// server and the score is not saved under it; the player is asked to
+// pick a different name and may save again with the same token.
+// Keyboard: 1-4 or A-D answers a question, Enter moves on, so a round
+// can be played without touching the mouse.
 (function () {
   var root = document.getElementById('trivia');
-  if (!root || !window.RMF_TRIVIA || !window.RMF_TRIVIA.questions) return;
-  var questions = window.RMF_TRIVIA.questions;
+  if (!root) return;
   var startBtn = document.getElementById('trivia-start');
   var nameInput = document.getElementById('trivia-name');
   var panel = document.getElementById('trivia-panel');
   var bestLine = document.getElementById('trivia-best');
   var board = document.getElementById('trivia-board');
-  var state = null; // { i, points, correct, startedAt, finishedAt, answered, qStartedAt }
+  // { i, total, points, correct, ms, answered, question, token,
+  //   nextToken, finalToken }
+  var state = null;
   var LETTERS = ['A', 'B', 'C', 'D'];
-  // How long the points on offer take to decay from 1,000 to the 500
-  // floor. This is not a time limit: after it passes, a right answer
-  // is still worth 500 and there is no time-out.
-  var POINTS_DECAY_SECONDS = 10;
   var NAME_KEY = 'rmf_trivia_name';
 
-  function shuffle(a) {
-    for (var i = a.length - 1; i > 0; i--) {
-      var j = Math.floor(Math.random() * (i + 1));
-      var t = a[i]; a[i] = a[j]; a[j] = t;
-    }
-    return a;
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
   }
 
   function fmtMs(ms) {
@@ -53,15 +52,6 @@
 
   function fmtPoints(n) {
     return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  }
-
-  // A right answer is worth 1,000 instantly, decaying linearly to a
-  // floor of 500 over POINTS_DECAY_SECONDS, where it stays no matter
-  // how long the player takes. Wrong is 0.
-  function pointsFor(correct, elapsedMs) {
-    if (!correct) return 0;
-    var t = Math.max(0, Math.min(POINTS_DECAY_SECONDS * 1000, elapsedMs));
-    return 500 + Math.round(500 * (1 - t / (POINTS_DECAY_SECONDS * 1000)));
   }
 
   function readName() {
@@ -76,44 +66,70 @@
     } catch (e) { /* private mode: the name just is not remembered */ }
   }
 
-  function showFeedback(btn, earned) {
-    var q = questions[state.i];
-    if (state.i + 1 >= questions.length) {
-      state.finishedAt = Date.now();
-    }
+  function postJson(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body || {}),
+    }).then(function (r) {
+      return r.json().then(function (d) { return { status: r.status, data: d }; });
+    });
+  }
+
+  function showStartError() {
+    state = null;
+    if (startBtn) startBtn.hidden = false;
+    if (nameInput) nameInput.disabled = false;
+    panel.innerHTML = '<p class="notice">The trivia round could not be loaded. Check your connection and tap Start to try again.</p>';
+  }
+
+  function showFeedback(btn, res) {
+    var d = res.data;
+    state.points = d.points;
+    state.correct = d.correct;
+    state.nextToken = d.nextToken || null;
+    state.finalToken = d.finalToken || null;
+    if (typeof d.ms === 'number') state.ms = d.ms;
     panel.querySelectorAll('.trivia-answer').forEach(function (b) {
       b.disabled = true;
-      if (b.getAttribute('data-correct') === '1') b.classList.add('is-correct');
+      if (Number(b.getAttribute('data-pos')) === d.correctIndex) b.classList.add('is-correct');
       else if (b === btn) b.classList.add('is-wrong');
     });
     var feedback = panel.querySelector('.trivia-feedback');
-    var verdict = earned > 0 ? 'Correct.' : 'Not quite.';
-    var pointsLine = earned > 0
-      ? '<p class="trivia-earned">+' + fmtPoints(earned) + ' points' + (earned >= 900 ? ' — quick!' : '') + '</p>'
+    var verdict = d.right ? 'Correct.' : 'Not quite.';
+    var pointsLine = d.earned > 0
+      ? '<p class="trivia-earned">+' + fmtPoints(d.earned) + ' points' + (d.earned >= 900 ? ' — quick!' : '') + '</p>'
       : '<p class="trivia-earned">No points for this one.</p>';
     feedback.hidden = false;
-    feedback.innerHTML = '<p><strong>' + verdict + '</strong> ' + q.why + '</p>' + pointsLine
+    feedback.innerHTML = '<p><strong>' + verdict + '</strong> ' + esc(d.why) + '</p>' + pointsLine
       + '<p><button type="button" class="btn btn--gold btn-pill press" id="trivia-next">'
-      + (state.i + 1 >= questions.length ? 'See your score' : 'Next question') + '</button></p>';
+      + (state.i + 1 >= state.total ? 'See your score' : 'Next question') + '</button></p>';
     var nextBtn = document.getElementById('trivia-next');
     nextBtn.addEventListener('click', function () {
-      state.i++;
-      state.answered = false;
-      render();
+      if (state.i + 1 >= state.total) { renderDone(); return; }
+      nextBtn.disabled = true;
+      postJson('/api/trivia/next', { token: state.nextToken }).then(function (r) {
+        if (r.status !== 200 || !r.data || !r.data.question) { showStartError(); return; }
+        state.i = r.data.index;
+        state.total = r.data.total;
+        state.points = r.data.points;
+        state.correct = r.data.correct;
+        state.question = r.data.question;
+        state.token = r.data.token;
+        state.answered = false;
+        render();
+      }).catch(showStartError);
     });
     nextBtn.focus();
   }
 
   function render() {
-    if (!state) { panel.innerHTML = ''; return; }
-    var q = questions[state.i];
-    if (!q) { renderDone(); return; }
-    state.qStartedAt = Date.now();
-    var order = shuffle([0, 1, 2, 3]);
-    var html = '<p class="trivia-count">Question ' + (state.i + 1) + ' of ' + questions.length + ' &middot; ' + q.topic + '</p>'
-      + '<h3 class="trivia-q">' + q.q + '</h3>'
-      + '<div class="trivia-answers">' + order.map(function (oi, pos) {
-        return '<button type="button" class="trivia-answer" data-pos="' + pos + '" data-correct="' + (oi === q.correct ? '1' : '0') + '" aria-label="' + LETTERS[pos] + ': ' + q.answers[oi].replace(/"/g, '&quot;') + '"><span class="trivia-key" aria-hidden="true">' + LETTERS[pos] + '</span><span class="trivia-answer-text">' + q.answers[oi] + '</span></button>';
+    if (!state || !state.question) { panel.innerHTML = ''; return; }
+    var q = state.question;
+    var html = '<p class="trivia-count">Question ' + (state.i + 1) + ' of ' + state.total + ' &middot; ' + esc(q.topic) + '</p>'
+      + '<h3 class="trivia-q">' + esc(q.q) + '</h3>'
+      + '<div class="trivia-answers">' + q.answers.map(function (answer, pos) {
+        return '<button type="button" class="trivia-answer" data-pos="' + pos + '" aria-label="' + LETTERS[pos] + ': ' + esc(answer) + '"><span class="trivia-key" aria-hidden="true">' + LETTERS[pos] + '</span><span class="trivia-answer-text">' + esc(answer) + '</span></button>';
       }).join('') + '</div>'
       + '<p class="trivia-running">Score so far: <strong>' + fmtPoints(state.points) + ' points</strong></p>'
       + '<div class="trivia-feedback" hidden></div>';
@@ -122,11 +138,14 @@
       btn.addEventListener('click', function () {
         if (state.answered) return;
         state.answered = true;
-        var elapsed = Date.now() - state.qStartedAt;
-        var right = btn.getAttribute('data-correct') === '1';
-        var earned = pointsFor(right, elapsed);
-        if (right) { state.points += earned; state.correct++; }
-        showFeedback(btn, earned);
+        panel.querySelectorAll('.trivia-answer').forEach(function (b) { b.disabled = true; });
+        postJson('/api/trivia/answer', {
+          token: state.token,
+          answerIndex: Number(btn.getAttribute('data-pos')),
+        }).then(function (res) {
+          if (res.status !== 200 || !res.data) { showStartError(); return; }
+          showFeedback(btn, res);
+        }).catch(showStartError);
       });
     });
   }
@@ -153,18 +172,12 @@
   }
 
   function postScore() {
-    var ms = (state.finishedAt || Date.now()) - state.startedAt;
-    var name = readName();
-    return fetch('/api/trivia/score', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name, points: state.points, correct: state.correct, ms: ms }),
-    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, data: d }; }); });
+    return postJson('/api/trivia/score', { name: readName(), token: state.finalToken });
   }
 
   function renderDone() {
-    var ms = (state.finishedAt || Date.now()) - state.startedAt;
-    var total = questions.length;
+    var ms = state.ms || 0;
+    var total = state.total;
     panel.innerHTML = '<h3 class="trivia-q">You scored ' + fmtPoints(state.points) + ' points.</h3>'
       + '<p class="trivia-time">' + state.correct + ' out of ' + total + ' right, finished in ' + fmtMs(ms) + '.</p>'
       + '<p class="trivia-best-update" id="trivia-best-update">Saving your score&hellip;</p>'
@@ -183,6 +196,11 @@
         var d = res.data;
         if (res.status === 400 && d && d.error === 'bad name') {
           showBadName(line);
+          return;
+        }
+        if (res.status !== 200 || !d || !d.best) {
+          var l = document.getElementById('trivia-best-update');
+          if (l) l.textContent = 'Your score could not be saved this time. The round still counts locally.';
           return;
         }
         applyScoreResult(res);
@@ -227,18 +245,26 @@
   }
 
   function startRound() {
-    state = { i: 0, points: 0, correct: 0, startedAt: Date.now(), finishedAt: 0, answered: false, qStartedAt: 0 };
-    startBtn.hidden = true;
+    if (startBtn) startBtn.hidden = true;
     if (nameInput) nameInput.disabled = true;
-    render();
+    panel.innerHTML = '<p class="small">Loading today\u2019s round\u2026</p>';
+    postJson('/api/trivia/start', {}).then(function (res) {
+      if (res.status !== 200 || !res.data || !res.data.question) { showStartError(); return; }
+      state = {
+        i: res.data.index, total: res.data.total, points: res.data.points,
+        correct: res.data.correct, ms: 0, answered: false,
+        question: res.data.question, token: res.data.token,
+        nextToken: null, finalToken: null,
+      };
+      render();
+    }).catch(showStartError);
   }
 
   // Keyboard play: 1-4 or A-D picks an answer, Enter advances after one
   // and starts a fresh round from the done screen.
   document.addEventListener('keydown', function (e) {
     if (!state || !startBtn.hidden) return;
-    // The arcade sits below this block on the games page: once the
-    // round has been scrolled out of view, leave the keys to the games.
+    // Once the round has been scrolled out of view, leave the keys alone.
     if (root) {
       var rect = root.getBoundingClientRect();
       if (rect.bottom < 0 || rect.top > window.innerHeight) return;

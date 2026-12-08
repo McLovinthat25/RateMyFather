@@ -38,5 +38,9 @@ services:
       # owner queue behaves exactly as before. NOTE: if this service
       # is not blueprint-managed, set AUTO_VERIFY in the Render
       # dashboard instead; this file alone will not change it.
+      # Declared "off" to match the live dashboard state (Batch 1
+      # safety fix, Dec 8, 2026): the previous "on" declaration would
+      # have turned auto-verify on if the service ever became
+      # blueprint-synced. Turning it on remains an owner decision.
       - key: AUTO_VERIFY
-        value: "on"
+        value: "off"
