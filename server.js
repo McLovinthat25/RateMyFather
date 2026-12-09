@@ -376,7 +376,7 @@ app.get('/style.css', (req, res) => {
     }
     const q = req.query || {};
     res.setHeader('Cache-Control', ASSET_HASHES['style.css'] && q.v === ASSET_HASHES['style.css']
-      ? 'public, max-age=31536000, immutable' : 'public, max-age=86400');
+      ? 'public, max-age=31536000, immutable' : 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
     res.type('text/css').send(css);
   } catch (e) { res.status(404).type('text/plain').send('Not found'); }
 });
@@ -388,7 +388,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
     if (ASSET_HASHES[name] && q.v === ASSET_HASHES[name]) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     } else {
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
     }
     if (name.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
   },
@@ -5824,13 +5824,20 @@ async function sitemapFile(name) {
   return sitemapCache.files.get(name) || null;
 }
 app.get('/sitemap.xml', async (req, res) => {
-  try { res.type('application/xml').send(await sitemapFile('sitemap.xml')); }
+  // Public, identical for every visitor; in-memory rebuild is hourly,
+  // so a 1h shared cache adds no staleness beyond the existing cache.
+  try {
+    const xml = await sitemapFile('sitemap.xml');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600');
+    res.type('application/xml').send(xml);
+  }
   catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
 });
 app.get('/sitemap-:part.xml', async (req, res) => {
   try {
     const xml = await sitemapFile(`sitemap-${req.params.part}.xml`);
     if (!xml) return res.status(404).type('text/plain').send('Not found');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600');
     res.type('application/xml').send(xml);
   } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
 });
@@ -5862,13 +5869,13 @@ app.get('/healthz', async (req, res) => {
 // auto-verification crawler contact in lib/auto-verify.js), never a
 // personal address. Explicit route because express.static ignores
 // dotfile directories. Renew Expires before Dec 2027.
-app.get('/.well-known/security.txt', (req, res) => res.type('text/plain').send(
+app.get('/.well-known/security.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800'); return res.type('text/plain').send(
   'Contact: mailto:ratemyfather@gmail.com\n'
   + 'Expires: 2027-12-08T00:00:00Z\n'
   + 'Canonical: https://ratemyfather.com/.well-known/security.txt\n'
-  + 'Preferred-Languages: en\n'));
-app.get('/robots.txt', (req, res) => res.type('text/plain').send(
-  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`));
+  + 'Preferred-Languages: en\n'); });
+app.get('/robots.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600'); return res.type('text/plain').send(
+  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
 // Search Console verification (audit item 6): the meta-tag method is
 // wired into layout() via the GOOGLE_SITE_VERIFICATION env var, and the
 // HTML-file method is served here when GOOGLE_SITE_VERIFICATION_FILE is
