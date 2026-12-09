@@ -3783,7 +3783,7 @@
       ["Stock it from the parish funds", "No family is turned away this week.", 5, -520, 8],
       ["Ask the parish to bring cans", "The shelves fill, can by can.", 3, -40, 5],
       ["Close the pantry for a month", "The volunteers are ashamed to turn people away.", -8, 60, -10]],
-    ["The bishop is coming", "The bishop will visit next month - his first visit in six years. The hall paint is peeling, the grounds are shaggy, and everyone has an opinion about what he will notice.",
+    ["The bishop is coming", "The bishop will visit {parish} next month - his first visit in six years. The hall paint is peeling, the grounds are shaggy, and everyone has an opinion about what he will notice.",
       ["Deep-clean, repaint, replant everything", "The parish gleams, and the bishop notices.", 3, -600, 6],
       ["A tidy-up and fresh flowers", "Respectable, if not splendid.", 1, -150, 3],
       ["As we are - the Lord knows us", "The bishop is kind about it; the council is less so.", -1, 0, -4]],
@@ -3871,11 +3871,11 @@
       ["Fund the cart from parish money", "Real coffee, and the pantry benefits too.", 6, -350, 7],
       ["Let them run it as their own fundraiser", "The young adults run it like a small business.", 4, 140, 5, { f: 30, c: 0, label: 'the coffee cart sends its takings to the parish weekly' }],
       ["The hall coffee is enough", "The young adults take their coffee elsewhere.", -2, 0, -3]],
-    ["The parish mission", "A well-known mission preacher has one free slot this year and your parish is next on his list. Three nights of preaching, if you want them.",
+    ["The parish mission", "A well-known mission preacher has one free slot this year and {parish} is next on his list. Three nights of preaching, if you want them.",
       ["Book the full three-night mission", "Three full nights, and confessions until midnight.", 8, -460, 9],
       ["One evening only", "One good night, and a taste of more.", 3, -120, 4],
       ["Pass this year", "The slot goes to another parish.", -1, 0, -2]],
-    ["The relic comes to town", "A neighbouring diocese is touring a relic of St Therese, and your parish can host it for one evening - veneration, a candlelit Mass, and crowds the ushers are already nervous about.",
+    ["The relic comes to town", "A neighbouring diocese is touring a relic of St Therese, and {parish} can host it for one evening - veneration, a candlelit Mass, and crowds the ushers are already nervous about.",
       ["Host it with full solemnity", "A candlelit Mass the parish will not forget.", 12, -380, 8],
       ["A quiet hour of veneration", "A quiet, reverent evening.", 5, -60, 5],
       ["Decline - the calendar is full", "The relic goes elsewhere, and so do the crowds.", -2, 0, -3]],
@@ -4188,9 +4188,12 @@
         return localStorage.getItem('rmf-parish-bowl-parish') || (hp ? hp.parish : '') || 'Your Parish';
       } catch (e) { return 'Your Parish'; }
     }
+    // Event intros carry a {parish} token where the parish name reads
+    // naturally, so a named home parish shows up during the season,
+    // not only on the start card. The old token appeared in no deck
+    // text, so this never fired. Render escapes after substitution.
     function personalise(text) {
-      var name = parishName();
-      return text.replace(/St Mary'?s/g, name);
+      return text.replace(/\{parish\}/g, function () { return parishName(); });
     }
     function money(n) { return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString(); }
     // The season score (arcade overhaul rebalance, Dec 6, 2026):
