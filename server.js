@@ -7435,6 +7435,20 @@ app.get('/owner', requireOwner, async (req, res) => {
     ownerActionsLog = (await pool.query(`SELECT * FROM owner_action_log ORDER BY created_at DESC LIMIT 20`)).rows;
   } catch (e) { /* table arrives with migration 022 */ }
   const parked = (key) => { const d = decisions.get(key); return d && d.decision === 'parked'; };
+  let stagingPending = [];
+  let stagingParked = [];
+  try {
+    stagingPending = (await pool.query(
+      `SELECT * FROM verification_staging
+        WHERE published = FALSE AND review_status = 'pending'
+          AND (decision <> 'not_found' OR COALESCE(flags, '') ILIKE '%human_review%')
+        ORDER BY (COALESCE(flags, '') ILIKE '%human_review%') DESC,
+          CASE confidence WHEN 'low' THEN 0 WHEN 'medium' THEN 1 WHEN 'high' THEN 2 ELSE 3 END,
+          id ASC LIMIT 250`)).rows;
+    stagingParked = (await pool.query(
+      `SELECT id, record_id, name, decision FROM verification_staging
+        WHERE published = FALSE AND review_status = 'parked' ORDER BY reviewed_at DESC NULLS LAST, id ASC LIMIT 250`)).rows;
+  } catch (e) { console.error('staging queue query failed', e.message); }
 
   const priestIds = new Set();
   pendingCorrections.forEach((r) => { if (r.priest_id) priestIds.add(Number(r.priest_id)); });
@@ -7442,6 +7456,8 @@ app.get('/owner', requireOwner, async (req, res) => {
   pendingReviews.forEach((r) => priestIds.add(Number(r.priest_id)));
   pendingPriests.forEach((p) => priestIds.add(Number(p.id)));
   avNeedsOwner.forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
+  stagingPending.forEach((st) => priestIds.add(Number(st.record_id)));
+  stagingParked.forEach((st) => priestIds.add(Number(st.record_id)));
 
   const starClusters = (await pool.query(
     `SELECT priest_id, pace, homily, likability, COUNT(*)::int AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at
@@ -7871,6 +7887,76 @@ app.get('/owner', requireOwner, async (req, res) => {
     </article>`;
   }).join('');
 
+  // Directory verification staging review (migration 025): the
+  // pilot's unpublished review rows, each with evidence and working
+  // approve/save/reject/park controls. Bare not_found rows carry no
+  // evidence and stay out of the queue. Human-review rows show only
+  // safe fields (no quote, no match basis, no flag detail), and
+  // not_listed rows never show a reason for the absence.
+  const stagingCards = stagingPending.map((st) => {
+    const p = priestById(st.record_id);
+    const flags = String(st.flags || '');
+    const humanReview = /human_review/.test(flags) || st.decision === 'human_review';
+    const safeOnly = humanReview || st.decision === 'not_listed';
+    const dateStr = (v) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : null);
+    const srcDate = dateStr(st.source_date);
+    const fresh = ownerActions.stagingIsFresh(srcDate);
+    const decisionLabel = {
+      verified_current: 'Verified current assignment', verified_as_of: 'Assignment confirmed as of source date',
+      moved: 'Moved to a new assignment', retired: 'Retired', deceased: 'Deceased',
+      bishop: 'Bishop', not_listed: 'Not listed in source', ambiguous: 'Ambiguous match',
+      human_review: 'Needs human review',
+    }[st.decision] || st.decision;
+    let verdict = '';
+    if (st.decision === 'ambiguous' || st.decision === 'human_review') {
+      verdict = '<strong>Recommendation: your call.</strong> This match is not settled. Check the source, edit the decision and fields to what the evidence actually shows, then approve. It cannot publish as ambiguous.';
+    } else if (st.decision === 'verified_current' && !fresh) {
+      verdict = '<strong>Recommendation: publish as confirmed-as-of, not current.</strong> The source is stale or undated, so a verified-current claim would not be honest. Change the decision below, or reject.';
+    } else if (st.decision === 'deceased' && !st.death_date) {
+      verdict = '<strong>Recommendation: hold unless you can add an explicit death date.</strong> Deceased cannot publish without one.';
+    } else if (st.decision === 'not_listed') {
+      verdict = '<strong>Recommendation: your call.</strong> Approving records only that he was not in that source on that date and drops any verified-current badge. It does not mark him moved, retired, or deceased, and no reason is recorded.';
+    } else if (st.confidence === 'high') {
+      verdict = '<strong>Recommendation: approve if the quote matches the man.</strong> High-confidence held row; it was held only because the quote could not be re-verified automatically.';
+    } else {
+      verdict = '<strong>Recommendation: read the evidence, then decide.</strong> Edit any field that is wrong before approving.';
+    }
+    const evidence = safeOnly
+      ? `<p class="owner-why"><strong>Evidence:</strong> ${humanReview ? 'Held for human review; only safe fields are shown here. ' : ''}Source: ${st.source_url ? `<a href="${esc(st.source_url)}" target="_blank" rel="noopener">${esc(st.source_title || 'source')}</a>` : esc(st.source_title || 'no source link')}${srcDate ? `, dated ${esc(srcDate)}` : ', undated'}${st.source_tier ? ` &middot; tier ${esc(st.source_tier)}` : ''} &middot; confidence ${esc(st.confidence || 'not rated')}${st.accessed_date ? ` &middot; accessed ${esc(dateStr(st.accessed_date))}` : ''}</p>`
+      : `<p class="owner-why"><strong>Evidence:</strong> Source: ${st.source_url ? `<a href="${esc(st.source_url)}" target="_blank" rel="noopener">${esc(st.source_title || 'source')}</a>` : esc(st.source_title || 'no source link')}${srcDate ? `, dated ${esc(srcDate)}${fresh ? ' (within 12 months)' : ' (older than 12 months)'}` : ', undated'}${st.source_tier ? ` &middot; tier ${esc(st.source_tier)}` : ''} &middot; confidence ${esc(st.confidence || 'not rated')}${st.accessed_date ? ` &middot; accessed ${esc(dateStr(st.accessed_date))}` : ''}${flags ? ` &middot; flags: ${esc(flags)}` : ''}</p>
+    ${st.quote ? `<blockquote class="owner-quote">${esc(st.quote)}</blockquote>` : ''}
+    ${st.match_basis ? `<p class="owner-meta small">Match basis: ${esc(st.match_basis)}</p>` : ''}`;
+    const proposed = [st.new_parish, st.new_city, st.new_state].filter(Boolean).join(', ');
+    const lifeByDecision = { verified_current: 'active', verified_as_of: 'active', moved: 'active', retired: 'retired', deceased: 'deceased', bishop: 'bishop' };
+    const lifeNow = lifeByDecision[st.decision] || (p ? p.life_status : '') || '';
+    const decisionOpts = ['verified_current', 'verified_as_of', 'moved', 'retired', 'deceased', 'bishop', 'not_listed', 'ambiguous']
+      .map((d) => `<option value="${d}"${st.decision === d ? ' selected' : ''}>${d}</option>`).join('');
+    const lifeOpts = LIFE_OPTS.map(([v, l]) => `<option value="${v}"${lifeNow === v ? ' selected' : ''}>${l}</option>`).join('');
+    const dec = (mode, label, cls) => `<form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} staging item for ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
+    return `<article class="owner-item">
+    <h3>Directory verification — ${esc(p ? p.name : st.name || 'a priest')}</h3>
+    <p class="owner-priest">${priestLine(p)}</p>
+    <p class="owner-why"><strong>Staged decision:</strong> ${esc(decisionLabel)}${proposed ? ` &middot; proposed listing: ${esc(proposed)}` : ''}${st.new_role ? ` &middot; role: ${esc(st.new_role)}` : ''}${st.death_date ? ` &middot; death date: ${esc(dateStr(st.death_date))}` : ''} &middot; run ${esc(st.run_id)}</p>
+    ${evidence}
+    <p class="owner-verdict">${verdict}</p>
+    <form action="/owner/staging-decision/${st.id}" method="post">
+    <details class="owner-more"><summary>Edit fields before publishing</summary>
+    <div class="owner-edit">
+    <label>Decision <select name="decision">${decisionOpts}</select></label>
+    <label>Parish / listing <input type="text" name="parish" value="${esc(st.new_parish || (p ? p.parish || '' : ''))}" maxlength="300"></label>
+    <label>City <input type="text" name="city" value="${esc(st.new_city || (p ? p.city || '' : ''))}" maxlength="120"></label>
+    <label>State <input type="text" name="state" value="${esc(st.new_state || (p ? p.state || '' : ''))}" maxlength="2" size="3"></label>
+    <label>Role <input type="text" name="role" value="${esc(st.new_role || '')}" maxlength="120"></label>
+    <label>Life status <select name="life_status">${lifeOpts}</select></label>
+    <label>Death date (deceased only) <input type="date" name="death_date" value="${esc(dateStr(st.death_date) || '')}"></label>
+    </div></details>
+    <div class="owner-actions"><button type="submit" name="mode" value="approve" class="owner-apply-btn">Approve and publish</button> <button type="submit" name="mode" value="save">Save edits</button></div>
+    </form>
+    <div class="owner-actions">${dec('reject', 'Reject')} ${dec('park', 'Park it')}</div>
+    </article>`;
+  }).join('');
+
+
   // Standing site choices: changeable any time, defaults unchanged
   // until clicked. Not counted in "needs you".
   const bishopNow = bishopBrowseInclude ? 'Included' : 'Kept out';
@@ -7900,7 +7986,8 @@ app.get('/owner', requireOwner, async (req, res) => {
 
   // Parked items, collapsed, each with Unpark.
   const parkedEntries = [...decisions.entries()].filter(([, v]) => v && v.decision === 'parked');
-  const parkedHtml = parkedEntries.length ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(v.label || key)} <form action="/owner/unpark" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(v.label || key)}"><button type="submit">Unpark</button></form></li>`).join('')}</ul>` : '<p>Nothing parked.</p>';
+  const parkedTotal = parkedEntries.length + stagingParked.length;
+  const parkedHtml = parkedTotal ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(v.label || key)} <form action="/owner/unpark" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(v.label || key)}"><button type="submit">Unpark</button></form></li>`).join('')}${stagingParked.map((st) => { const p = priestById(st.record_id); return `<li>Directory verification — ${esc(p ? p.name : st.name || 'a priest')} (${esc(st.decision)}) <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="unpark"><button type="submit">Unpark</button></form></li>`; }).join('')}</ul>` : '<p>Nothing parked.</p>';
 
   // Done recently: settled corrections + owner actions with Undo.
   const settledLines = [];
@@ -7945,7 +8032,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const countCards = (html) => (html.match(/<article class="owner-item">/g) || []).length;
   const needsNowCount = countCards(abuseRows) + countCards(legalCards) + countCards(reportCards);
   const waitingCount = countCards(reviewRows) + countCards(priestCards) + countCards(corrCards);
-  const decisionCount = countCards(clusterCards) + countCards(duplicateCards) + countCards(recoveryCards) + countCards(rvFlaggedCards);
+  const decisionCount = countCards(clusterCards) + countCards(duplicateCards) + countCards(recoveryCards) + countCards(rvFlaggedCards) + countCards(stagingCards);
   const needCount = needsNowCount + waitingCount + decisionCount;
   const s = (n) => (n === 1 ? '' : 's');
   const blockedCount = 1; // owner/legal packet: owner facts + legal approval incomplete
@@ -7958,7 +8045,8 @@ app.get('/owner', requireOwner, async (req, res) => {
   const actionGroup = (title, html) => html ? `<h3 class="od-group-title">${title}</h3>${html}` : '';
   const actionHtml = actionGroup('Legal, reports, and flagged reviews', abuseRows + legalCards + reportCards)
     + actionGroup('Corrections, adds, and reviews waiting on you', corrCards + priestCards + reviewRows)
-    + actionGroup('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards);
+    + actionGroup('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards)
+    + actionGroup('Directory verification staging', stagingCards);
   res.send(page('Owner dashboard', `<div class="od">
     <div class="od-head"><h1>Owner dashboard</h1>
     <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
@@ -7984,7 +8072,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${workflowCards}
     </section>
     <section aria-label="Activity and history"><h2 class="od-section-title">Activity and history</h2>
-    <details class="owner-collapse"><summary>Parked (${parkedEntries.length})</summary>${parkedHtml}</details>
+    <details class="owner-collapse"><summary>Parked (${parkedTotal})</summary>${parkedHtml}</details>
     <details class="owner-collapse"><summary>Recent activity</summary>
     ${settledLines.length ? `<ul>${settledLines.join('')}</ul>` : ''}
     <h3>Your actions (undoable)</h3>${ownerLogHtml}
@@ -8496,6 +8584,8 @@ ownerActionRoute('/owner/legal-decision/:id', (req) => ownerActions.legalDecisio
   ['close', 'hold', 'action-taken'].includes((req.body || {}).mode) ? req.body.mode : 'close'));
 ownerActionRoute('/owner/reverify-ruling/:id', (req) => ownerActions.reverifyRuling(ownerQ, Number(req.params.id),
   ['keep', 'park', 'apply'].includes((req.body || {}).mode) ? req.body.mode : 'park', req.body || {}));
+ownerActionRoute('/owner/staging-decision/:id', (req) => ownerActions.stagingDecision(ownerQ, Number(req.params.id),
+  ['approve', 'save', 'reject', 'park', 'unpark'].includes((req.body || {}).mode) ? req.body.mode : 'park', req.body || {}));
 ownerActionRoute('/owner/park', (req) => ownerActions.recordDecision(ownerQ,
   String(req.body.key || ''), { decision: 'parked', at: new Date().toISOString().slice(0, 10), label: String(req.body.label || '').slice(0, 200) },
   `parked: ${String(req.body.label || req.body.key || 'item').slice(0, 200)}`, 'decision', null));
