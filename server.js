@@ -7873,24 +7873,30 @@ app.get('/owner', requireOwner, async (req, res) => {
 
   // Standing site choices: changeable any time, defaults unchanged
   // until clicked. Not counted in "needs you".
-  const bishopNow = bishopBrowseInclude ? 'Bishops are included in search and browse.' : 'Bishops are kept out of search and browse (their profiles still open by link).';
-  const checkerNow = avModeNow === 'apply'
-    ? 'Automatic checker changes are ON: verified changes apply on their own and can be undone below.'
-    : avModeNow === 'research'
-      ? 'The checker researches only: it attaches findings and never applies.'
-      : 'Automatic checker changes are OFF: every change needs your hand.';
+  const bishopNow = bishopBrowseInclude ? 'Included' : 'Kept out';
+  const checkerLabel = { apply: 'On — applies verified changes', research: 'Research only', off: 'Off' }[avModeNow];
+  const seg = (choice, label, current, confirm) => current
+    ? `<button type="button" class="od-seg-btn is-current" aria-pressed="true" disabled>${label} <span class="od-current-tag">Current</span></button>`
+    : `<form action="/owner/site-choice" method="post" class="inline-form"${confirm ? ` onsubmit="return confirm('${confirm}')"` : ''}><input type="hidden" name="choice" value="${choice}"><button type="submit" class="od-seg-btn" aria-pressed="false">${label}</button></form>`;
+  const configCards = `
+    <article class="owner-item od-setting"><div class="od-setting-head"><h3>Bishops in Search &amp; Browse</h3><span class="od-state">${bishopNow}</span></div>
+    <p class="owner-why">Controls whether bishop profiles appear in search and browse. Profiles open by direct link either way. Retired priests stay out regardless.</p>
+    <div class="od-seg" role="group" aria-label="Bishops in search and browse">${seg('bishop-include', 'Include bishops', bishopBrowseInclude, 'Include bishops in search and browse? This changes public listings immediately.')}${seg('bishop-exclude', 'Keep bishops out', !bishopBrowseInclude)}</div></article>
+    <article class="owner-item od-setting"><div class="od-setting-head"><h3>Automatic checker</h3><span class="od-state">${checkerLabel}${avPaused ? ' · Paused' : ''}</span></div>
+    <p class="owner-why">On: verified changes from official sources apply on their own and can be undone in Activity. Research only: findings attach, nothing applies. Off: every change needs your hand. Never ratings, replies, duplicates, or anything ambiguous.</p>
+    <div class="od-seg" role="group" aria-label="Automatic checker mode">${seg('checker-apply', 'On', avModeNow === 'apply', 'Turn automatic checker changes on? Verified changes will apply without your click and can be undone in Activity.')}${seg('checker-research', 'Research only', avModeNow === 'research')}${seg('checker-off', 'Off', avModeNow === 'off', 'Turn automatic checker changes off? Every change will need your hand.')}</div></article>`;
   const legalPacket = decisions.get('legal_packet');
-  const siteChoice = (choice, label, cls) => `<form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="${choice}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
-  const siteCards = `
-    <article class="owner-item"><h3>Bishops in search and browse</h3>
-    <p class="owner-why">${bishopNow} Recommendation: include bishops, keep retired priests out.</p>
-    <div class="owner-actions">${bishopBrowseInclude ? siteChoice('bishop-exclude', 'Keep bishops out', 'owner-apply-btn') : siteChoice('bishop-include', 'Include bishops in search and browse', 'owner-apply-btn')} ${bishopBrowseInclude ? siteChoice('bishop-include', 'Keep including bishops') : siteChoice('bishop-exclude', 'Keep bishops out')}</div></article>
-    <article class="owner-item"><h3>Automatic checker</h3>
-    <p class="owner-why">${checkerNow} ${avPaused ? 'The checker is currently paused.' : ''} It only ever applies changes an official source clearly verifies — never ratings, replies, duplicates, or anything ambiguous.</p>
-    <div class="owner-actions">${siteChoice('checker-apply', 'Turn automatic changes on', avModeNow === 'apply' ? '' : 'owner-apply-btn')} ${siteChoice('checker-research', 'Research only')} ${siteChoice('checker-off', 'Keep automatic changes off')}</div></article>
-    <article class="owner-item"><h3>Owner/legal packet</h3>
-    <p class="owner-why">The packet stays unpublished${legalPacket && legalPacket.decision === 'keep-unpublished' ? ' (you ruled keep unpublished)' : ''}. Publish is disabled: the packet still needs complete owner facts and legal approval before anything in it can go public. Exact next step: finish those facts and approval off-site, then this card can offer Publish.</p>
-    <div class="owner-actions">${siteChoice('legal-keep-unpublished', 'Keep unpublished', 'owner-apply-btn')} <button type="button" disabled aria-disabled="true">Publish (disabled: owner facts and legal approval incomplete)</button></div></article>`;
+  const workflowCards = `
+    <article class="owner-item od-workflow"><div class="od-setting-head"><h3>Owner / legal packet</h3><span class="od-state od-state-blocked">Unpublished — blocked</span></div>
+    <ol class="od-steps">
+      <li class="is-blocked"><strong>Owner facts.</strong> Incomplete. Next step is yours, off-site: supply the complete owner facts.</li>
+      <li class="is-blocked"><strong>Legal review and approval.</strong> Not done. No legal approval exists yet; this happens off-site with a lawyer.</li>
+      <li class="is-blocked"><strong>Publication eligibility.</strong> Not eligible until steps 1 and 2 are complete.</li>
+      <li><strong>Publication.</strong> Locked. Publish enables here only after eligibility is met.</li>
+    </ol>
+    <div class="owner-actions"><form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="legal-keep-unpublished"><button type="submit" class="owner-defer-btn">${legalPacket && legalPacket.decision === 'keep-unpublished' ? 'Kept unpublished (your ruling)' : 'Keep unpublished'}</button></form> <button type="button" disabled aria-disabled="true">Publish — locked</button></div></article>
+    <article class="owner-item od-workflow"><div class="od-setting-head"><h3>Account setup</h3><span class="od-state">External step</span></div>
+    <p class="owner-why">SESSION_SECRET is set in Render, never on this page: Render → ratemyfather service → Environment → add SESSION_SECRET (fresh random value, 32+ characters), save, then Manual Deploy. Do not paste the secret here.</p></article>`;
 
   // Parked items, collapsed, each with Unpark.
   const parkedEntries = [...decisions.entries()].filter(([, v]) => v && v.decision === 'parked');
@@ -7942,25 +7948,47 @@ app.get('/owner', requireOwner, async (req, res) => {
   const decisionCount = countCards(clusterCards) + countCards(duplicateCards) + countCards(recoveryCards) + countCards(rvFlaggedCards);
   const needCount = needsNowCount + waitingCount + decisionCount;
   const s = (n) => (n === 1 ? '' : 's');
-  const section = (title, html, note) => html ? `<h2>${title}</h2>${note ? `<p class="small">${note}</p>` : ''}${html}` : '';
-  res.send(page('Owner moderation', `<h1>Owner page</h1>
+  const blockedCount = 1; // owner/legal packet: owner facts + legal approval incomplete
+  const overviewState = needsNowCount > 0 ? 'attention' : (needCount > 0 ? 'decisions' : 'clear');
+  const overviewTitle = overviewState === 'attention' ? 'Attention required' : overviewState === 'decisions' ? 'Decisions pending' : 'All clear';
+  const overviewLine = overviewState === 'clear'
+    ? 'RateMyFather needs nothing from you right now.'
+    : `${needCount} item${s(needCount)} need${needCount === 1 ? 's' : ''} you. Start with Action required below.`;
+  const lastActivity = ownerActionsLog[0] ? `${fmtShort(ownerActionsLog[0].created_at)}: ${esc(ownerActionsLog[0].summary)}` : 'No owner actions recorded yet.';
+  const actionGroup = (title, html) => html ? `<h3 class="od-group-title">${title}</h3>${html}` : '';
+  const actionHtml = actionGroup('Legal, reports, and flagged reviews', abuseRows + legalCards + reportCards)
+    + actionGroup('Corrections, adds, and reviews waiting on you', corrCards + priestCards + reviewRows)
+    + actionGroup('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards);
+  res.send(page('Owner dashboard', `<div class="od">
+    <div class="od-head"><h1>Owner dashboard</h1>
+    <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
     ${dioceseDatalist}
-    <form action="/owner/logout" method="post"><button type="submit">Sign out</button></form>
-    <section class="owner-summary" aria-label="Do I need to do anything?">
-    <h2>Do I need to do anything?</h2>
-    ${needCount === 0
-      ? '<p><strong>No. Nothing needs you.</strong> Standing site choices are below if you want to change one.</p>'
-      : `<p><strong>Yes. ${needCount} decision${s(needCount)} need${needCount === 1 ? 's' : ''} you.</strong> Start with the first card. Every card has the button that makes the change.</p>`}
+    <section class="od-overview od-${overviewState}" aria-label="Owner overview">
+      <div class="od-overview-main"><p class="od-eyebrow">Owner overview</p>
+      <h2>${overviewTitle}</h2><p>${overviewLine}</p></div>
+      <dl class="od-stats">
+        <div><dt>Needs you</dt><dd>${needCount}</dd></div>
+        <div><dt>Urgent</dt><dd>${needsNowCount}</dd></div>
+        <div><dt>Checker</dt><dd class="od-stat-text">${checkerLabel}${avPaused ? ' · Paused' : ''}</dd></div>
+        <div><dt>Blocked</dt><dd>${blockedCount}</dd></div>
+      </dl>
+      <p class="od-last">Latest activity: ${lastActivity}</p>
     </section>
-    ${section('Needs you now', abuseRows + legalCards + reportCards)}
-    ${section('Checker could not verify it. You can still make the change.', corrCards + priestCards + reviewRows)}
-    ${section('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards)}
-    <h2>Site choices</h2>
-    ${siteCards}
+    <section aria-label="Action required"><h2 class="od-section-title">Action required</h2>
+    ${actionHtml || '<p class="od-empty">Nothing requires your decision. New items will appear here, prioritized.</p>'}
+    </section>
+    <section aria-label="Site configuration"><h2 class="od-section-title">Site configuration</h2>
+    ${configCards}
+    </section>
+    <section aria-label="Administrative workflows"><h2 class="od-section-title">Administrative workflows</h2>
+    ${workflowCards}
+    </section>
+    <section aria-label="Activity and history"><h2 class="od-section-title">Activity and history</h2>
     <details class="owner-collapse"><summary>Parked (${parkedEntries.length})</summary>${parkedHtml}</details>
-    <details class="owner-collapse"><summary>Done recently</summary>
+    <details class="owner-collapse"><summary>Recent activity</summary>
     ${settledLines.length ? `<ul>${settledLines.join('')}</ul>` : ''}
-    <h3>Your actions (undoable)</h3>${ownerLogHtml}</details>
+    <h3>Your actions (undoable)</h3>${ownerLogHtml}
+    <p class="small"><a href="/owner/audit">Full moderation audit</a></p></details>
     <details class="owner-collapse"><summary>Site tools</summary>
     <p><a href="/owner/audit">Moderation audit</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
     <h3>Automatic checker</h3>
@@ -7978,9 +8006,9 @@ app.get('/owner', requireOwner, async (req, res) => {
     <form action="/owner/reverify/new-cycle" method="post" class="inline-form"><button type="submit">Start new cycle</button></form>
     <h4>Recent checks this cycle</h4>
     <ul>${rvRecentRows}</ul>
-    <h3>Account setup</h3>
-    <p class="small">SESSION_SECRET is set in the Render dashboard, never on this page: Render &rarr; ratemyfather service &rarr; Environment &rarr; add SESSION_SECRET with a fresh random value of at least 32 characters, save, then Manual Deploy. Do not paste the secret here.</p>
-    </details>`));
+    </details>
+    </section>
+    </div>`));
 });
 app.get('/owner/audit', requireOwner, async (req, res) => {
   const rows = (await pool.query(`SELECT * FROM moderation_audit ORDER BY created_at DESC LIMIT 200`)).rows;

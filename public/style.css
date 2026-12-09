@@ -456,3 +456,51 @@ body::before{background-image:radial-gradient(ellipse 90% 46% at 50% 0,rgb(196 1
 .landing-list a,.parish-priests a,.footer-nav a,.quicknav a{display:inline-flex;align-items:center;min-height:44px}
 .profile-secondary-actions a,.correction-row a,.review-actions a{display:inline-block;padding-block:6px}
 @media (forced-colors:active){.bar-fill,.star-fill{forced-color-adjust:none;background:Highlight}.score-box,.score-box-lg{border:1px solid CanvasText}:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
+
+/* Owner dashboard redesign (Dec 8, 2026) */
+.od{max-width:860px;margin:0 auto}
+.od-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 12px}
+.od-head h1{font-size:1.45rem;line-height:1.15;margin:0}
+.od-signout{background:none;color:var(--muted);border:1px solid var(--border);box-shadow:none;padding:8px 12px;font-size:.85rem;font-weight:600;min-height:40px}
+.od-overview{border:1px solid var(--border);border-left:4px solid var(--accent);border-radius:12px;background:var(--surface);padding:14px 16px;margin:0 0 18px}
+.od-overview.od-attention{border-left-color:#b8452a}
+.od-overview.od-decisions{border-left-color:var(--gold)}
+.od-eyebrow{margin:0 0 2px;font-size:.72rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.od-overview h2{margin:0;font-size:1.25rem}
+.od-overview-main p{margin:4px 0 0}
+.od-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0 8px}
+.od-stats div{background:var(--surface-alt);border:1px solid var(--border);border-radius:8px;padding:8px 10px;min-width:0}
+.od-stats dt{font-size:.72rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.od-stats dd{margin:2px 0 0;font-size:1.3rem;font-weight:700;line-height:1.1}
+.od-stats dd.od-stat-text{font-size:.92rem;padding-top:4px;overflow-wrap:anywhere}
+.od-last{margin:0;font-size:.88rem;color:var(--muted);overflow-wrap:anywhere}
+.od-section-title{font-size:1.05rem;margin:20px 0 8px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.od-group-title{font-size:.85rem;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.od-empty{margin:8px 0;color:var(--muted)}
+.od .owner-item{padding:12px 14px;margin:8px 0;border-radius:10px}
+.od .owner-item h3{font-size:1rem}
+.od .owner-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.od .owner-actions button{min-height:42px;padding:9px 14px;font-size:.92rem}
+.od-setting-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.od-setting-head h3{margin:0}
+.od-state{font-size:.8rem;font-weight:700;background:var(--accent-soft);border:1px solid var(--border);border-radius:999px;padding:3px 10px;white-space:nowrap}
+.od-state-blocked{background:#f7ead0;color:#4a2c14}
+.od-seg{display:flex;flex-wrap:wrap;gap:0;margin-top:10px;border:1px solid var(--border);border-radius:10px;overflow:hidden;width:fit-content;max-width:100%}
+.od-seg form{display:contents}
+.od-seg-btn{background:var(--surface);color:var(--text);border:0;border-right:1px solid var(--border);border-radius:0;box-shadow:none;padding:10px 14px;font-size:.9rem;font-weight:600;min-height:44px}
+.od-seg>*:last-child .od-seg-btn,.od-seg>button:last-child{border-right:0}
+.od-seg-btn.is-current{background:var(--accent);color:#fff;cursor:default;opacity:1}
+.od-current-tag{font-size:.68rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;background:var(--gold);color:#2e2205;border-radius:999px;padding:2px 7px;margin-left:6px;vertical-align:1px}
+.od-steps{margin:10px 0;padding-left:20px}
+.od-steps li{margin:6px 0}
+.od-steps li.is-blocked{color:var(--muted)}
+.od .owner-collapse{padding:8px 14px;margin:8px 0;border-radius:10px}
+.od .owner-collapse>summary{min-height:40px}
+@media (max-width:640px){
+  .od-stats{grid-template-columns:repeat(2,1fr)}
+  .od-head h1{font-size:1.3rem}
+  .od-seg{width:100%}
+  .od-seg-btn{flex:1 1 auto}
+  .od .owner-actions button{flex:1 1 auto}
+  .quicknav{mask-image:none;-webkit-mask-image:none;flex-wrap:wrap;overflow-x:visible}
+}
