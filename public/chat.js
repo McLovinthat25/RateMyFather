@@ -20,6 +20,19 @@
     const overlaps = r.bottom > window.innerHeight - 96 && r.top < window.innerHeight;
     widget.classList.toggle('chat-hidden', overlaps && panel.hidden);
   };
+  // U-9: hide the Ask button while the on-screen keyboard is open
+  // (visual viewport shrinks) or a text field has focus.
+  const syncKeyboard = () => {
+    if (!widget) return;
+    const vv = window.visualViewport;
+    const shrunk = vv && vv.height < window.innerHeight * 0.75;
+    const ae = document.activeElement;
+    const typing = ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && !/^(checkbox|radio|submit|button)$/.test(ae.type || 'text')));
+    widget.classList.toggle('keyboard-open', Boolean(shrunk || typing) && panel.hidden);
+  };
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', syncKeyboard);
+  document.addEventListener('focusin', syncKeyboard);
+  document.addEventListener('focusout', () => setTimeout(syncKeyboard, 50));
   if (heroSearch && widget) {
     window.addEventListener('scroll', updateChatClearance, { passive: true });
     window.addEventListener('resize', updateChatClearance);

@@ -1019,6 +1019,7 @@ function publicSourceLabel(fact) {
     t = (sp > 60 ? cut.slice(0, sp) : cut) + '\u2026';
   }
   if (INTERNAL_SOURCE_MARKERS.some((m) => t.toLowerCase().includes(m))) return null;
+  if (t === t.toUpperCase() && /[A-Z]/.test(t)) { const small = new Set(['of','the','and','in','on','at','de','la','for']); t = t.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w.replace(/[^a-z]/g, ''))) ? w : w.replace(/[a-z]/, (c) => c.toUpperCase())).join(' '); }
   return t;
 }
 // One public source line for a fact: the gated publication name (or
@@ -1081,7 +1082,7 @@ function verificationHtml(p, facts) {
   const assignFact = ordered.find((f) => f.fact_type === 'assignment_current');
   const vdate = (vs === 'verified') ? (fmtVerifiedDate(p.verified_at) || (assignFact ? fmtVerifiedDate(assignFact.source_date) : '')) : '';
   const vsource = assignFact ? (publicSourceLabel(assignFact) || EVIDENCE_CLASS_LABELS[assignFact.evidence_class] || '') : '';
-  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</dd></div>` : '';
+  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>${esc(vdate)}</dd></div>` : '';
   const detailParts = ordered
     .map((f) => ({ label: FACT_TYPE_LABELS[f.fact_type] || 'Verification', claim: plainFactClaim(f) }))
     .filter((d) => d.claim)
@@ -1094,7 +1095,7 @@ function verificationHtml(p, facts) {
   const statusRow = (ddText, withSources = true) => `<div><dt>Listing status</dt><dd>${ddText}${withSources ? details : ''}</dd></div>${withSources ? sourcesRow : ''}${dateRow}`;
   if (vs === 'verified' && isVerifiedCurrent(p)) {
     return {
-      badge: `<span class="badge badge-verified">Verified current assignment</span>${vdate ? ` <span class="small">Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</span>` : ''}`,
+      badge: `<span class="badge badge-verified">Verified current assignment</span>${vdate ? ` <span class="small last-verified">Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</span>` : ''}`,
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
@@ -1492,7 +1493,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
   <p class="season-line"><span class="season-dot" aria-hidden="true"></span>Liturgical season: ${esc(season.label)}</p></footer>
-  ${hideChat ? '' : `<div id="chat-widget"><button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel">Ask <span class="chat-toggle-long">about a priest</span></button>
+  ${hideChat ? '' : `<div id="chat-widget"><button id="chat-toggle" type="button" aria-expanded="false" aria-controls="chat-panel" aria-label="Ask about a priest">Ask</button>
   <div id="chat-panel" hidden role="region" aria-label="Chat about a priest"><div id="chat-log" role="log" aria-live="polite" aria-label="Chat answers"></div>
   <form id="chat-form"><label class="sr-only" for="chat-input">Ask about a priest</label><input id="chat-input" name="message" placeholder="e.g. Who is rated for a fast Mass?" required>
   <button type="submit">Ask</button></form>
@@ -1535,10 +1536,18 @@ const ERROR_CSS = `
     font-size:16px;line-height:1.6}
   a{color:var(--accent)}
   .wrap{max-width:680px;margin:0 auto;padding:0 20px}
-  header{padding:28px 0 0;text-align:center}
-  .brand{font-family:Georgia,"Times New Roman",Times,serif;font-size:30px;font-weight:700;
-    color:var(--text);text-decoration:none;letter-spacing:-.02em}
-  .brand span{color:var(--accent)}
+  .topnav{border-bottom:1px solid var(--border);background:var(--bg);padding:10px 0}
+  .nav-inner{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  #site-nav{display:flex;gap:18px;flex-wrap:wrap}
+  #site-nav a{color:var(--text);text-decoration:none;font-weight:600;display:inline-flex;align-items:center;min-height:44px}
+  .brand{font-family:Georgia,"Times New Roman",Times,serif;font-size:28px;font-weight:700;
+    color:var(--text);text-decoration:none;letter-spacing:-.02em;display:inline-flex;align-items:center;min-height:44px}
+  .brand .accent{color:var(--accent)}
+  .site-footer{padding:24px 20px 96px;color:var(--dim);font-size:14px}
+  .footer-brand{font-family:Georgia,serif;font-size:22px;font-weight:700;color:var(--text)}
+  .footer-nav{display:flex;gap:16px;flex-wrap:wrap}
+  .footer-nav a{display:inline-flex;align-items:center;min-height:44px}
+  button,input,select,textarea{font:inherit}
   .glass{display:flex;height:10px;border:2px solid var(--lead);border-radius:6px;overflow:hidden;margin:14px auto 0}
   .glass i{flex:1;display:block}
   .glass i:nth-child(1){background:#6e1a26}.glass i:nth-child(2){background:#b28a2e}
@@ -1916,8 +1925,8 @@ function sendErrorPage(res, status, html) {
   return res.status(status).send(html);
 }
 function errorPage(opts) {
-  var body = '<header class="wrap"><a class="brand" href="/">Rate<span>My</span>Father</a>'
-    + '<div class="glass" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></header>'
+  var body = '<header class="topnav"><div class="wrap nav-inner"><a class="brand" href="/">Rate<span class="accent">My</span>Father</a>'
+    + '<nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div></header>'
     + '<main class="wrap"><h1>' + esc(opts.heading) + '</h1><p>' + esc(opts.message) + '</p>'
     + opts.actions
     + '<section class="card" aria-label="The Lost Sheep game">'
@@ -1929,7 +1938,7 @@ function errorPage(opts) {
     + '<div class="game-overlay" id="sheep-end-panel" hidden><p id="sheep-end-text"></p><p><button class="btn" id="sheep-again" type="button">Play again</button></p></div>'
     + '</section>'
     + '<p class="small"><a href="/">Home</a> &middot; <a href="/browse">Browse priests</a> &middot; <a href="/games">Arcade</a> &middot; <a href="/about">About</a></p>'
-    + '</main><footer class="wrap small">Reviews are individual users&rsquo; opinions, not statements of fact, and are not verified or endorsed by RateMyFather.</footer>'
+    + '</main><footer class="wrap site-footer"><p class="footer-brand">Rate<span class="accent">My</span>Father</p><p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order.</p><nav class="footer-nav" aria-label="Site"><a href="/contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/accessibility">Accessibility</a><a href="/add-priest">Add a priest</a></nav><p>Reviews are individual users&rsquo; opinions, not statements of fact, and are not verified or endorsed by RateMyFather.</p></footer>'
     + '<script>' + LOST_SHEEP_SCRIPT + '</script>';
   return '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
@@ -2028,6 +2037,98 @@ async function audit(action, targetType, targetId, detail) {
   try { await pool.query('INSERT INTO moderation_audit (action, target_type, target_id, detail) VALUES ($1,$2,$3,$4)', [action, targetType, targetId, detail || null]); } catch (e) { console.error('audit failed', e.message); }
 }
 
+
+// U-20 share preview images, generated server-side as PNG with no
+// third party and no image dependency: a tiny embedded 12x20 bitmap
+// font (ASCII, extracted from DejaVu Serif Bold) drawn into an RGB
+// buffer, encoded with zlib. Burgundy ground, cream text, gold rule.
+const OG_FONT = Buffer.from('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAA4ADgAGAAYABgAEAAQAAAAGAA4ABgAAAAAAAAAAAAAAAAAAAAAADYANgA2ADYANgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAwYGBgY/Dz8PDAwMDH8Pfw8ZCBkIGQgAAAAAAAAAAAAAAAAAAAQABAAfCDYMNAR8AD8APwwPDAcMJAw3DB8IBAAEAAAAAAAAAAAAAAAAADwBbgPmAuYG5gxuCT0LAwcCBwYHDAMIAQAAAAAAAAAAAAAAAAAAAAAPDhwGHAYeAB8BdwhzDHEPcA9wBzgPHwsAAAAAAAAAAAAAAAAAAAAAMAAwADAAMAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAA4AHAAYADgAOAA4ADgAOAA4ADgAOAAYABwADgACAAAAAAAAAAAAQABwADgAGAAcABwAHAAcABwAHAAcABwAGAA4AHAAQAAAAAAAAAAAAAAACABJAGsAPgA+AGsASQAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAMAAwADAD8PPw8DAAMAAwADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwADAAcABgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAeAAwAAAAAAAAAAAAAAAAAAAAAAAMAAwAHAAYABgAGAAwADAAMABgAGAAYADAAMAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5wDnAOcA5wDnEOcQw5DB8AAAAAAAAAAAAAAAAAAAAAAA8APwAnAAcABwAHAAcABwAHAAcABwA/DAAAAAAAAAAAAAAAAAAAAAA/AGMMQQwBDAEMAwwDCAcADAAwBH8MfwwAAAAAAAAAAAAAAAAAAAAAHwhjDGEMAQwDDA8IAwwBDgEOQQ5jDD8IAAAAAAAAAAAAAAAAAAAAAAcIBwgPCAsIGwgzCCMIYwh/DgMIAwgPDgAAAAAAAAAAAAAAAAAAAAA/DD8MIAAgAD8AMwwBDAEOAQ5hDGMMPwAAAAAAAAAAAAAAAAAAAAAADwgcDDgEcAB/CHkMeQ55DnkOOQ45DB8IAAAAAAAAAAAAAAAAAAAAAH8Ofw5gDGAMAQgBCAMAAwAGAAYADAAMAAAAAAAAAAAAAAAAAAAAAAAfCDkMeQ55DjkMHwg5DHEOcQ5xDnkMHwgAAAAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5xDnEOOQ4fDgEMYQxzCB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAA4ADAAAAAAADAAOAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAOAAwAAAAAAA4ADAAMABgAEAAAAAAAAAAAAAAAAAAAAAAAQAPAw8fCDwAPAAfCAMPAA8AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPw8/DwAAAAA/Dz8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAPAAfCAcOAA8ADwcOHwg8ACAAAAAAAAAAAAAAAAAAAAAAAAAAPwBnCEMIAwgHCA4ACAAIAAAAHAAcABwAAAAAAAAAAAAAAAAAAAAAAAMPDgEYADAAMw9nA2YDZgNmA2cDMw8wABgADgEDDwAAAAAAAAAAAAAHAAcADwgLCAsMEQwRDD8OIA5gD0AH8Q8AAAAAAAAAAAAAAAAAAAAAfw48BzwHPAc8Dz8OPAc8AzwDPAM8B38PAAAAAAAAAAAAAAAAAAAAAA8OHAc4AXgBcABwAHAAcAB4ATgDHAcPDAAAAAAAAAAAAAAAAAAAAAB/DjwHPAM8AzwDPAM8AzwDPAM8AzwHfw4AAAAAAAAAAAAAAAAAAAAAfw88ATwBPAQ8BD8MPAQ8BDwAPAE8AX8PAAAAAAAAAAAAAAAAAAAAAH8PPAE8ATwEPAQ/DDwEPAQ8ADwAPAB/AAAAAAAAAAAAAAAAAAAAAAAPDhwDOAF4AXAAcABwB3ADeAM4AxwDDw8AAAAAAAAAAAAAAAAAAAAAfgc8AzwDPAM8Az8PPAM8AzwDPAM8A34HAAAAAAAAAAAAAAAAAAAAAH4APAA8ADwAPAA8ADwAPAA8ADwAPAB+AAAAAAAAAAAAAAAAAAAAAAB+ADwAPAA8ADwAPAA8ADwAPAA8ADwAPAA8ADwAOADwAAAAAAAAAAAAfgc8AzwGPAw/AD8IPww9DjwPPAc8A34BAAAAAAAAAAAAAAAAAAAAAH4APAA8ADwAPAA8ADwAPAA8ADwDPAN/DwAAAAAAAAAAAAAAAAAAAAB8AD4APgA/ATcBNwszCjMOMwwxDDAAeAAAAAAAAAAAAAAAAAAAAAAAeAM8AD4APwA/CDcMMwwxDjAPMAcwA3gBAAAAAAAAAAAAAAAAAAAAAA8OHAc4A3gDcANwA3ADcAN4AzgDHAcPDgAAAAAAAAAAAAAAAAAAAAB/DDwPPAc8BzwHPA8/DDwAPAA8ADwAfwAAAAAAAAAAAAAAAAAAAAAADw4cBzgDeANwA3ADcANwA3gDOAMcBw8OAAwADwAHAAAAAAAAAAAAAH8OPA88BzwHPAc8Dz8MPQ48DzwHPAd+AwAAAAAAAAAAAAAAAAAAAAAfCDAOcAZwAH8APwwPDgEOYA5gDnAOHwgAAAAAAAAAAAAAAAAAAAAA/w+HAYcBBwAHAAcABwAHAAcABwAHAB8MAAAAAAAAAAAAAAAAAAAAAP4DOAA4ADgAOAA4ADgAPAA8ATwBHgMPDgAAAAAAAAAAAAAAAAAAAAD8A3gBOAM8AjwCHgYeBA4MDwgHCAcABwAAAAAAAAAAAAAAAAAAAAAA/Ad4B3gHOA88CzwLHQsfAR8BDwEOAA4AAAAAAAAAAAAAAAAAAAAAAPwPeAY8DB4IDwgPAAcIDwwLDBEOMA/5DwAAAAAAAAAAAAAAAAAAAAD8B3gCOAQ8DB4IDwgPAA8ADwAPAA8AHwwAAAAAAAAAAAAAAAAAAAAAfw9AD0EOAwwHCAcIDwAeADwAPAF4AX8PAAAAAAAAAAAAAAAAAAA+ADgAOAA4ADgAOAA4ADgAOAA4ADgAOAA4ADgAPgAAAAAAAAAAAAAAAADAAMAAYABgAGAAMAAwADAAGAAYABgAHAAMAAwAAAAAAAAAAAAAAHwAHAAcABwAHAAcABwAHAAcABwAHAAcABwAHAB8AAAAAAAAAAAAAAAAAAMIBwwPDBwGMAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/wj/CAAAAAAwABgACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8AYwhjCD8IcwhzCHMIcwg/DgAAAAAAAAAAAAAAAAAA+AA4ADgAOAA/CDkMOA44DjgOOA44DjkM/wgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwA5CHAIcABwAHAAcAw5CB8AAAAAAAAAAAAAAAAAAAADDAEMAQwBDB8MeQxxDHEMcQxxDHEMeQwfDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfADsIcQxxDH8McABwDDkIHwAAAAAAAAAAAAAAAAAAAB8AOQA4ADgA/gA4ADgAOAA4ADgAOAA4AP4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8PeQxxDHEMcQxxDHEMeQwfDAEMYQxjCB8AAAAAAAAA+AA4ADgAOAA/DD0MOA44DjgOOA44DjgO/Q8AAAAAAAAAAAAAAAAAAAAAOAA4AAAA+AA4ADgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAADAAMAAAAPgAOAA4ADgAOAA4ADgAOAA4ADgAOAB4APAAAAAAAAAA+AA4ADgAOAA5DjgIOQA/AD8IOwg5DDgO/Q8AAAAAAAAAAAAAAAAAAPgAOAA4ADgAOAA4ADgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8NPQ45DjgOOA44DjgOOA7/DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/DD0MOA44DjgOOA44DjgO/Q8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5xDnEOcQw5DB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8IOQw4DjgOOA44DjgOOQw/CDgAOAA4APwAAAAAAAAAAAAAAAAAAAAfD3kMcQxxDHEMcQxxDHkMHwwBDAEMAQwDDwAAAAAAAAAAAAAAAAAA/wg8CDgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4AcQhxCHwAfwAPCEMIYwg/AAAAAAAAAAAAAAAAAAAAAAA4ADgAOAD+ADgAOAA4ADgAOAA4ADsAPgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+w45DjkOOQ45DjkOOQ45Dh8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPkMcAhxCDkAOQA/AB4AHgAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD5CHEMcww7DDoOPg8cDxwHHAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/wx5AD8AHgAeAB4ANwAnCPcMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPkMcAh5CDkAOQA/AB4AHgAMAAwADABIAHgAAAAAAAAAAAAAAAAAAAB/CEcITwAOAB4APAA4CHAI/wgAAAAAAAAAAAAAAAAAAAcMDgAOAA4ADgAOAB4AfAAeAA4ADgAOAA4ADgAHDAAAAAAAAAAAAAAwADAAMAAwADAAMAAwADAAMAAwADAAMAAwADAAMAAwADAAAAAAAAAAfAAOAA4ADgAOAA4ADwAHDA8ADgAOAA4ADgAOAHwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8BPw8hDgAAAAAAAAAAAAAAAAAAAAA=', 'base64');
+function ogPng(lines) {
+  const W = 1200, H = 630;
+  const buf = Buffer.alloc(W * H * 3);
+  const bg = [0x6e, 0x1a, 0x26], cream = [0xfa, 0xf6, 0xec], gold = [0xc9, 0xa4, 0x4a];
+  for (let i = 0; i < W * H; i++) { buf[i*3] = bg[0]; buf[i*3+1] = bg[1]; buf[i*3+2] = bg[2]; }
+  const rect = (x, y, w, h, c) => { for (let yy = y; yy < y + h && yy < H; yy++) for (let xx = x; xx < x + w && xx < W; xx++) { const o = (yy * W + xx) * 3; buf[o] = c[0]; buf[o+1] = c[1]; buf[o+2] = c[2]; } };
+  rect(0, 0, W, 14, gold); rect(0, H - 14, W, 14, gold);
+  const drawText = (text, x, y, scale, c) => {
+    let cx = x;
+    for (const ch of String(text)) {
+      const code = ch.charCodeAt(0);
+      const idx = (code >= 32 && code <= 126) ? code - 32 : 31;
+      for (let gy = 0; gy < 20; gy++) {
+        const b0 = OG_FONT[idx * 40 + gy * 2], b1 = OG_FONT[idx * 40 + gy * 2 + 1];
+        for (let gx = 0; gx < 12; gx++) {
+          const bit = gx < 8 ? (b0 >> (7 - gx)) & 1 : (b1 >> (11 - gx)) & 1;
+          if (bit) rect(cx + gx * scale, y + gy * scale, scale, scale, c);
+        }
+      }
+      cx += 11 * scale;
+    }
+    return cx;
+  };
+  const wrap = (text, scale, maxW) => {
+    const words = String(text).split(/\s+/).filter(Boolean);
+    const out = []; let line = '';
+    for (const w of words) {
+      const t = line ? line + ' ' + w : w;
+      if (t.length * 11 * scale > maxW && line) { out.push(line); line = w; } else line = t;
+    }
+    if (line) out.push(line);
+    return out;
+  };
+  let y = 190;
+  drawText('RateMyFather', 80, 64, 2, gold);
+  for (const [text, scale, c, gap] of lines) {
+    for (const ln of wrap(text, scale, W - 160)) { drawText(ln, 80, y, scale, c); y += 20 * scale + gap; }
+    y += 18;
+  }
+  const zlib = require('zlib');
+  const raw = Buffer.alloc(H * (1 + W * 3));
+  for (let yy = 0; yy < H; yy++) { raw[yy * (1 + W * 3)] = 0; buf.copy(raw, yy * (1 + W * 3) + 1, yy * W * 3, (yy + 1) * W * 3); }
+  const crcTable = ogPng._crc || (ogPng._crc = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })());
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    let crc = 0xffffffff; for (const b of td) crc = crcTable[(crc ^ b) & 0xff] ^ (crc >>> 8);
+    const crcBuf = Buffer.alloc(4); crcBuf.writeUInt32BE((crc ^ 0xffffffff) >>> 0);
+    return Buffer.concat([len, td, crcBuf]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0); ihdr.writeUInt32BE(H, 4); ihdr[8] = 8; ihdr[9] = 2;
+  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw, { level: 6 })), chunk('IEND', Buffer.alloc(0))]);
+}
+const ogAscii = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\x20-\x7e]/g, '');
+app.get('/og/priest/:id.png', async (req, res) => {
+  try {
+    const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
+    if (!rows.length) return res.status(404).type('text/plain').send('Not found');
+    const p = rows[0];
+    const st = (await statsFor([p.id]))[p.id];
+    const avg = overallAvg(st);
+    const score = avg == null ? 'Not yet rated' : `${avg.toFixed(1)} out of 5 from ${st.n} review${st.n === 1 ? '' : 's'}`;
+    const place = [p.parish ? cleanLocationName(p.parish) : '', [p.city, p.state].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+    const png = ogPng([[ogAscii(displayName(p)), 4, [250,246,236], 14], [ogAscii(place), 2, [230,214,164], 10], [score, 3, [201,164,74], 12]]);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.type('image/png').send(png);
+  } catch (e) { console.error('og priest failed', e.message); return res.status(500).type('text/plain').send('Error'); }
+});
+app.get('/og/parish/:state/:city/:parish.png', async (req, res) => {
+  try {
+    const state = String(req.params.state).toUpperCase();
+    const { rows } = await pool.query(
+      `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n, COUNT(r.id)::int AS reviews,
+              (AVG(r.homily) + AVG(r.likability)) / 2 AS overall
+       FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+       WHERE p.status='approved' AND p.state=$1 GROUP BY p.parish, p.city, p.state`, [state]);
+    const hit = rows.find((r) => slugifyPlace(r.city) === req.params.city && slugifyPlace(cleanLocationName(r.parish || '')) === req.params.parish);
+    if (!hit) return res.status(404).type('text/plain').send('Not found');
+    const score = hit.reviews ? `${Number(hit.overall).toFixed(1)} out of 5 from ${hit.reviews} review${hit.reviews === 1 ? '' : 's'}` : 'Not yet rated';
+    const png = ogPng([[ogAscii(cleanLocationName(hit.parish)), 4, [250,246,236], 14], [ogAscii(`${hit.city}, ${hit.state}`), 2, [230,214,164], 10], [score, 3, [201,164,74], 12]]);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.type('image/png').send(png);
+  } catch (e) { console.error('og parish failed', e.message); return res.status(500).type('text/plain').send('Error'); }
+});
+
 // ---------- public pages ----------
 app.get('/', async (req, res) => {
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
@@ -2043,7 +2144,6 @@ app.get('/', async (req, res) => {
   const verseHtml = `<section class="home-section verse-of-day">
     <div class="band">
     <h2 class="sr-only">Verse of the day</h2>
-    <p class="eyebrow" aria-hidden="true">Verse of the day</p>
     <blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote>
     <p class="verse-ref">${esc(verse.ref)}</p>
     <div class="rule" aria-hidden="true"><span></span></div>
@@ -2086,7 +2186,6 @@ app.get('/', async (req, res) => {
       const totalReviews = await approvedReviewTotal();
       ratingsHtml = `<section class="home-section">
     <div class="section-head">
-    <p class="eyebrow">From the pews</p>
     <h2>${homeHeading}</h2>
     <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with only ${totalReviews} approved reviews in the whole directory so far, most scores are preliminary. Every score carries its review count.</p>
     </div>
@@ -2122,7 +2221,6 @@ app.get('/', async (req, res) => {
   const triviaBoardHtml = `<ol class="trivia-board" id="trivia-board">${triviaTop.map((r, i) => `<li><span class="trivia-rank">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span><span class="trivia-board-points">${r.points.toLocaleString()} pts</span></li>`).join('')}</ol>`;
   const triviaHtml = `<section class="home-section games-daily" id="trivia">
   <div class="section-head">
-  <p class="eyebrow">Every day</p>
   <h2>Daily trivia</h2>
   <p class="lede">Three questions on saints, scripture, Church history, liturgy, and the sacraments. A new round every day; answer fast, each right answer is worth up to 1,000 points. One shared leaderboard for the day.</p>
   </div>
@@ -2140,11 +2238,11 @@ app.get('/', async (req, res) => {
   // parish, see what parishioners think, share your own experience —
   // so a first-time visitor does not have to infer them from the search
   // box alone. Static markup, no data.
-  const waysHtml = `<section class="home-ways" aria-label="What you can do here">
-    <a class="way-card" href="/browse"><h2>Find a priest or parish</h2><p>Search the directory by name, parish, city, state, or ZIP. A verified current assignment is labelled verified; an older listing says so plainly.</p><span class="way-go">Search the directory &rarr;</span></a>
-    <a class="way-card" href="/browse?rated=rated&amp;sort=most"><h2>See what parishioners say</h2><p>Read anonymous reviews from the pews: the homily, how likable he is, and how long Mass really runs. Every score shows how many reviews stand behind it.</p><span class="way-go">Read the reviews &rarr;</span></a>
-    <a class="way-card" href="/browse"><h2>Rate your priest</h2><p>Find your priest, open his profile, and share your experience. Anonymous, no account needed, and every review is screened before it appears.</p><span class="way-go">Share your experience &rarr;</span></a>
-    </section>`;
+  const waysHtml = `<nav class="home-ways" aria-label="What you can do here">
+    <a class="way-link" href="/browse">Find a priest or parish</a>
+    <a class="way-link" href="/browse?rated=rated&amp;sort=most">See what parishioners say</a>
+    <a class="way-link" href="/browse">Rate your priest</a>
+    </nav>`;
   // Discover (product upgrade, Dec 4, 2026): what a visitor can
   // actually explore, by place and by question. Every link target is a
   // page that exists under the standing gates (state pages clear
@@ -2163,7 +2261,6 @@ app.get('/', async (req, res) => {
   const erieSchedulePhrase = erieM && erieM.scheduled > 0 ? `published Mass times for ${erieM.scheduled} parishes` : 'published Mass times for its parishes';
   const discoverHtml = `<section class="home-section discover">
     <div class="section-head">
-    <p class="eyebrow">Explore</p>
     <h2>Discover priests and parishes</h2>
     <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
     </div>
@@ -2190,8 +2287,8 @@ app.get('/', async (req, res) => {
         </div>
       </div>
     </section>${GLASS}
-    ${waysHtml}
     ${ratingsHtml}
+    ${waysHtml}
     ${discoverHtml}
     ${verseHtml}
     ${triviaHtml}`, '', {
@@ -2432,7 +2529,6 @@ function massTimesHtml(p, opts) {
     <p><a class="btn btn--ghost" href="${esc(opts.finderUrl)}" target="_blank" rel="noopener">Mass times on the ${esc(opts.finderLabel || 'diocesan')} parish page <span aria-hidden="true">&#8599;</span></a></p>`
     : '';
   return `<section class="mass-times-box card--ruled" aria-label="Mass times">
-    <p class="eyebrow">Going to Mass</p>
     <h3>${esc(heading)}</h3>
     <p class="small">Mass times are listed on MassTimes.org, a separate site. This link takes you there for ${esc(where)}. RateMyFather does not copy or store their times.</p>
     <p><a class="btn btn--gold" href="${massTimesUrl(p)}" target="_blank" rel="noopener">Find Mass times on MassTimes.org <span aria-hidden="true">&#8599;</span></a></p>${finder}
@@ -3054,7 +3150,6 @@ app.get('/games', async (req, res) => {
   // rendered, so crawlers see the links too.
   res.send(page('Games', `
   <div class="section-head">
-  <p class="eyebrow">Play</p>
   <h1>Games</h1>
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
@@ -3076,7 +3171,6 @@ app.get('/games', async (req, res) => {
   </section>
   <section class="home-section">
   <div class="section-head">
-  <p class="eyebrow">The directory</p>
   <h2>Find your own priest</h2>
   <p class="lede">The games are the warm-up act; the directory is the point. Every priest in it can be rated by the people in his pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
   <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a href="/how">How ratings work</a></p>
@@ -3089,7 +3183,6 @@ app.get('/games', async (req, res) => {
 // nothing leaves the browser.
 app.get('/saved', (req, res) => res.send(page('Saved priests', `
     <div class="section-head">
-    <p class="eyebrow">Your list</p>
     <h1>Saved priests</h1>
     <p class="lede">Priests you saved while browsing. Saved only in this browser, on this device. No account, nothing leaves your browser.</p>
     </div>
@@ -3989,7 +4082,6 @@ app.get('/browse', async (req, res) => {
             : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.'),
   };
   res.send(page(heading, `<div class="section-head">
-    <p class="eyebrow">The directory</p>
     <h1>${esc(heading)}</h1>
     <p class="lede">${browseLede}</p>
     </div>
@@ -4223,7 +4315,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion.</label>${fieldErrorHtml(errors, 'attest')}</p>
-      <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--gold">Submit review</button></p>
+      <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--review">Submit review</button></p>
     </form>
   </section>`;
 }
@@ -4324,7 +4416,7 @@ app.get('/priest/:id', async (req, res) => {
   const scoreBoxLg = avg == null
     ? `<span class="score-box-lg unrated">${UNRATED_LABEL}</span>`
     : `<span class="score-box-lg"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
-  const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}</span><span class="bar-track"><span class="bar-fill w-${Math.round(Number(v) / 5 * 100)}"></span></span><span class="bar-value">${fmtAvg(v)}</span><span class="small">${esc(anchorLabelForAvg(key, v))}</span></div>`;
+  const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}<span class="bar-desc">${esc(anchorLabelForAvg(key, v))}</span></span><span class="bar-track"><span class="bar-fill w-${Math.round(Number(v) / 5 * 100)}"></span></span><span class="bar-value">${fmtAvg(v)}</span></div>`;
   const barsHtml = st && st.n
     ? bar('Pace of Mass', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Likability', 'likability', st.likability)
     : '';
@@ -4373,10 +4465,9 @@ app.get('/priest/:id', async (req, res) => {
     ? `<p class="notice">New ratings are closed for this priest.</p>`
     : `  <section class="rate-section">
     <div class="section-head">
-      <p class="eyebrow">Your turn</p>
       <h2>${REVIEW_CTA_LABEL}</h2>
       <p class="lede">Share your experience from the pews: pace of Mass, homily, and likability, plus an optional note. Your review is anonymous: no name, no email, no account.</p>
-      <p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>
+      <p><a class="btn btn--review" href="/priest/${p.id}/review">Write a review</a></p>
     </div>
   </section>`;
   // Breadcrumbs, related priests, and published responses (audit items
@@ -4404,7 +4495,6 @@ app.get('/priest/:id', async (req, res) => {
       const hasParishTier = rel.some((r) => Number(r.tier) === 0);
       relatedHtml = `<section class="related-block" id="related">
     <div class="section-head">
-      <p class="eyebrow">Nearby and related</p>
       <h2>${hasParishTier ? 'Other priests at this parish and nearby' : 'Priests nearby'}</h2>
     </div>
     ${parishLinkHtml}
@@ -4416,7 +4506,6 @@ app.get('/priest/:id', async (req, res) => {
   if (responses && responses.length) {
     responsesHtml = `<section class="response-block">
     <div class="section-head">
-      <p class="eyebrow">Right of reply</p>
       <h2>Response from the priest or parish</h2>
       <p class="lede">Published by the site owner after review. A response is the priest's or parish's own words; it does not change any rating.</p>
     </div>
@@ -4478,7 +4567,7 @@ app.get('/priest/:id', async (req, res) => {
   // can never be mistaken for part of the priest's score. The wording
   // no longer says "above" because the box moved.
   const churchHtml = church && church.n
-    ? `<div class="church-box card--ruled"><p class="eyebrow">The building, not the priest</p><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score.</p></div>`
+    ? `<div class="church-box card--ruled"><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score.</p></div>`
     : ''; // No empty church-beauty box when nobody has rated the building (P1-8).
   res.send(page(profileTitle, `<article class="profile-card">
     ${breadcrumbs}
@@ -4486,7 +4575,6 @@ app.get('/priest/:id', async (req, res) => {
     <div class="profile-body">
       <header class="profile-head">
         <div class="profile-head-main">
-        <p class="eyebrow">Priest profile</p>
         <h1 class="profile-name">${esc(displayName(p))}</h1>
         <p class="profile-meta">${assignment(p)}</p>
         ${lifeStatusHtml(p)}
@@ -4494,6 +4582,7 @@ app.get('/priest/:id', async (req, res) => {
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         </div>
         ${scoreBoxLg}
+        ${INACTIVE_LIFE_SET.has(p.life_status) && p.life_status !== 'retired' ? '' : `<p class="profile-head-review"><a class="btn btn--review" href="/priest/${p.id}/review">Write a review</a></p>`}
       </header>
       <section class="rating-summary band" aria-labelledby="rating-summary-heading">
         <h2 class="eyebrow" id="rating-summary-heading">Ratings</h2>
@@ -4504,7 +4593,6 @@ app.get('/priest/:id', async (req, res) => {
         <p class="profile-note">${DISCLAIMER}</p>
       </section>
       <div class="profile-actions">
-        ${INACTIVE_LIFE_SET.has(p.life_status) && p.life_status !== 'retired' ? '' : `<p><a class="btn btn--gold" href="/priest/${p.id}/review">Write a review</a></p>`}
         <p>${saveBtn(p, 'Save this priest')}</p>
         <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${displayName(p)} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
       </div>
@@ -4514,7 +4602,6 @@ app.get('/priest/:id', async (req, res) => {
   </article>
   <section class="reviews-section">
     <div class="section-head">
-      <p class="eyebrow">Reviews</p>
       <h2>Published reviews</h2>
       ${revs.length ? `<p class="lede">${revs.length} published review${revs.length === 1 ? '' : 's'}, most recent first. Approved reviews only.</p>` : ''}
     </div>
@@ -4526,7 +4613,7 @@ app.get('/priest/:id', async (req, res) => {
   ${massTimesHtml(p)}
   ${rateSection}
   ${responsesHtml}
-  ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, fullTitle: profileTitle, description: profileDesc, ogType: 'profile', jsonLd: profileLd, noindex: profileNoindex || undefined, gaEvent: 'profile_view', gaLabel: String(p.id) }));
+  ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, fullTitle: profileTitle, description: profileDesc, ogType: 'profile', ogImage: `${SITE_URL}/og/priest/${p.id}.png`, jsonLd: profileLd, noindex: profileNoindex || undefined, gaEvent: 'profile_view', gaLabel: String(p.id) }));
 });
 
 app.get('/priest/:id/review', async (req, res) => {
@@ -4667,12 +4754,12 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const pewShare = `<section class="pew-share card--ruled">
     <h2>Bring your pew</h2>
     <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share his page with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
-    <p>${shareBtnHtml({ label: 'Share his page', path: `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: displayName(prow) })}</p>
+    <p class="thank-actions">${shareBtnHtml({ label: 'Share this parish', path: parishHref.startsWith('/parish/') || parishHref.startsWith('/location/') ? parishHref : `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: displayName(prow) })} <a class="btn btn--ghost btn--sm" href="${parishHref}">Rate another priest here</a></p>
   </section>`;
   if (status === 'approved') {
-    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
+    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p>What happens next: your ratings now count toward his averages, shown with the review count. Nothing else is needed from you.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p>What happens next: screening usually takes a few days. If it passes, it appears on his profile and counts toward his averages. If it breaks the rules, it is not published.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -5347,7 +5434,6 @@ function scheduleBlockHtml(sched, ent) {
   const staleNote = fresh === 'fresh' ? ''
     : `<p class="small"><strong>May be out of date:</strong> this schedule was last checked on ${esc(checked)}. Schedules change, so please confirm with the parish before you go.</p>`;
   return `<section class="mass-schedule-box card--ruled" aria-label="Mass schedule">
-    <p class="eyebrow">Mass schedule</p>
     <h3>Mass times at ${esc(ent.name)}</h3>
     <dl class="sched-list">${rows.map(([label, rs]) => `<div class="sched-row"><dt>${esc(label)}</dt><dd>${timesList(rs)}</dd></div>`).join('')}</dl>
     ${version.notes ? `<p class="small">${esc(version.notes)}</p>` : ''}
@@ -5440,7 +5526,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
   const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}</li>`).join('');
   res.send(page(`Priests in ${stateName(state)}: ${letter}`, `
     ${breadcrumbsHtml(crumbs)}
-    <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
+    <div class="section-head"><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
     <p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
     <ul class="landing-list">${listHtml || '<li>No indexable profiles under this letter.</li>'}</ul>
   `, '', { canonical: `/state/${state.toLowerCase()}/priests/${letter.toLowerCase()}`,
@@ -5537,7 +5623,7 @@ app.get('/place/:state/:city', async (req, res) => {
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
   const totalReviews = await approvedReviewTotal();
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(city)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><h2>Highest rated in ${esc(city)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   const cityCrumbs = [{ label: 'Home', href: '/' }, { label: stateName(state), href: stateLandingPath(state) }, { label: `${city}, ${stateName(state)}` }];
   // Landing-page structured data (Part 1 batch, Dec 1, 2026): a
   // BreadcrumbList mirroring the HTML breadcrumbs, and an ItemList of
@@ -5565,7 +5651,7 @@ app.get('/place/:state/:city', async (req, res) => {
   ];
   res.send(page(`Priests in ${city}, ${state}`, `
     ${breadcrumbsHtml(cityCrumbs)}
-    <div class="section-head"><p class="eyebrow">City directory</p><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
+    <div class="section-head"><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${match.n} ${match.n === 1 ? 'priest is' : 'priests are'} listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     ${dioLinks ? `<p class="small">Dioceses and jurisdictions: ${dioLinks}</p>` : ''}
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&city=${encodeURIComponent(city)}">Browse ${esc(city)} priests</a></p>
@@ -5624,7 +5710,7 @@ app.get('/diocese/:code', async (req, res) => {
   const listHtml = dioListHtml(list.filter((r) => isVerifiedCurrent(r)));
   const unverifiedHtml = dioListHtml(list.filter((r) => !isVerifiedCurrent(r)));
   const totalReviews = await approvedReviewTotal();
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><h2>Highest rated</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   // The two content sections render only where the territory carries
   // the content (enriched parishes, live schedules — today only the
   // Diocese of Erie, via the pilot); everywhere else the page is
@@ -5658,7 +5744,7 @@ app.get('/diocese/:code', async (req, res) => {
   ];
   res.send(page(`${kindLabel} priests`, `
     ${breadcrumbsHtml(dioceseCrumbs)}
-    <div class="section-head"><p class="eyebrow">${DIOCESE_NAMES[code] ? 'Diocese directory' : 'Jurisdiction directory'}</p><h1>Priests of the ${esc(kindLabel)}</h1>
+    <div class="section-head"><h1>Priests of the ${esc(kindLabel)}</h1>
     <p class="lede">${count} ${count === 1 ? 'priest is' : 'priests are'} listed under the ${esc(kindLabel)} (${esc(code)}). ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.${scheduleSentence}</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}">Browse these priests</a></p>
     <p class="small">Know this diocese? Share its page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: dioceseLandingPath(code), medium: 'diocese', text: `Priests of the ${kindLabel} — ratings and reviews from the pews on RateMyFather`, title: `${kindLabel} priests` })}</p></div>
@@ -5696,7 +5782,7 @@ app.get('/state/:state', async (req, res) => {
       `<section class="home-section"><div class="section-head"><h2>${esc(place)}</h2></div><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}</li>`).join('')}</ul></section>`).join('');
     return res.send(page('Priests outside the United States', `
     ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: 'Outside the United States' }])}
-    <div class="section-head"><p class="eyebrow">Directory listings</p><h1>Catholic priests outside the United States</h1>
+    <div class="section-head"><h1>Catholic priests outside the United States</h1>
     <p class="lede">${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed outside the United States in the directory. A listing is the 2017 directory record unless it is marked verified current on the profile.</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?state=outside-us&amp;assign=all">Browse these priests</a></p></div>
     ${listHtml}
@@ -5731,7 +5817,7 @@ app.get('/state/:state', async (req, res) => {
     ? `<li><a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`
     : `<li><a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`).join('');
   const totalReviews = await approvedReviewTotal();
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated in ${esc(name)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><h2>Highest rated in ${esc(name)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   const stateCrumbs = [{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: name }];
   // Same structured-data pair as the other landing pages: a
   // BreadcrumbList, and an ItemList of what the page actually lists —
@@ -5746,7 +5832,7 @@ app.get('/state/:state', async (req, res) => {
   ];
   res.send(page(`Priests in ${name}`, `
     ${breadcrumbsHtml(stateCrumbs)}
-    <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(name)}</h1>
+    <div class="section-head"><h1>Catholic priests in ${esc(name)}</h1>
     <p class="lede">${count} ${count === 1 ? 'priest is' : 'priests are'} listed in ${esc(name)} across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
     <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}">Browse ${esc(name)} priests</a></p>
     <p class="small">Know ${esc(name)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: stateLandingPath(state), medium: 'state', text: `Catholic priests in ${name} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${name}` })}</p></div>
@@ -5850,11 +5936,11 @@ async function locationPage(req, res) {
     },
   ];
   const totalReviews = await approvedReviewTotal();
-  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><p class="eyebrow">By overall average</p><h2>Highest rated at ${esc(displayParish)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
+  const topHtml = top.length ? `<section class="home-section"><div class="section-head"><h2>Highest rated at ${esc(displayParish)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   res.send(page(`${parishLabel}`, `
     ${breadcrumbsHtml(parishCrumbs)}
-    <div class="section-head"><p class="eyebrow">${esc(KIND_LABELS[kind] || 'Location')} directory</p><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
-    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? `No priests are currently listed at this ${placeWord}.` : `${info.n} ${info.n === 1 ? 'priest is' : 'priests are'} listed at this ${placeWord}: ${info.vc === 1 ? '1 with a verified current assignment' : `${info.vc} with a verified current assignment`}, ${info.rated === 1 ? '1 rated by parishioners' : `${info.rated} rated by parishioners`}.`}</p>
+    <div class="section-head"><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
+    <p class="lede">${esc(city)}, ${esc(state)}. ${info.n === 0 ? `No priests are currently listed at this ${placeWord}.` : info.n === 1 && priests[0] ? `${esc(displayName(priests[0]))} serves here.${info.vc === 1 ? ' Verified current assignment.' : ''} ${info.rated === 1 ? '1 review.' : `${info.rated} reviews.`}` : `${info.n} priests are listed at this ${placeWord}. ${info.vc} ${info.vc === 1 ? 'has' : 'have'} a verified current assignment, and ${info.rated} ${info.rated === 1 ? 'is' : 'are'} rated by parishioners.`}</p>
     <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
@@ -5864,6 +5950,7 @@ async function locationPage(req, res) {
     ${massTimesHtml({ parish, city, state }, finderOpts)}
   `, '', {
     canonical: canonicalPath,
+    ogImage: `${SITE_URL}/og/parish/${canonicalPath.split('/').slice(2).join('/')}.png`,
     jsonLd: parishLd,
     noindex: info.indexable ? undefined : true,
     description: metaDescription(`${info.n} Catholic ${info.n === 1 ? 'priest' : 'priests'} listed at ${parishLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${info.rated} rated, ${info.vc} with a verified current assignment.`]),
@@ -6067,7 +6154,6 @@ app.get('/about', async (req, res) => {
   } catch (e) { console.error('about stats failed', e.message); }
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
-    <p class="eyebrow">About RateMyFather</p>
     <h1>About</h1>
     ${statusLineHtml()}
     <p class="lede">Anonymous ratings of pace of Mass, homily, and likability.</p>
@@ -6105,7 +6191,6 @@ function anchorRows(key, stripSunday) {
 }
 app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="prose how-page">
   <div class="section-head">
-    <p class="eyebrow">How ratings work</p>
     <h1>How ratings work</h1>
     <p class="lede">Each rating is 1 to 5 in three categories.</p>
   </div>

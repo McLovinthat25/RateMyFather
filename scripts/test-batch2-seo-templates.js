@@ -175,7 +175,7 @@ async function main() {
     [fact({}), fact({ id: 2, fact_type: 'identity', claim: 'Identity confirmed: the directory-review source refers to this priest' })]);
   check('verified-current plain sentence', vcHtml.fact.includes('checked against a current source'));
   check('same source deduped to once', (vcHtml.fact.match(/Diocese of Erie clergy list/g) || []).length === 1, vcHtml.fact);
-  check('verified-on row present', vcHtml.fact.includes('Verified on'));
+  check('verified-on row present', vcHtml.fact.includes('Last verified'));
   const lifeHtml = V({ verification_status: 'verified', vf_life_verified: true, vf_assignment_current: false },
     [fact({ fact_type: 'life_status', claim: "Life status recorded as 'active' by the directory review" })]);
   check('life-only plain copy, no internal shorthand',
