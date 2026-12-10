@@ -7444,7 +7444,12 @@ app.get('/owner', requireOwner, async (req, res) => {
   const parked = (key) => { const d = decisions.get(key); return d && d.decision === 'parked'; };
   let stagingPending = [];
   let stagingParked = [];
+  let stagingPendingTotal = 0;
   try {
+    stagingPendingTotal = (await pool.query(
+      `SELECT COUNT(*)::int AS n FROM verification_staging
+        WHERE published = FALSE AND review_status = 'pending'
+          AND (decision <> 'not_found' OR COALESCE(flags, '') ILIKE '%human_review%')`)).rows[0].n;
     stagingPending = (await pool.query(
       `SELECT * FROM verification_staging
         WHERE published = FALSE AND review_status = 'pending'
@@ -8045,15 +8050,20 @@ app.get('/owner', requireOwner, async (req, res) => {
   const blockedCount = 1; // owner/legal packet: owner facts + legal approval incomplete
   const overviewState = needsNowCount > 0 ? 'attention' : (needCount > 0 ? 'decisions' : 'clear');
   const overviewTitle = overviewState === 'attention' ? 'Attention required' : overviewState === 'decisions' ? 'Decisions pending' : 'All clear';
+  // True queue size: staging cards render only the first 250, so the
+  // card count understates the staging backlog. Show both numbers.
+  const stagingNote = stagingPendingTotal > stagingPending.length
+    ? ` Directory verification queue: ${stagingPendingTotal} total, showing first ${stagingPending.length}.`
+    : '';
   const overviewLine = overviewState === 'clear'
     ? 'RateMyFather needs nothing from you right now.'
-    : `${needCount} item${s(needCount)} need${needCount === 1 ? 's' : ''} you. Start with Action required below.`;
+    : `${needCount} item${s(needCount)} need${needCount === 1 ? 's' : ''} you. Start with Action required below.${stagingNote}`;
   const lastActivity = ownerActionsLog[0] ? `${fmtShort(ownerActionsLog[0].created_at)}: ${esc(ownerActionsLog[0].summary)}` : 'No owner actions recorded yet.';
   const actionGroup = (title, html) => html ? `<h3 class="od-group-title">${title}</h3>${html}` : '';
   const actionHtml = actionGroup('Legal, reports, and flagged reviews', abuseRows + legalCards + reportCards)
     + actionGroup('Corrections, adds, and reviews waiting on you', corrCards + priestCards + reviewRows)
     + actionGroup('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards)
-    + actionGroup('Directory verification staging', stagingCards);
+    + actionGroup(`Directory verification staging (${stagingPendingTotal} total${stagingPendingTotal > stagingPending.length ? `, showing first ${stagingPending.length}` : ''})`, stagingCards);
   res.send(page('Owner dashboard', `<div class="od">
     <div class="od-head"><h1>Owner dashboard</h1>
     <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
