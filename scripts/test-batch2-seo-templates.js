@@ -102,6 +102,9 @@ async function main() {
   const stateCtx = evalIn([
     grab(serverSrc, 'const STATE_NAMES'),
     grab(serverSrc, 'const STATE_NAME_EXTRA'),
+    grab(serverSrc, 'const OUTSIDE_US'),
+    grab(serverSrc, 'const NON_US_STATES'),
+    grab(serverSrc, 'function isNonUsState'),
     grab(serverSrc, 'function stateName'),
     grab(serverSrc, 'const TERRITORY_CODES'),
     grab(serverSrc, 'const STATE_GROUP_ORDER'),
@@ -132,6 +135,7 @@ async function main() {
     grab(serverSrc, 'const DIOCESE_NAMES'),
     grab(serverSrc, 'const EPARCHY_NAMES'),
     grab(serverSrc, 'const SECTION_CODE_LABELS'),
+    grab(serverSrc, 'function servingDioceseName'),
     grab(serverSrc, 'function dioceseFactHtml'),
     'this.out = { dioceseFactHtml };',
   ].join('\n'), {
@@ -199,12 +203,14 @@ async function main() {
   });
   check('about buckets sum to total', rows.reduce((a, b) => a + b.count, 0) === 40 && rows.length === 5);
   check('about query buckets are mutually exclusive priority cases',
-    serverSrc.includes('bucket_verified_current') && serverSrc.includes('NOT COALESCE(vf_assignment_current, false)'));
+    serverSrc.includes('bucket_verified_current') && serverSrc.includes('NOT ${vcSql}'));
   check('about fallback is number-free copy with no table by default',
     serverSrc.includes("let statsTable = '';"));
 
   // ---- structured data ----
   const ldCtx = evalIn([
+    grab(serverSrc, 'function nameParts'),
+    grab(serverSrc, 'function displayName'),
     grab(serverSrc, 'function profilePersonLd'),
     grab(serverSrc, 'function parishChurchLd'),
     'this.out = { profilePersonLd, parishChurchLd };',
@@ -352,7 +358,7 @@ async function main() {
       String((browse.text.match(/Name, A to Z/g) || []).length));
     const browseName = await get('/browse?sort=name');
     check('sort=name still works, name order selected',
-      browseName.status === 200 && browseName.text.includes('<option value="" selected>Name, A to Z</option>'));
+      browseName.status === 200 && browseName.text.includes('<option value="name" selected>Name, A to Z</option>') && browse.text.includes('Rated first, then A to Z'));
     const browseQuery = await get('/browse?q=smith');
     check('search view noindex + canonical /browse',
       browseQuery.text.includes('<meta name="robots" content="noindex">')

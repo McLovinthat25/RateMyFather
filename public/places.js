@@ -85,6 +85,7 @@
     WY: 'Wyoming',
     AS: 'American Samoa', GU: 'Guam', MP: 'Northern Mariana Islands',
     PR: 'Puerto Rico', VI: 'U.S. Virgin Islands',
+    'outside-us': 'Outside the United States',
   };
   function stateName(code) { return STATE_NAMES[code] || code; }
 

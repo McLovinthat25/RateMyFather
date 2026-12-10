@@ -1081,7 +1081,7 @@ function verificationHtml(p, facts) {
   const assignFact = ordered.find((f) => f.fact_type === 'assignment_current');
   const vdate = (vs === 'verified') ? (fmtVerifiedDate(p.verified_at) || (assignFact ? fmtVerifiedDate(assignFact.source_date) : '')) : '';
   const vsource = assignFact ? (publicSourceLabel(assignFact) || EVIDENCE_CLASS_LABELS[assignFact.evidence_class] || '') : '';
-  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</dd></div>` : '';
+  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</dd></div>` : '';
   const detailParts = ordered
     .map((f) => ({ label: FACT_TYPE_LABELS[f.fact_type] || 'Verification', claim: plainFactClaim(f) }))
     .filter((d) => d.claim)
@@ -1179,7 +1179,7 @@ function parishChurchLd(ent) {
 // localStorage only (public/saved.js): no account, nothing leaves the
 // browser. The button sits beside the card link, never inside it.
 function saveBtn(p, label) {
-  return `<button type="button" class="save-btn" data-priest-id="${p.id}" data-priest-name="${esc(displayName(p))}" data-label="${esc(label || 'Save')}" aria-pressed="false" aria-label="${esc(label || 'Save')} ${esc(displayName(p))}">☆ ${esc(label || 'Save')}</button>`;
+  return `<button type="button" class="save-btn" data-priest-id="${p.id}" data-priest-name="${esc(displayName(p))}" data-label="${esc(label || 'Save')}" aria-pressed="false" aria-label="${esc(label || 'Save')} ${esc(displayName(p))}"><span class="save-icon" aria-hidden="true">☆</span><span class="save-label">${esc(label || 'Save')}</span></button>`;
 }
 // Share controls (growth initiative, Dec 1, 2026). One shared control
 // for every surface — profile, review confirmation, city / diocese /
@@ -1203,7 +1203,7 @@ function shareBtnHtml({ label, path, medium, text, title }) {
 function priestCard(p, st) {
   const avg = overallAvg(st);
   const scoreBox = avg == null
-    ? `<span class="score-box unrated">${UNRATED_LABEL}</span>`
+    ? ''
     : `<span class="score-box"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
   return `<div class="card card--ruled card-lift priest-card${avg == null ? ' priest-card--unrated' : ''}">
     <a class="priest-link" href="/priest/${p.id}" title="${esc(displayName(p))} — ${esc(assignmentText(p))}">
@@ -1218,6 +1218,7 @@ function priestCard(p, st) {
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
     </a>
+    ${avg == null ? `<a class="be-first" href="/priest/${p.id}/review">Be the first to rate</a>` : ''}
     ${saveBtn(p, 'Save')}
   </div>`;
 }
@@ -1478,8 +1479,9 @@ function layout(title, body, extraHead = '', opts = {}) {
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
+    <div class="nav-actions"><a class="nav-icon-btn" href="/browse" aria-label="Search priests"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></a><button type="button" class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav">Menu</button></div>
     <nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav>
-  </div><div class="wrap quicknav-wrap"><nav class="quicknav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div><div class="wrap">${glassStrip('thin')}</div></header>
+  </div><div class="wrap glass-wrap">${glassStrip('thin')}</div></header>
   <main id="main" class="wrap" tabindex="-1">${body}</main>
   <footer class="wrap site-footer">${glassStrip('gs-7')}
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
@@ -1500,7 +1502,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
   </div>
   ${hideChat ? '' : `<script src="${assetUrl('chat.js')}"></script>`}<script src="${assetUrl('places.js')}"></script><script src="${assetUrl('saved.js')}"></script><script src="${assetUrl('consent.js')}"></script><script src="${assetUrl('suggest.js')}"></script>
-  <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});})();</script>
+  <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});var btn=h.querySelector('.nav-menu-btn');var nav=document.getElementById('site-nav');if(!btn||!nav)return;var mq=window.matchMedia('(max-width:639px)');function close(){nav.hidden=true;btn.setAttribute('aria-expanded','false');}function sync(){if(mq.matches){close();}else{nav.hidden=false;btn.setAttribute('aria-expanded','false');}}sync();if(mq.addEventListener)mq.addEventListener('change',sync);btn.addEventListener('click',function(){var open=nav.hidden;nav.hidden=!open;btn.setAttribute('aria-expanded',open?'true':'false');});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!nav.hidden&&mq.matches){close();btn.focus();}});document.addEventListener('click',function(e){if(mq.matches&&!nav.hidden&&!h.contains(e.target))close();});})();</script>
   <script${nonceAttr}>(function(){document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-share]'):null;if(!b)return;var url=b.getAttribute('data-share-url')||location.href;var text=b.getAttribute('data-share-text')||'';var title=b.getAttribute('data-share-title')||document.title;var surface=b.getAttribute('data-share-surface')||'';if(typeof gtag==='function')gtag('event','share_click',{event_category:'engagement',event_label:surface});var note=b.parentNode?b.parentNode.querySelector('.share-note'):null;if(navigator.share){navigator.share({title:title,text:text||undefined,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text?text+' '+url:url).then(function(){if(note)note.textContent='Link copied.';},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script></body></html>`;
 }
 function page(title, inner, extraHead = '', opts = {}) { return layout(title, inner, extraHead, opts); }
@@ -2329,7 +2331,16 @@ const STATE_NAMES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas'
 // Italy is stored as the full word, not a code; it must not join
 // STATE_NAMES, whose keys the search-box state detection upper-cases
 // before comparing against the stored value.
-const STATE_NAME_EXTRA = { Italy: 'Italy' };
+const STATE_NAME_EXTRA = { Italy: 'Italy', Canada: 'Canada', Ghana: 'Ghana', 'outside-us': 'Outside the United States' };
+// R5-1: a handful of directory records are filed outside the United
+// States under country names and legacy codes. They are one group
+// with one working page (/state/outside-us), never ten picker
+// entries linking to pages that do not exist.
+const OUTSIDE_US = 'outside-us';
+const NON_US_STATES = ['Canada', 'Ghana', 'IR', 'IT', 'Italy', 'NS', 'ON', 'WE', 'ZM'];
+function isNonUsState(v) {
+  return NON_US_STATES.some((x) => x.toUpperCase() === String(v || '').toUpperCase());
+}
 function stateName(code) { return STATE_NAMES[code] || STATE_NAME_EXTRA[code] || code; }
 // State picker grouping (P1-4, Batch 2): states, the District,
 // territories, and any other stored values (e.g. Italy) are separate
@@ -2339,6 +2350,7 @@ function stateName(code) { return STATE_NAMES[code] || STATE_NAME_EXTRA[code] ||
 const TERRITORY_CODES = new Set(['PR', 'GU', 'VI', 'AS', 'MP']);
 const STATE_GROUP_ORDER = ['States', 'District', 'Territories', 'Other listings'];
 function stateGroup(code) {
+  if (code === OUTSIDE_US || isNonUsState(code)) return 'Other listings';
   if (code === 'DC') return 'District';
   if (TERRITORY_CODES.has(code)) return 'Territories';
   if (STATE_NAMES[code]) return 'States';
@@ -2351,9 +2363,11 @@ function sortStateValues(values) {
     || String(a).localeCompare(String(b)));
 }
 function groupedStateOptionsHtml(values, selected) {
-  const sel = String(selected || '').toUpperCase();
+  const selRaw = String(selected || '');
+  const sel = (selRaw.toLowerCase() === OUTSIDE_US || isNonUsState(selRaw) ? OUTSIDE_US : selRaw).toUpperCase();
+  const collapsed = [...new Set(values.map((v) => (isNonUsState(v) ? OUTSIDE_US : v)))];
   return STATE_GROUP_ORDER.map((group) => {
-    const inGroup = sortStateValues(values.filter((v) => stateGroup(v) === group));
+    const inGroup = sortStateValues(collapsed.filter((v) => stateGroup(v) === group));
     if (!inGroup.length) return '';
     const opts = inGroup.map((v) => `<option value="${esc(v)}"${String(v).toUpperCase() === sel ? ' selected' : ''}>${esc(stateName(v))}</option>`).join('');
     return `<optgroup label="${esc(group)}">${opts}</optgroup>`;
@@ -2431,7 +2445,10 @@ function massTimesHtml(p, opts) {
 // with no JavaScript too, and an active place filter survives a text-search
 // refine even if the script fails to load.
 async function placeOptions(state, city, diocese) {
-  const st = (state || '').toUpperCase();
+  const stRaw = String(state || '');
+  const st = stRaw.toLowerCase() === OUTSIDE_US || isNonUsState(stRaw) ? OUTSIDE_US.toUpperCase() : stRaw.toUpperCase();
+  const stCond = st === OUTSIDE_US.toUpperCase() ? 'state = ANY($1)' : 'UPPER(state)=UPPER($1)';
+  const stParam = st === OUTSIDE_US.toUpperCase() ? NON_US_STATES : st;
   let stateOpts = '<option value="">Choose a state</option>';
   let cityOpts = '<option value="">Choose a city</option>';
   let dioceseOpts = '<option value="">Choose a diocese</option>';
@@ -2442,8 +2459,8 @@ async function placeOptions(state, city, diocese) {
     // (search improvement pass, Dec 1, 2026). Output is unchanged.
     const [stRows, cRows, dRows] = await Promise.all([
       pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`).then((r) => r.rows),
-      st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND UPPER(state)=UPPER($1) AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [st]).then((r) => r.rows) : Promise.resolve([]),
-      st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND UPPER(state)=UPPER($1) AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [st]).then((r) => r.rows) : Promise.resolve([]),
+      st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
+      st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
     ]);
     stateOpts += groupedStateOptionsHtml(stRows.map((r) => r.state), st);
     cityOpts += [...cRows].sort((a, b) => String(a.city).localeCompare(String(b.city)))
@@ -2465,23 +2482,29 @@ function placeFiltersHtml(opts, state, city, diocese, stacked) {
 app.get('/api/places/states', async (req, res) => {
   try {
     const { rows } = await pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state`);
-    const byValue = new Map(rows.map((r) => [r.state, r]));
-    res.json(sortStateValues(rows.map((r) => r.state)).map((v) => ({ state: v, name: stateName(v), group: stateGroup(v), n: byValue.get(v).n })));
+    const byValue = new Map();
+    for (const r of rows) {
+      const v = isNonUsState(r.state) ? OUTSIDE_US : r.state;
+      byValue.set(v, (byValue.get(v) || 0) + r.n);
+    }
+    res.json(sortStateValues([...byValue.keys()]).map((v) => ({ state: v, name: stateName(v), group: stateGroup(v), n: byValue.get(v) })));
   } catch (e) { res.json([]); }
 });
 app.get('/api/places/cities', async (req, res) => {
   const state = String(req.query.state || '').toUpperCase();
   if (!state) return res.json([]);
+  const outside = state === OUTSIDE_US.toUpperCase() || isNonUsState(state);
   try {
-    const { rows } = await pool.query(`SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND UPPER(state)=UPPER($1) AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY city LIMIT 2000`, [state]);
+    const { rows } = await pool.query(`SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${outside ? 'state = ANY($1)' : 'UPPER(state)=UPPER($1)'} AND city IS NOT NULL AND city <> '' GROUP BY city ORDER BY city LIMIT 2000`, [outside ? NON_US_STATES : state]);
     res.json(rows);
   } catch (e) { res.json([]); }
 });
 app.get('/api/places/dioceses', async (req, res) => {
   const state = String(req.query.state || '').toUpperCase();
   if (!state) return res.json([]);
+  const outside = state === OUTSIDE_US.toUpperCase() || isNonUsState(state);
   try {
-    const { rows } = await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND UPPER(state)=UPPER($1) AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code LIMIT 2000`, [state]);
+    const { rows } = await pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${outside ? 'state = ANY($1)' : 'UPPER(state)=UPPER($1)'} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code LIMIT 2000`, [outside ? NON_US_STATES : state]);
     res.json(rows.map((r) => ({ code: r.diocese_code, name: dioceseName(r.diocese_code), n: r.n }))
       .sort((a, b) => a.name.localeCompare(b.name) || String(a.code).localeCompare(String(b.code))));
   } catch (e) { res.json([]); }
@@ -2570,7 +2593,7 @@ app.get('/api/search/suggest', async (req, res) => {
       params)).rows;
     const cityRows = await cityPromise;
     const payload = {
-      priests: priestRows.map((p) => ({ id: p.id, name: p.name, detail: assignmentText(p) })),
+      priests: priestRows.map((p) => ({ id: p.id, name: displayName(p), detail: assignmentText(p) })),
       places: cityRows.map((c) => ({ label: `${c.city}, ${c.state}`, n: c.n, href: `/browse?state=${encodeURIComponent(c.state)}&city=${encodeURIComponent(c.city)}` })),
     };
     if (suggestCache.size >= 300) suggestCache.delete(suggestCache.keys().next().value);
@@ -3092,7 +3115,7 @@ app.get('/api/priests/batch', async (req, res) => {
     // assignment + verified are computed server-side so the saved page
     // renders exactly what the rest of the site renders (it used to
     // hardcode "Listed at" for every priest).
-    res.json(rows.map((r) => ({ ...r, diocese_name: r.diocese_code ? dioceseName(r.diocese_code) : null, assignment: assignmentText(r), verified: !r.user_added && isVerifiedCurrent(r) })));
+    res.json(rows.map((r) => ({ ...r, name: displayName(r), diocese_name: r.diocese_code ? dioceseName(r.diocese_code) : null, assignment: assignmentText(r), verified: !r.user_added && isVerifiedCurrent(r) })));
   } catch (e) { console.error('batch priests failed', e.message); res.status(500).json([]); }
 });
 
@@ -3268,7 +3291,10 @@ app.get('/browse', async (req, res) => {
       }
     }
   }
-  if (state) { params.push(state); where.push(`UPPER(state) = UPPER($${params.length})`); }
+  if (state) {
+    if (state.toLowerCase() === OUTSIDE_US || isNonUsState(state)) { params.push(NON_US_STATES); where.push(`state = ANY($${params.length})`); }
+    else { params.push(state); where.push(`UPPER(state) = UPPER($${params.length})`); }
+  }
   if (city) { params.push(searchLikeEscape(city)); where.push(`city ILIKE $${params.length}`); }
   if (diocese) { params.push(diocese.toUpperCase()); where.push(`diocese_code = $${params.length}`); }
   if (region) {
@@ -3539,7 +3565,7 @@ app.get('/browse', async (req, res) => {
     // (vf_assignment_current): the legacy life/verification test is
     // retained inside the vf derivation, and the kind test stays as
     // the SQL mirror of the card label.
-    const freshRef = `(${vfRef} AND ${dateRef} IS NOT NULL AND ${dateRef} >= CURRENT_DATE - INTERVAL '12 months')`;
+    const freshRef = `(${lifeRef} = 'active' AND ${verifRef} = 'verified' AND ${vfRef} AND ${dateRef} IS NOT NULL AND ${dateRef} >= CURRENT_DATE - INTERVAL '12 months' AND ${dateRef} <= CURRENT_DATE + INTERVAL '1 day')`;
     if (assignParam === 'current') conds.push(`${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
     if (assignParam === 'listing') conds.push(`NOT (${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
@@ -3596,7 +3622,7 @@ app.get('/browse', async (req, res) => {
       ? `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
       : relevance
         ? `SELECT *, ${relevance} AS relevance FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY relevance DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
-        : `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+        : `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = priests.id AND rv.status='approved') DESC, name, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     // The total count does not depend on the page rows or their stats;
     // start it now and collect it after (performance pass, Dec 3, 2026).
@@ -3640,7 +3666,7 @@ app.get('/browse', async (req, res) => {
         for (const tw of words) for (const ct of tokens) d = Math.min(d, lev(tw, ct));
         return { c, d };
       }).filter((s) => s.d <= Math.max(2, Math.floor(longestTarget / 3))).sort((a, b) => a.d - b.d).slice(0, 3);
-      if (scored.length) suggestHtml = `<p class="notice">Did you mean: ${scored.map((s) => `<a href="/priest/${s.c.id}">${esc(s.c.name)}</a>`).join(', ')}?</p>`;
+      if (scored.length) suggestHtml = `<p class="notice">Did you mean: ${scored.map((s) => `<a href="/priest/${s.c.id}">${esc(displayName(s.c))}</a>`).join(', ')}?</p>`;
     } catch (e) { console.error('did-you-mean failed', e.message); }
   }
   // Region views are real hubs with their own title/H1/description
@@ -3695,7 +3721,7 @@ app.get('/browse', async (req, res) => {
         const items = dirRows.map((r) => {
           const st = String(r.life_status || '').replace(/_/g, ' ');
           const place = [r.city, r.state].filter(Boolean).join(', ');
-          return `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${st ? ` &mdash; ${esc(st)}` : ''}${place ? `, ${esc(place)}` : ''}</li>`;
+          return `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${st ? ` &mdash; ${esc(st)}` : ''}${place ? `, ${esc(place)}` : ''}</li>`;
         }).join('');
         dirNoteHtml = `<div class="notice dir-note"><p><strong>Not in the browse directory, but in the full directory.</strong> Browse lists priests whose listings are still open; bishops, retired priests, and other resolved listings are kept in the full directory, and their profiles still open:</p><ul>${items}</ul></div>`;
       }
@@ -3713,7 +3739,7 @@ app.get('/browse', async (req, res) => {
   const lastShown = Math.min(totalCount, offset + PAGE_SIZE);
   // A one-priest page reads "Showing 3,101 of 3,101", not "3,101–3,101".
   const shownRange = firstShown === lastShown ? firstShown.toLocaleString() : `${firstShown.toLocaleString()}&ndash;${lastShown.toLocaleString()}`;
-  const sortNote = sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'recent' ? ' &middot; most recently reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : '';
+  const sortNote = sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'recent' ? ' &middot; most recently reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : ' &middot; rated first, then A to Z';
   const matchLine = cards.length
     ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} priest${totalCount === 1 ? '' : 's'}${sortNote}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
     : '';
@@ -3770,7 +3796,7 @@ app.get('/browse', async (req, res) => {
     return parts.length ? '/browse?' + parts.join('&amp;') : '/browse';
   };
   const chipDefs = [];
-  if (state) chipDefs.push(['state', `State: ${esc(state.toUpperCase())}`]);
+  if (state) chipDefs.push(['state', state.toLowerCase() === OUTSIDE_US || isNonUsState(state) ? 'Outside the United States' : `State: ${esc(state.toUpperCase())}`]);
   if (city) chipDefs.push(['city', `City: ${esc(city)}`]);
   if (diocese) { const dc = diocese.toUpperCase(); chipDefs.push(['diocese', `${DIOCESE_NAMES[dc] ? 'Directory diocese: ' : ''}${esc(dioceseName(dc))}`]); }
   if (region) chipDefs.push(['region', `Region: ${esc(region)}`]);
@@ -3905,6 +3931,8 @@ app.get('/browse', async (req, res) => {
       browseCanonical = cn >= CITY_PAGE_MIN || (await contentGateSets()).cities.has(`${state.toUpperCase()}|${String(city).toUpperCase()}`)
         ? cityLandingPath(state, city)
         : `/browse?state=${encodeURIComponent(state.toUpperCase())}&city=${encodeURIComponent(city)}`;
+    } else if (state && (state.toLowerCase() === OUTSIDE_US || isNonUsState(state))) {
+      browseCanonical = '/state/outside-us';
     } else if (state) {
       let sn = 0;
       try {
@@ -3969,9 +3997,11 @@ app.get('/browse', async (req, res) => {
     <form action="/browse" method="get" id="browse-form">
       <div class="search">
         <span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
-        ${placeHidden}${dirHidden}
+        ${placeHidden}
         <button type="submit">Search</button>
       </div>
+      <details class="browse-filters" open>
+      <summary>Filters${(FILTERS[filter] || sort || ratedParam || minrev || assignExplicit || kindParam) ? ` (${[FILTERS[filter], sort, ratedParam, minrev, assignExplicit, kindParam].filter(Boolean).length} active)` : ''}</summary>
       <div class="filter-grid">
       <div class="filter-field"><label for="browse-filter">Category</label>
       <select id="browse-filter" name="filter">
@@ -3982,8 +4012,8 @@ app.get('/browse', async (req, res) => {
       </select></div>
       ${FILTERS[filter] ? '' : `<div class="filter-field"><label for="browse-sort">Sort by</label>
       <select id="browse-sort" name="sort">
-        <option value=""${!words.length && (sort === '' || sort === 'name') ? ' selected' : ''}>${words.length ? 'Best matches' : 'Name, A to Z'}</option>
-        ${words.length ? `<option value="name"${sort === 'name' ? ' selected' : ''}>Name, A to Z</option>` : ''}
+        <option value=""${sort === '' ? ' selected' : ''}>${words.length ? 'Best matches' : 'Rated first, then A to Z'}</option>
+        <option value="name"${sort === 'name' ? ' selected' : ''}>Name, A to Z</option>
         <option value="top"${sort === 'top' ? ' selected' : ''}>Highest rated</option>
         <option value="most"${sort === 'most' ? ' selected' : ''}>Most reviewed</option>
         <option value="recent"${sort === 'recent' ? ' selected' : ''}>Recently reviewed</option>
@@ -4012,8 +4042,9 @@ app.get('/browse', async (req, res) => {
       </select></div>
       </div>
       ${FILTERS[filter] ? '' : '<p class="controls-note small">Highest rated weights priests with few reviews toward the overall average; counts are on every card.</p>'}
+      </details>
     </form>
-    <script${cspNonceAttr()}>(function(){var f=document.getElementById('browse-form');if(!f)return;f.querySelectorAll('select').forEach(function(s){s.addEventListener('change',function(){f.submit();});});})();</script>
+    <script${cspNonceAttr()}>(function(){var f=document.getElementById('browse-form');if(!f)return;var d=f.querySelector('.browse-filters');if(d&&window.matchMedia('(max-width:639px)').matches)d.removeAttribute('open');f.querySelectorAll('select').forEach(function(s){s.addEventListener('change',function(){f.submit();});});})();</script>
     ${placeSection}
     </div>
     ${chipsHtml}${regionLinks || directoryLinks ? `<div class="browse-ways">${regionLinks}${directoryLinks}</div>` : ''}${note}${suggestHtml}${matchLine}
@@ -4153,11 +4184,9 @@ function reviewFormHtml(p, values = {}, errors = []) {
   const churchAnchor = ANCHORS.church_beauty[churchChosen];
   return `  <section class="rate-section">
     <div class="section-head">
-      <p class="eyebrow">Your turn</p>
-      <h2>${REVIEW_CTA_LABEL}</h2>
-      <p class="lede">Tap a star for each category. Each star has a meaning, shown as you choose, so pick the one that matches what you actually experienced. Pace of Mass is speed only, not a quality grade: a slow Mass is not a bad Mass. Your review is anonymous: no name, no email, no account.</p>
+      <p class="lede">Your review is anonymous: no name, no email, no account.</p>
     </div>
-    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card">${formGuardFields()}
+    <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? ' ratings-complete' : ''}">${formGuardFields()}
       ${formErrorsHtml(errors)}
       <div class="form-progress" data-progress aria-hidden="true">
         <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
@@ -4168,7 +4197,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p class="small form-progress-text" data-progress-text aria-live="polite">Most reviews take under a minute.</p>
       <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
       ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
-      <p class="small">${MASS_TIMING_NOTE}</p>
+      <details class="pace-note"><summary>How long is a typical Mass?</summary><p class="small">${MASS_TIMING_NOTE}</p></details>
       ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
       ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
       <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
@@ -4194,7 +4223,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion.</label>${fieldErrorHtml(errors, 'attest')}</p>
-      <p class="submit-row"><button type="submit" class="btn btn--gold">Submit review</button><span class="small">Your review is anonymous.</span></p>
+      <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--gold">Submit review</button></p>
     </form>
   </section>`;
 }
@@ -4354,8 +4383,8 @@ app.get('/priest/:id', async (req, res) => {
   // 10 and 14). The city breadcrumb links to the city's landing page
   // when the city qualifies for one, otherwise to the browse view.
   const crumbs = [{ label: 'Home', href: '/' }];
-  if (p.state && STATE_NAMES[p.state]) crumbs.push({ label: stateName(p.state), href: stateLandingPath(p.state) });
-  if (p.city && p.state && STATE_NAMES[p.state]) crumbs.push({ label: `${p.city}, ${stateName(p.state)}`, href: cityLandingPath(p.state, p.city) });
+  if (p.state && (STATE_NAMES[p.state] || isNonUsState(p.state))) crumbs.push({ label: isNonUsState(p.state) ? 'Outside the United States' : stateName(p.state), href: stateLandingPath(p.state) });
+  if (p.city && p.state && (STATE_NAMES[p.state] || isNonUsState(p.state))) crumbs.push({ label: `${p.city}, ${stateName(p.state)}`, href: cityLandingPath(p.state, p.city) });
   if (p.parish && p.city && p.state && locationKind(p.parish) !== 'section') {
     crumbs.push({ label: cleanLocationName(p.parish), href: locationLandingPath(p.state, p.city, p.parish) });
   }
@@ -4456,16 +4485,19 @@ app.get('/priest/:id', async (req, res) => {
     <div class="profile-banner" aria-hidden="true"></div>
     <div class="profile-body">
       <header class="profile-head">
+        <div class="profile-head-main">
         <p class="eyebrow">Priest profile</p>
         <h1 class="profile-name">${esc(displayName(p))}</h1>
         <p class="profile-meta">${assignment(p)}</p>
         ${lifeStatusHtml(p)}
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
+        </div>
+        ${scoreBoxLg}
       </header>
       <section class="rating-summary band" aria-labelledby="rating-summary-heading">
         <h2 class="eyebrow" id="rating-summary-heading">Ratings</h2>
-        <div class="score-row">${scoreBoxLg}${barsHtml ? `<div class="bars">${barsHtml}</div>` : ''}</div>
+        ${barsHtml ? `<div class="score-row"><div class="bars">${barsHtml}</div></div>` : ''}
         ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
         ${distHtml}
         ${st && st.n ? '<p class="small">The overall score is the average of homily and likability. Pace of Mass measures speed only, not quality, and is not part of the overall score. <a href="/how">How ratings and rankings work</a></p>' : ''}
@@ -4505,16 +4537,16 @@ app.get('/priest/:id/review', async (req, res) => {
     return res.status(410).send(page('Gone', '<h1>Gone</h1><p>This page is no longer available.</p>', '', { noindex: true }));
   }
   if (INACTIVE_LIFE_SET.has(p.life_status) && p.life_status !== 'retired') {
-    return res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
-  <h1>Rate ${esc(p.name)}</h1>
+    return res.send(page(`Rate ${displayName(p)}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
+  <h1>Rate ${esc(displayName(p))}</h1>
   <p class="notice">New ratings are closed for this priest.</p>`, '', { canonical: `/priest/${p.id}/review`, noindex: true }));
   }
   // Opening the review form is the one place the review guard cookie
   // is planted. (A submission also plants it if it is somehow absent;
   // see the POST handler.)
   ensureSrcCookie(req, res);
-  res.send(page(`Rate ${p.name}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
-  <h1>Rate ${esc(p.name)}</h1>
+  res.send(page(`Rate ${displayName(p)}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
+  <h1>Rate ${esc(displayName(p))}</h1>
 ${reviewFormHtml(p)}`, reviewFormHead(), { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: metaDescription(`Write an anonymous review of ${p.name} on RateMyFather.`, ['Pace of Mass, homily, and likability.']) }));
 });
 
@@ -4532,7 +4564,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   // own values preserved and an error summary; status codes and
   // audit calls are exactly as before.
   const fail = (status, errors, title = 'Review not submitted') => res.status(status).send(page(title,
-    `<p><a href="/priest/${pid}">&larr; Back to the profile</a></p><h1>Rate ${esc(rows[0].name)}</h1>${reviewFormHtml({ id: pid, name: rows[0].name }, req.body, errors)}`,
+    `<p><a href="/priest/${pid}">&larr; Back to the profile</a></p><h1>Rate ${esc(displayName(rows[0]))}</h1>${reviewFormHtml({ id: pid, name: rows[0].name }, req.body, errors)}`,
     reviewFormHead(), { canonical: `/priest/${pid}/review`, noindex: true }));
   const pace = Number(req.body.pace), homily = Number(req.body.homily), likability = Number(req.body.likability);
   const body = (req.body.body || '').trim().slice(0, 2000);
@@ -4635,7 +4667,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const pewShare = `<section class="pew-share card--ruled">
     <h2>Bring your pew</h2>
     <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share his page with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
-    <p>${shareBtnHtml({ label: 'Share his page', path: `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: prow.name || '' })}</p>
+    <p>${shareBtnHtml({ label: 'Share his page', path: `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: displayName(prow) })}</p>
   </section>`;
   if (status === 'approved') {
     res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
@@ -4825,6 +4857,7 @@ function operatorLineHtml() {
 function statusLineHtml() {
   return `<p class="small">Last updated: December 8, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
+const ABUSE_REPORT_TEXT = "RateMyFather cannot investigate abuse, and a review is not a report. If anyone is in immediate danger, call 911. To report suspected abuse of a child, contact local law enforcement or your state's child protective services. The Childhelp National Child Abuse Hotline takes calls and texts at 1-800-422-4453. Each diocese also has a victim assistance coordinator, listed by the United States Conference of Catholic Bishops at https://www.usccb.org/offices/child-and-youth-protection/victim-assistance. A review that makes an allegation is held for moderation and is not a way to report it.";
 function abuseReportHtml(heading) {
   const title = heading
     ? '<h2>To report abuse</h2>'
@@ -5049,6 +5082,11 @@ function locationKind(name) {
   const parishNamed = /\b(church|parish|cathedral|basilica)\b/i.test(n);
   if (/\bmission cent(er|re)\b/i.test(n)) return 'order';
   if (/\b(friary|motherhouse)\b/i.test(n) && !parishNamed) return 'residence';
+  // R5-5: religious houses and archabbeys are residences, not
+  // parishes. Catholic Community / Parish Community parish names
+  // stay parishes.
+  if (/\b(house|archabbey)\b/i.test(n) && !parishNamed
+      && !/\b(roman catholic|catholic|parish) community\b/i.test(n)) return 'residence';
   if (/\binstitute\b/i.test(n)) return /correctional|corrections/i.test(n) ? 'chaplaincy' : 'education';
   if (/\bcommunity\b/i.test(n) && !parishNamed
       && !/\b(roman catholic|catholic|parish) community\b/i.test(n)) return 'order';
@@ -5065,9 +5103,21 @@ function locationKind(name) {
 function locationLandingPath(state, city, parish) {
   const kind = locationKind(parish);
   const base = kind === 'parish' ? 'parish' : 'location';
-  return `/${base}/${String(state || '').toLowerCase()}/${slugifyPlace(city)}/${slugifyPlace(cleanLocationName(parish))}`;
+  return `/${base}/${slugifyPlace(state)}/${slugifyPlace(city)}/${slugifyPlace(cleanLocationName(parish))}`;
 }
-function cityLandingPath(state, city) { return `/place/${String(state || '').toLowerCase()}/${slugifyPlace(city)}`; }
+function cityLandingPath(state, city) { return `/place/${slugifyPlace(state)}/${slugifyPlace(city)}`; }
+// Resolve a URL state segment to the stored value: US codes, the
+// outside-US group, and legacy aliases (d.c. for DC, it for Italy).
+function resolveStateSegment(seg) {
+  const raw = String(seg || '').toLowerCase();
+  if (raw === OUTSIDE_US) return OUTSIDE_US;
+  if (raw === 'd.c.' || raw === 'dc') return 'DC';
+  if (raw === 'it') return 'Italy';
+  const upper = raw.toUpperCase();
+  if (STATE_NAMES[upper]) return upper;
+  const hit = NON_US_STATES.find((v) => slugifyPlace(v) === raw);
+  return hit || null;
+}
 const OFFICIAL_DIOCESE_NAMES = {
   ATL: 'Archdiocese of Atlanta', BAL: 'Archdiocese of Baltimore', BO: 'Archdiocese of Boston',
   CHI: 'Archdiocese of Chicago', CIN: 'Archdiocese of Cincinnati', DEN: 'Archdiocese of Denver',
@@ -5101,7 +5151,10 @@ function dioceseCodeForSlug(slug) {
   return null;
 }
 function dioceseLandingPath(code) { return `/diocese/${dioceseSlug(code)}`; }
-function stateLandingPath(state) { return `/state/${String(state || '').toLowerCase()}`; }
+function stateLandingPath(state) {
+  if (isNonUsState(state)) return '/state/outside-us';
+  return `/state/${slugifyPlace(state)}`;
+}
 function parishLandingPath(state, city, parish) { return locationLandingPath(state, city, parish); }
 // Whether one parish entity carries a live stored schedule, under
 // exactly the content gate's definition (PARISH_LIVE_SCHEDULE_SQL:
@@ -5384,7 +5437,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
      ORDER BY p.name LIMIT 5000`, [state, letter])).rows;
   const crumbs = [{ label: 'Home', href: '/' }, { label: stateName(state), href: stateLandingPath(state) }, { label: `Priests: ${letter}` }];
-  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(r.name)}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}</li>`).join('');
+  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}</li>`).join('');
   res.send(page(`Priests in ${stateName(state)}: ${letter}`, `
     ${breadcrumbsHtml(crumbs)}
     <div class="section-head"><p class="eyebrow">State directory</p><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
@@ -5394,12 +5447,15 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     description: metaDescription(`Catholic priests in ${stateName(state)} whose surnames begin with ${letter}, on RateMyFather.`, ['Ratings and reviews from the pews where they exist.']) }));
 });
 app.get('/place/:state/:city', async (req, res) => {
-  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
+  const state = resolveStateSegment(req.params.state);
+  if (!state || state === OUTSIDE_US) {
+    return res.status(404).send(page('Not found', '<h1>Place not found</h1><p>We do not have a landing page for that place. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
   const slug = slugifyPlace(req.params.city);
   const cityRows = (await pool.query(
     `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
   const match = cityRows.filter((r) => slugifyPlace(r.city) === slug || oldSlugifyPlace(r.city) === slug).sort((a, b) => b.n - a.n)[0];
-  if (match && slug !== slugifyPlace(match.city)) return res.redirect(301, cityLandingPath(state, match.city));
+  if (match && (slug !== slugifyPlace(match.city) || String(req.params.state).toLowerCase() !== slugifyPlace(state))) return res.redirect(301, cityLandingPath(state, match.city));
   if (!match) {
     return res.status(404).send(page('Not found', '<h1>Place not found</h1><p>We do not have a landing page for that place. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
@@ -5504,7 +5560,7 @@ app.get('/place/:state/:city', async (req, res) => {
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Catholic priests in ${city}, ${state}`,
       numberOfItems: Math.min(list.length, 100),
-      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: nameParts(r).plain, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
   res.send(page(`Priests in ${city}, ${state}`, `
@@ -5597,7 +5653,7 @@ app.get('/diocese/:code', async (req, res) => {
     {
       '@context': 'https://schema.org', '@type': 'ItemList', name: `Priests of the ${kindLabel}`,
       numberOfItems: Math.min(list.length, 100),
-      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: r.name, url: `${SITE_URL}/priest/${r.id}` })),
+      itemListElement: list.slice(0, 100).map((r, i) => ({ '@type': 'ListItem', position: i + 1, name: nameParts(r).plain, url: `${SITE_URL}/priest/${r.id}` })),
     },
   ];
   res.send(page(`${kindLabel} priests`, `
@@ -5622,13 +5678,37 @@ app.get('/diocese/:code', async (req, res) => {
   }));
 });
 app.get('/state/:state', async (req, res) => {
-  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
-  const count = /^[A-Z]{2}$/.test(state)
-    ? (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n
-    : 0;
-  if (!STATE_NAMES[state]) {
+  const rawSeg = String(req.params.state || '').toLowerCase();
+  const resolved = resolveStateSegment(rawSeg);
+  // R5-1: legacy junk segments redirect to the one outside-US page;
+  // d.c. merges into DC. /state/canada used to serve California.
+  if (resolved && isNonUsState(resolved)) return res.redirect(301, '/state/outside-us');
+  if (resolved === OUTSIDE_US) {
+    const rows = (await pool.query(
+      `SELECT id, name, parish, city, state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state = ANY($1) ORDER BY state, city, name`, [NON_US_STATES])).rows;
+    const groups = new Map();
+    for (const r of rows) {
+      const k = [r.state, r.city].filter(Boolean).join(', ');
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(r);
+    }
+    const listHtml = [...groups.entries()].map(([place, rs]) =>
+      `<section class="home-section"><div class="section-head"><h2>${esc(place)}</h2></div><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}</li>`).join('')}</ul></section>`).join('');
+    return res.send(page('Priests outside the United States', `
+    ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: 'Outside the United States' }])}
+    <div class="section-head"><p class="eyebrow">Directory listings</p><h1>Catholic priests outside the United States</h1>
+    <p class="lede">${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed outside the United States in the directory. A listing is the 2017 directory record unless it is marked verified current on the profile.</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=outside-us&amp;assign=all">Browse these priests</a></p></div>
+    ${listHtml}
+  `, '', { canonical: '/state/outside-us', noindex: true,
+      description: 'Catholic priest listings outside the United States on RateMyFather.' }));
+  }
+  const state = resolved;
+  if (!state || !STATE_NAMES[state]) {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have a landing page for that state. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
+  if (rawSeg !== state.toLowerCase()) return res.redirect(301, stateLandingPath(state));
+  const count = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1`, [state])).rows[0].n;
   const name = stateName(state);
   const means = await globalMeans();
   const stats = (await pool.query(
@@ -5681,7 +5761,17 @@ app.get('/state/:state', async (req, res) => {
   }));
 });
 async function locationPage(req, res) {
-  const state = String(req.params.state || '').toUpperCase().slice(0, 2);
+  // R5-1: the House of Post-Graduate Studies was filed in Rome,
+  // Nebraska; it is in Rome, Italy.
+  if (String(req.params.state).toLowerCase() === 'ne'
+      && String(req.params.city).toLowerCase() === 'rome'
+      && String(req.params.parish).toLowerCase() === 'house-of-post-graduate-studies') {
+    return res.redirect(301, '/location/italy/rome/house-of-post-graduate-studies');
+  }
+  const state = resolveStateSegment(req.params.state);
+  if (!state || state === OUTSIDE_US) {
+    return res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a page for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
+  }
   const citySlug = String(req.params.city || '').toLowerCase();
   const parishSlug = String(req.params.parish || '').toLowerCase();
   const notFound = () => res.status(404).send(page('Not found', '<h1>Parish not found</h1><p>We do not have a page for that parish. <a href="/browse">Browse the directory</a> instead.</p>'));
@@ -5742,7 +5832,7 @@ async function locationPage(req, res) {
   const unverifiedRowsHtml = priests.filter((q) => !isVerifiedCurrent(q)).map(rowHtml).join('');
   const parishCrumbs = [
     { label: 'Home', href: '/' },
-    { label: stateName(state), href: stateLandingPath(state) },
+    { label: isNonUsState(state) ? 'Outside the United States' : stateName(state), href: stateLandingPath(state) },
     { label: `${city}, ${stateName(state)}`, href: cityLandingPath(state, city) },
     { label: displayParish },
   ];
@@ -5950,12 +6040,16 @@ app.get('/about', async (req, res) => {
   let statsTable = '';
   try {
     const checkedSql = `(verification_status IS NOT NULL AND verification_status <> '')`;
+    // R5-4: one canonical verified-current predicate, identical to
+    // isVerifiedCurrent() and the Browse "Verified current" filter,
+    // so About and Browse can never print different counts.
+    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare') AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS bucket_verified_current,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day') AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day') AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
+      COUNT(*) FILTER (WHERE ${vcSql})::int AS bucket_verified_current,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT ${vcSql} AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT ${vcSql} AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
@@ -5966,7 +6060,7 @@ app.get('/about', async (req, res) => {
     const buckets = aboutBucketRows(r);
     const checked = buckets[0].count + buckets[1].count + buckets[2].count;
     const fmt = (n) => n.toLocaleString();
-    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed under other listings outside the 56 state, district and territory pages.</p>`;
+    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} priest records from the 2017 Official Catholic Directory. The browse directory lists ${fmt(r.browse)} of them: the records the directory review has not found to have retired, moved away, left ministry, or died. A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
       + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
@@ -6449,7 +6543,7 @@ async function bishopOfficePhrases(bishops) {
       counts[p.diocese_code] = r.rows[0]?.n || 0;
     }
   }
-  return bishops.map((p) => ({ name: p.name, office: bishopOfficeText(p, counts[p.diocese_code]), verified: p.verification_status === 'verified', p }));
+  return bishops.map((p) => ({ name: nameParts(p).plain, office: bishopOfficeText(p, counts[p.diocese_code]), verified: p.verification_status === 'verified', p }));
 }
 // The answer for one or more bishops reached by direct name: office
 // and diocese stated, verified listing noted where the record is
@@ -6517,7 +6611,7 @@ function tieSentence(rows, valueOf, label) {
   if (topVal == null) return '';
   const tied = rows.filter((r) => valueOf(r) === topVal);
   if (tied.length < 2) return '';
-  const names = tied.map((r) => `${r.p.name} (${r.st.n} review${r.st.n === 1 ? '' : 's'})`);
+  const names = tied.map((r) => `${displayName(r.p)} (${r.st.n} review${r.st.n === 1 ? '' : 's'})`);
   const list = names.length === 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
   return ` This is a tie at the top: ${list} all average ${topVal} out of 5 for ${label}.`;
 }
@@ -6568,6 +6662,12 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   // build a query with thousands of ILIKE conditions.
   const msg = String(req.body.message || '').trim().slice(0, 500);
   const lower = msg.toLowerCase();
+  // R5-7: abuse/misconduct questions get reporting guidance, never
+  // a list, a name, or a place parse. The site holds no such
+  // information and publishes no allegations.
+  if (/\b(abuse|abused|abusive|accused|accusation|allegation|alleged|misconduct|molest|molested|credibly accused|victim assistance|child protective)\b/.test(lower) || /\breport(ing)?\b[^.]*\b(abuse|priest)\b/.test(lower)) {
+    return res.json({ text: `I cannot identify or list priests accused of abuse or misconduct, and this site holds no such information and publishes no allegations. ${ABUSE_REPORT_TEXT}`, cards: [] });
+  }
   const filterMap = [['quick', 'quick'], ['quick mass', 'quick'], ['great homily', 'homily'], ['homily', 'homily'], ['homilies', 'homily'], ['lovable', 'lovable'], ['likable', 'lovable'], ['likeable', 'lovable']];
   let filter = null;
   for (const [phrase, f] of filterMap) if (lower.includes(phrase)) { filter = f; break; }
@@ -6624,17 +6724,17 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       // toCards is defined further down the handler, so build the
       // card shape inline here (same fields, unrated).
       const bishopCard = (p) => ({
-        id: p.id, url: `/priest/${p.id}`, name: p.name,
+        id: p.id, url: `/priest/${p.id}`, name: displayName(p),
         assignment: assignmentText(p),
         verified: false, userAdded: !!p.user_added,
         reviewCount: 0, averages: null, ratedText: 'Not yet rated',
       });
       if (rows.length === 1) {
         const p = rows[0];
-        return res.json({ text: `The directory's verified bishop listings name ${p.name} as the ${titleWord} of ${hit.name}. His profile is below.`, cards: [bishopCard(p)] });
+        return res.json({ text: `The directory's verified bishop listings name ${nameParts(p).plain} as the ${titleWord} of ${hit.name}. His profile is below.`, cards: [bishopCard(p)] });
       }
       if (rows.length > 1) {
-        return res.json({ text: `The directory holds ${rows.length} bishop listings under ${dioceseChatLabel(hit)}: ${rows.map((p) => p.name).join('; ')}. The listings do not distinguish the diocesan bishop from auxiliary bishops, so I cannot honestly name one of them as the ${titleWord} from this data alone. Their profiles are below.`, cards: rows.map(bishopCard) });
+        return res.json({ text: `The directory holds ${rows.length} bishop listings under ${dioceseChatLabel(hit)}: ${rows.map((p) => displayName(p)).join('; ')}. The listings do not distinguish the diocesan bishop from auxiliary bishops, so I cannot honestly name one of them as the ${titleWord} from this data alone. Their profiles are below.`, cards: rows.map(bishopCard) });
       }
       return res.json({ text: `The directory does not currently list a bishop for ${dioceseChatLabel(hit)} — the see may be vacant, or its bishop is not yet recorded here. No listing is not proof the see is vacant.`, cards: [] });
     }
@@ -6644,7 +6744,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   }
 
   const toCards = (list) => list.map(({ p, st }) => ({
-    id: p.id, url: `/priest/${p.id}`, name: p.name,
+    id: p.id, url: `/priest/${p.id}`, name: displayName(p),
     assignment: assignmentText(p),
     verified: !p.user_added && isVerifiedCurrent(p),
     userAdded: !!p.user_added,
@@ -6679,7 +6779,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
     const top = d.rated[0];
     const topAvg = col ? fmtAvg(top.st[col]) : fmtAvg(overallAvg(top.st));
     if (countOnly) {
-      text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${top.p.name} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
+      text = `${d.total} priest${d.total === 1 ? ' is' : 's are'} listed in ${label} in the directory, and ${d.ratedCount} of them ha${d.ratedCount === 1 ? 's' : 've'} approved reviews. The highest rated is ${displayName(top.p)} (${topAvg} out of 5 from ${top.st.n} review${top.st.n === 1 ? '' : 's'}).`;
     } else if (filter) {
       text = `Top priests for ${FILTER_LABELS[filter]} in ${label} (approved reviews only, with review counts). Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts:`;
       text += tieSentence(d.rated, (r) => fmtAvg(r.st[col]), tieLabelFor(col));
@@ -6711,8 +6811,8 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
     }
     const top = rows[0];
     const scope = label ? ` in ${label}` : ' in the directory';
-    let text = `${top.p.name} has the most approved reviews${scope}: ${top.st.n} review${top.st.n === 1 ? '' : 's'} (${reviewVolumeLabel(top.st.n)}), averaging ${fmtAvg(overallAvg(top.st))} out of 5 overall.`;
-    if (rows[1] && rows[1].st.n === top.st.n) text += ` ${rows[1].p.name} is tied at ${top.st.n} review${top.st.n === 1 ? '' : 's'}.`;
+    let text = `${displayName(top.p)} has the most approved reviews${scope}: ${top.st.n} review${top.st.n === 1 ? '' : 's'} (${reviewVolumeLabel(top.st.n)}), averaging ${fmtAvg(overallAvg(top.st))} out of 5 overall.`;
+    if (rows[1] && rows[1].st.n === top.st.n) text += ` ${displayName(rows[1].p)} is tied at ${top.st.n} review${top.st.n === 1 ? '' : 's'}.`;
     text += ` With at most ${top.st.n} approved review${top.st.n === 1 ? '' : 's'} per priest${label ? ' here' : ' in the directory'}, every priest's feedback is still a small sample.`;
     return { text, cards: toCards(rows) };
   }
@@ -6940,13 +7040,13 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
           if (extra.length) {
             const stats = await statsFor(extra.map((p) => p.id));
             ans.cards = ans.cards.concat(toCards(extra.map((p) => ({ p, st: stats[p.id] }))));
-            ans.text += ` Also listed with that exact ZIP: ${extra.map((p) => `${p.name} (${p.city}, ${p.state})`).join('; ')}.`;
+            ans.text += ` Also listed with that exact ZIP: ${extra.map((p) => `${displayName(p)} (${p.city}, ${p.state})`).join('; ')}.`;
           }
           return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. ${ans.text}`, cards: ans.cards });
         }
         if (exact.length) {
           const stats = await statsFor(exact.map((p) => p.id));
-          return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. No priests are listed in ${area.city} itself, but ${exact.length} ${exact.length === 1 ? 'priest is' : 'priests are'} listed with that exact ZIP: ${exact.map((p) => `${p.name} (${p.city}, ${p.state})`).join('; ')}.`, cards: toCards(exact.map((p) => ({ p, st: stats[p.id] }))) });
+          return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area. No priests are listed in ${area.city} itself, but ${exact.length} ${exact.length === 1 ? 'priest is' : 'priests are'} listed with that exact ZIP: ${exact.map((p) => `${displayName(p)} (${p.city}, ${p.state})`).join('; ')}.`, cards: toCards(exact.map((p) => ({ p, st: stats[p.id] }))) });
         }
         return res.json({ text: `ZIP ${zipHit} is in the ${area.city}, ${area.state} area, but no priests are listed there in the directory.`, cards: [] });
       }
@@ -7053,9 +7153,9 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
           if (rows.length === 1) {
             const verifiedCurrent = isVerifiedCurrent(first);
             const historical = first.life_status && first.life_status !== 'active';
-            if (verifiedCurrent) text = `${first.name} currently serves ${atParishPlace(first)}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
-            else if (historical) text = `${first.name} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
-            else text = `${first.name} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
+            if (verifiedCurrent) text = `${displayName(first)} currently serves ${atParishPlace(first)}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
+            else if (historical) text = `${displayName(first)} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
+            else text = `${displayName(first)} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
           } else {
             text = `${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : dioceseHit ? ` in ${dioceseChatLabel(dioceseHit)}` : ''} in the directory. Current and historical listings are labelled on the cards; ratings are averages of approved reviews.`;
           }
@@ -7184,8 +7284,8 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       const sideB = await findSide(cmpParts[1]);
       if (sideA || sideB) {
         const desc = (s) => (s.st && s.st.n)
-          ? `${s.p.name}: overall ${fmtAvg(overallAvg(s.st))} out of 5 from ${s.st.n} approved review${s.st.n === 1 ? '' : 's'} (pace of Mass ${fmtAvg(s.st.pace)}, homily ${fmtAvg(s.st.homily)}, likability ${fmtAvg(s.st.likability)})`
-          : `${s.p.name}: listed in the directory, with no approved reviews yet, so there is no rating to compare`;
+          ? `${displayName(s.p)}: overall ${fmtAvg(overallAvg(s.st))} out of 5 from ${s.st.n} approved review${s.st.n === 1 ? '' : 's'} (pace of Mass ${fmtAvg(s.st.pace)}, homily ${fmtAvg(s.st.homily)}, likability ${fmtAvg(s.st.likability)})`
+          : `${displayName(s.p)}: listed in the directory, with no approved reviews yet, so there is no rating to compare`;
         const found = [sideA, sideB].filter(Boolean);
         const text = found.length === 1
           ? `I could find only one of those two in the directory. ${desc(found[0])}. Averages are approved-review averages with their counts; more reviews mean a stronger basis for comparison.`
@@ -7282,18 +7382,18 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         // the priest rankings, not a parish assignment.
         if (first.life_status === 'bishop') {
           return res.json({
-            text: `${first.name} is listed in the directory as a bishop, not as a parish priest: ${assignmentText(first)}. Bishop listings are kept for reference and sit outside the priest rankings and browse lists, so he does not appear in answers about priests serving a parish.`,
+            text: `${displayName(first)} is listed in the directory as a bishop, not as a parish priest: ${assignmentText(first)}. Bishop listings are kept for reference and sit outside the priest rankings and browse lists, so he does not appear in answers about priests serving a parish.`,
             cards: toCards(priests),
           });
         }
         return res.json({
           text: bishopDisclosureText
             ? `${markerParish
-              ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
-              : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`} ${bishopDisclosureText}`
+              ? `${displayName(first)} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              : `${displayName(first)} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`} ${bishopDisclosureText}`
             : (markerParish
-              ? `${first.name} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
-              : `${first.name} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`),
+              ? `${displayName(first)} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              : `${displayName(first)} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`),
           cards: bishopDisclosureCards.length ? toCards(priests).concat(bishopDisclosureCards) : toCards(priests),
         });
       }
@@ -7303,7 +7403,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       if (!priests.length) {
         const nameSugg = await chatNameSuggestion(terms).catch(() => null);
         if (nameSugg) {
-          return res.json({ text: `I could not find a matching priest in the directory. Did you mean ${nameSugg.name}? Ask again with that name and I will look him up.`, cards: [] });
+          return res.json({ text: `I could not find a matching priest in the directory. Did you mean ${displayName(nameSugg)}? Ask again with that name and I will look him up.`, cards: [] });
         }
       }
     }
@@ -7345,7 +7445,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
     : priests.length > 1
       ? `I found ${priests.length} priests matching that name in the directory, so there is more than one match. The cards show them; add a city or a parish to narrow it down. First match: ${first.name}: ${assignmentText(priests[0].p)}.`
       : (first.reviewCount === 0
-        ? `${first.name} is listed but has no reviews yet: Not yet rated.`
+        ? `${displayName(first)} is listed but has no reviews yet: Not yet rated.`
         : `${first.name}: ${assignmentText(priests[0].p)}. Approved-review averages with counts are shown on the card.`);
   // A bishop sharing the asked name is disclosed alongside the
   // priest matches (round two, Dec 6, 2026): the visitor asked

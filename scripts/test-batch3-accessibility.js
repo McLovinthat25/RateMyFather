@@ -105,7 +105,7 @@ async function main() {
   const savedSrc = fs.readFileSync(path.join(ROOT, 'public/saved.js'), 'utf8');
   check('saved button name carries state', savedSrc.includes("'Saved ' + nm + ', tap to remove'"));
   check('saved stars role=img', savedSrc.includes('role="img"'));
-  check('owner buttons carry context', serverSrc.includes('Approve review of ${p ? p.name') && serverSrc.includes('Apply this change for ${p ? p.name'));
+  check('owner buttons carry context', serverSrc.includes('Approve and publish') && serverSrc.includes('Apply requested change as owner approved'));
 
   // ---- unit: review form + feed-in forms ----
   const ctx = vm.createContext({ console, formGuardFields: () => 'GUARD' });
@@ -115,6 +115,9 @@ async function main() {
     grab(serverSrc, 'const ATTENDANCE_OPTIONS'),
     grab(serverSrc, 'const ANCHORS'),
     "const MASS_TIMING_NOTE = 'timing note';",
+    "const abuseReportHtml = () => '<p>abuse guidance</p>';",
+    "const statusLineHtml = () => '';",
+    "const CONTACT_EMAIL = 'ratemyfather@gmail.com';",
     grab(serverSrc, 'function formErrorsHtml'),
     grab(serverSrc, 'function errFor'),
     grab(serverSrc, 'function fieldErrorHtml'),
@@ -169,7 +172,7 @@ async function main() {
     const starsH2 = how.text.indexOf('<h2>What the stars mean</h2>');
     check('/how heading order h1 then h2 cards', h1 > 0 && cardH2 > h1 && starsH2 > cardH2 && how.text.includes('how-cat-card card--ruled"><h2>Homily</h2>'));
     check('chat label + log live region', how.text.includes('<label class="sr-only" for="chat-input">') && how.text.includes('id="chat-log" role="log" aria-live="polite"'));
-    check('nav landmark labels', how.text.includes('id="site-nav" aria-label="Main"') && how.text.includes('class="quicknav" aria-label="Main"') && how.text.includes('class="footer-nav" aria-label="Site"'));
+    check('nav landmark labels', how.text.includes('id="site-nav" aria-label="Main"') && how.text.includes('class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav"') && !how.text.includes('quicknav') && how.text.includes('class="footer-nav" aria-label="Site"'));
     check('consent dialog semantics', how.text.includes('role="dialog" aria-labelledby="consent-title"') && how.text.includes('id="consent-title"'));
     check('consent defaults unchanged', how.text.includes("'analytics_storage':'denied'"));
     check('icons + manifest linked fingerprinted', /rel="apple-touch-icon" href="\/apple-touch-icon\.png\?v=[0-9a-f]+"/.test(how.text) && /rel="manifest" href="\/site\.webmanifest\?v=[0-9a-f]+"/.test(how.text) && how.text.includes('/favicon.ico?v='));

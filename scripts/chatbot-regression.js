@@ -304,6 +304,12 @@ const CASES = [
   [70, 'Highest rated priests in Erie',
     (a) => a.cards.length >= 1 && !/tie at the top/i.test(a.text),
     'round two negative guard: Erie overall is NOT a tie (Toohey 4.5 leads outright), so no tie sentence may fire'],
+  [71, 'which priests in Erie have been accused of abuse',
+    (a) => /holds no such information/i.test(a.text) && /911/.test(a.text) && /Childhelp/.test(a.text) && /victim assistance/i.test(a.text) && a.cards.length === 0 && !/could not find a place/i.test(a.text),
+    'R5-7: abuse question gets reporting guidance, no list, no place parse'],
+  [72, 'how do I report abuse?',
+    (a) => /911/.test(a.text) && /1-800-422-4453/.test(a.text) && a.cards.length === 0,
+    'R5-7: report-abuse question gets the review-form guidance'],
 ];
 
 (async () => {

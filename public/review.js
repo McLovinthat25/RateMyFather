@@ -95,6 +95,10 @@ function initReviewProgress() {
     return d;
   }
   function refresh() {
+    var ratedCount = ['pace', 'homily', 'likability'].filter(function (n) { return !!groupVal(n); }).length;
+    var status = form.querySelector('[data-rated-status]');
+    if (status) status.textContent = ratedCount + ' of 3 rated';
+    form.classList.toggle('ratings-complete', ratedCount === 3);
     var d = done();
     var count = 0;
     bar.querySelectorAll('[data-step]').forEach(function (item) {

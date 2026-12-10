@@ -75,7 +75,7 @@ function findNum(html, re, label, failures) {
   const failures = [];
 
   const [rev] = await sql.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
-  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND verification_status IS NOT NULL AND verification_status <> '' AND vf_assignment_current`);
+  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND life_status='active' AND verification_status='verified' AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day'`);
   const [erie] = await sql.query(`
     SELECT COUNT(*)::int AS n FROM parishes par
     WHERE par.status='active' AND par.diocese_code='E'
@@ -110,6 +110,10 @@ function findNum(html, re, label, failures) {
   const bucketSum = bucketRows.filter((b) => b.key !== 'total').reduce((a, b) => a + b.count, 0);
   if (bucketRows.length !== 6 || !bucketTotal) failures.push(`about buckets: expected 5 bucket rows + total, found ${bucketRows.length} row(s)`);
   else if (bucketSum !== bucketTotal.count) failures.push(`about buckets: rows sum ${bucketSum} != total ${bucketTotal.count}`);
+
+  const browse = await getText(base + '/browse');
+  const browseVc = findNum(browse, /of ([\d,]+) priests/, 'browse verified current', failures);
+  if (browseVc !== null && aboutVc !== null && browseVc !== aboutVc) failures.push(`R5-4 browse verified ${browseVc} != about verified ${aboutVc}`);
 
   const mod = await getText(base + '/moderation');
   const modPub = findNum(mod, /Reviews published: ([\d,]+)/, 'moderation published', failures);

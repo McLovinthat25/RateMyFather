@@ -37,7 +37,7 @@
       var saved = isSaved(id);
       b.setAttribute('aria-pressed', saved ? 'true' : 'false');
       b.classList.toggle('is-saved', saved);
-      b.textContent = saved ? '★ Saved' : '☆ ' + (b.dataset.label || 'Save');
+      b.innerHTML = '<span class="save-icon" aria-hidden="true">' + (saved ? '★' : '☆') + '</span><span class="save-label">' + esc(saved ? 'Saved' : (b.dataset.label || 'Save')) + '</span>';
       // Accessible name carries priest and state, and contains the
       // visible label in both states (P3-6).
       var nm = b.dataset.priestName || '';
@@ -52,7 +52,7 @@
     // matching the server-side composite.
     var avg = n ? (Number(p.homily) + Number(p.likability)) / 2 : null;
     var scoreBox = avg == null
-      ? '<span class="score-box unrated">Not yet rated</span>'
+      ? ''
       : '<span class="score-box"><span class="num">' + avg.toFixed(1) + '</span><span class="lbl">out of 5</span></span>';
     var stars = '';
     if (avg != null) {
@@ -75,7 +75,7 @@
       '<span class="scores">Pace ' + fmt(p.pace) + ' &middot; Homily ' + fmt(p.homily) + ' &middot; Likability ' + fmt(p.likability) +
       ' <span class="count">(' + n + ' review' + (n === 1 ? '' : 's') + ')</span></span>' +
       (n === 1 ? '<span class="caveat">Based on a single review.</span>' : '');
-    return '<div class="card card--ruled card-lift priest-card">' +
+    return '<div class="card card--ruled card-lift priest-card' + (avg == null ? ' priest-card--unrated' : '') + '">' +
       '<a class="priest-link" href="/priest/' + p.id + '">' + scoreBox +
       '<span class="priest-main"><span class="priest-name">' + esc(p.name) + '</span>' +
       '<span class="assign">' + (assignText || 'Listing details not available') + '</span>' +
@@ -83,7 +83,8 @@
       (!p.user_added && p.verified ? '<span class="badge badge-verified">Assignment verified</span>' : '') +
       (p.hasNewReviews ? '<span class="badge">New review' + (p.newReviewCount === 1 ? '' : 's') + ' since you last looked</span>' : '') + scores +
       '</span><span class="chevron" aria-hidden="true">&rsaquo;</span></a>' +
-      '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Saved ' + esc(p.name) + ', tap to remove">★ Saved</button>' +
+      (avg == null ? '<a class="be-first" href="/priest/' + p.id + '/review">Be the first to rate</a>' : '') +
+      '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Saved ' + esc(p.name) + ', tap to remove"><span class="save-icon" aria-hidden="true">★</span><span class="save-label">Saved</span></button>' +
       '</div>';
   }
 
