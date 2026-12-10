@@ -786,7 +786,8 @@ function vfSourceDate(p) {
 }
 function hasFreshEvidence(p) {
   const d = vfSourceDate(p);
-  return !!d && d.getTime() >= Date.now() - 365.25 * 24 * 3600 * 1000;
+  const now = Date.now();
+  return !!d && d.getTime() >= now - 365.25 * 24 * 3600 * 1000 && d.getTime() <= now + 24 * 3600 * 1000;
 }
 function isVerifiedCurrent(p) {
   return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p)) && p.vf_assignment_current === true && hasFreshEvidence(p);
@@ -797,10 +798,10 @@ function staleAssignmentBadge(p) {
   if (!p || p.user_added || isVerifiedCurrent(p)) return '';
   if (p.life_status !== 'active' || p.verification_status !== 'verified' || p.vf_assignment_current !== true) return '';
   const d = vfSourceDate(p);
-  if (d) return `<span class="badge badge-historical">Assignment confirmed as of ${esc(fmtVerifiedDate(d))}</span>`;
+  if (d && d.getTime() <= Date.now() + 24 * 3600 * 1000) return `<span class="badge badge-historical">Assignment confirmed as of ${esc(fmtVerifiedDate(d))}</span>`;
   return '<span class="badge badge-historical">Assignment checked, source undated</span>';
 }
-const FRESH_VF_SQL = (alias) => `(${alias}vf_assignment_current AND ${alias}vf_source_date IS NOT NULL AND ${alias}vf_source_date >= CURRENT_DATE - INTERVAL '12 months')`;
+const FRESH_VF_SQL = (alias) => `(${alias}vf_assignment_current AND ${alias}vf_source_date IS NOT NULL AND ${alias}vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${alias}vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
 // such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
@@ -4918,12 +4919,12 @@ async function contentGateSets() {
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`).then((r) => r.rows),
-      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
+      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
       pool.query(`SELECT par.state, par.city, COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`).then((r) => r.rows),
-      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
+      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
     ]);
     const dioVcMap = new Map(dioVc.map((r) => [r.code, r.vc]));
     for (const r of dioPar) {
@@ -4967,7 +4968,7 @@ async function parishLinkMap(whereSql, params) {
   try {
     const rows = (await pool.query(
       `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
-              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status = 'approved'
        WHERE p.status = 'approved' AND ${ACTIVE_WHERE_P} AND (p.parish, p.city, p.state) IN (SELECT par.name, par.city, par.state FROM parishes par WHERE par.status = 'active' AND ${whereSql})
@@ -5125,7 +5126,7 @@ async function parishPageInfo(parish, city, state) {
   if (!parish || !city || !state) return null;
   const r = (await pool.query(
     `SELECT COUNT(DISTINCT p.id)::int AS n,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
@@ -5303,7 +5304,7 @@ function scheduleBlockHtml(sched, ent) {
   </section>`;
 }
 const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
-const INDEXABLE_PROFILE_SQL = `((p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months') OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
+const INDEXABLE_PROFILE_SQL = `((p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day') OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
 async function landingPaths() {
   const cities = (await pool.query(
     `SELECT p.state, p.city, MAX(${PROFILE_LASTMOD_SQL}) AS lastmod FROM priests p
@@ -5323,13 +5324,13 @@ async function landingPaths() {
   const states = Object.keys(STATE_NAMES).map((state) => ({ state, lastmod: stateMap.get(state) || null }));
   const parishGroups = (await pool.query(
     `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated,
             MAX(${PROFILE_LASTMOD_SQL}) AS lastmod
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
      GROUP BY p.parish, p.city, p.state
-     HAVING COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
+     HAVING COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day') >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
   const seenLoc = new Set();
   const parishes = [];
   for (const g of parishGroups) {
@@ -5421,7 +5422,7 @@ app.get('/place/:state/:city', async (req, res) => {
   const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
@@ -5432,7 +5433,7 @@ app.get('/place/:state/:city', async (req, res) => {
       try {
         return (await pool.query(
           `SELECT p.parish, COUNT(DISTINCT p.id)::int AS n,
-              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS vc,
+              COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS vc,
               COUNT(DISTINCT r.priest_id)::int AS rated
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
        WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 AND p.parish IS NOT NULL AND p.parish <> ''
@@ -5547,7 +5548,7 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
@@ -5632,7 +5633,7 @@ app.get('/state/:state', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current AND p.vf_source_date IS NOT NULL AND p.vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND p.vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -5952,9 +5953,9 @@ app.get('/about', async (req, res) => {
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months')::int AS bucket_verified_current,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months') AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months') AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')::int AS bucket_verified_current,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day') AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
+      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT (COALESCE(vf_assignment_current, false) AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day') AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
       COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
