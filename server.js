@@ -6319,7 +6319,7 @@ app.get('/about', async (req, res) => {
     // R5-4: one canonical verified-current predicate, identical to
     // isVerifiedCurrent() and the Browse "Verified current" filter,
     // so About and Browse can never print different counts.
-    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND (assignment_location_type IS NOT NULL OR ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare')) AND ${verifiedCurrentSqlFor('')})`;
+    const vcSql = verifiedCurrentSqlFor('');
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,

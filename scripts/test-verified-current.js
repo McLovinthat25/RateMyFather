@@ -25,6 +25,7 @@ const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const stats = fs.readFileSync(path.join(__dirname, 'stats-consistency.js'), 'utf8');
 check('no inline vf_source_date freshness copies', !/vf_source_date[^`\n]*CURRENT_DATE/.test(server) && !/vf_source_date/.test(stats));
 check('shared predicate used', (server.match(/verifiedCurrentSql/g) || []).length >= 5 && stats.includes('verifiedCurrentSqlFor'));
+check('About is bare shared predicate', server.includes("const vcSql = verifiedCurrentSqlFor('');"));
 check('chat no LIMIT 1000 pre-filter', !server.includes('ORDER BY p.name LIMIT 1000'));
 check('SQL no future grace', !V.verifiedCurrentSqlFor('p').includes("INTERVAL '1 day'"));
 check('About wording not source-dated-only', !server.includes('by a source dated within the last 12 months'));
