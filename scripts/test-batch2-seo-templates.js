@@ -143,10 +143,16 @@ async function main() {
     isVerifiedCurrent: (p) => !!p._vc,
   });
   const D = dioCtx.out.dioceseFactHtml;
-  check('verified-current diocese is serving', D({ diocese_code: 'E', _vc: true }).includes('Serving diocese'));
-  check('unverified diocese is directory 2017', D({ diocese_code: 'E' }).includes('Directory diocese')
-    && D({ diocese_code: 'E' }).includes('2017 listing') && !D({ diocese_code: 'E' }).includes('Serving'));
-  check('eparchy directory wording', D({ diocese_code: 'PSC' }).includes('Directory jurisdiction'));
+  // Current stricter honesty (Dec 11): "Serving diocese" only where
+  // verified-current evidence names the diocese; the stored code is
+  // always the 2017 directory filing, never a current claim alone.
+  const erieFact = [{ status: 'current', fact_type: 'assignment_current', source_name: 'Diocese of Erie', claim: '' }];
+  check('verified-current diocese is serving', D({ diocese_code: 'E', _vc: true }, erieFact).includes('Serving diocese')
+    && D({ diocese_code: 'E', _vc: true }, erieFact).includes('2017 directory diocese'));
+  check('verified without diocese evidence claims no serving diocese', !D({ diocese_code: 'E', _vc: true }).includes('Serving diocese'));
+  check('unverified diocese is directory 2017', D({ diocese_code: 'E' }).includes('2017 directory diocese')
+    && !D({ diocese_code: 'E' }).includes('Serving'));
+  check('eparchy directory wording', D({ diocese_code: 'PSC' }).includes('2017 directory jurisdiction'));
   check('section code never a diocese', D({ diocese_code: 'FgM' }).includes('Directory listing'));
   check('no code renders nothing', D({}) === '');
 
@@ -174,7 +180,7 @@ async function main() {
   const vcHtml = V({ verification_status: 'verified', _vc: true, verified_at: '2026-11-02' },
     [fact({}), fact({ id: 2, fact_type: 'identity', claim: 'Identity confirmed: the directory-review source refers to this priest' })]);
   check('verified-current plain sentence', vcHtml.fact.includes('checked against a current source'));
-  check('same source deduped to once', (vcHtml.fact.match(/Diocese of Erie clergy list/g) || []).length === 1, vcHtml.fact);
+  check('same source deduped to once', ((vcHtml.badge + vcHtml.fact).match(/Diocese of Erie clergy list/g) || []).length === 1, vcHtml.badge + vcHtml.fact);
   check('verified-on row present', vcHtml.fact.includes('Last verified'));
   const lifeHtml = V({ verification_status: 'verified', vf_life_verified: true, vf_assignment_current: false },
     [fact({ fact_type: 'life_status', claim: "Life status recorded as 'active' by the directory review" })]);
@@ -211,6 +217,7 @@ async function main() {
   const ldCtx = evalIn([
     grab(serverSrc, 'function nameParts'),
     grab(serverSrc, 'function displayName'),
+    grab(serverSrc, 'function cleanLocationName'),
     grab(serverSrc, 'function profilePersonLd'),
     grab(serverSrc, 'function parishChurchLd'),
     'this.out = { profilePersonLd, parishChurchLd };',
@@ -219,6 +226,7 @@ async function main() {
     WORKPLACE_KINDS: new Set(['parish', 'chaplaincy', 'education', 'healthcare']),
     assignmentKind: (p) => p._kind || 'parish',
     isVerifiedCurrent: (p) => !!p._vc,
+    locationLandingPath: (state, city, parish) => `/parish/${String(state).toLowerCase()}/${String(city).toLowerCase()}/x`,
   });
   const historical = ldCtx.out.profilePersonLd({
     id: 1, name: 'Doe, John', parish: 'St. Patrick', city: 'Erie', state: 'PA',
@@ -261,7 +269,7 @@ async function main() {
     && !serverSrc.includes('Priests listed at ${esc(parish)}'));
   check('directory link labels unified', !serverSrc.includes('Largest city directories')
     && !serverSrc.includes('State directories'));
-  check('Erie meta preservation wired', serverSrc.includes("preserveDescription: code === 'E'"));
+  check('Erie meta uses capped builder, exception not restored mid-E1', !serverSrc.includes("preserveDescription: code === 'E'") && serverSrc.includes('not restored mid-experiment'));
   check('sort=name compatibility kept in SORTS', serverSrc.includes("const SORTS = ['top', 'most', 'recent', 'name']"));
 
   // ---- link checker pure checks ----
@@ -279,7 +287,7 @@ async function main() {
   }).length === 1);
   check('checker flags sitemap noindex + redirect chain', linkCheck.checkPage({
     url: 'http://127.0.0.1/x', status: 200, redirects: 2, inSitemap: true,
-    html: '<meta name="robots" content="noindex">',
+    html: '<meta name="robots" content="noindex, follow">',
   }).length >= 3);
 
   // ---- link checker against local fixture server ----
@@ -361,7 +369,7 @@ async function main() {
       browseName.status === 200 && browseName.text.includes('<option value="name" selected>Name, A to Z</option>') && browse.text.includes('Rated first, then A to Z'));
     const browseQuery = await get('/browse?q=smith');
     check('search view noindex + canonical /browse',
-      browseQuery.text.includes('<meta name="robots" content="noindex">')
+      browseQuery.text.includes('<meta name="robots" content="noindex, follow">')
       && browseQuery.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse">'));
     check('search view offers Best matches and Name distinctly',
       browseQuery.text.includes('Best matches') && browseQuery.text.includes('<option value="name">Name, A to Z</option>'));
@@ -376,7 +384,7 @@ async function main() {
     const other = await get('/browse?region=Other%20listings');
     check('other listings canonical /browse + noindex',
       other.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse">')
-      && other.text.includes('<meta name="robots" content="noindex">')
+      && other.text.includes('<meta name="robots" content="noindex, follow">')
       && other.text.includes('<h1>Other listings</h1>'));
     const page2 = await get('/browse?region=Northeast&page=2');
     check('pagination page suffix + self canonical',
@@ -389,12 +397,12 @@ async function main() {
 
     const report = await get('/report');
     check('report noindex + self canonical + og match',
-      report.text.includes('<meta name="robots" content="noindex">')
+      report.text.includes('<meta name="robots" content="noindex, follow">')
       && report.text.includes('<link rel="canonical" href="https://ratemyfather.com/report">')
       && report.text.includes('<meta property="og:url" content="https://ratemyfather.com/report">'));
     const correct = await get('/priest/123/correct');
     check('correct noindex + self canonical + og match',
-      correct.text.includes('<meta name="robots" content="noindex">')
+      correct.text.includes('<meta name="robots" content="noindex, follow">')
       && correct.text.includes('<link rel="canonical" href="https://ratemyfather.com/priest/123/correct">')
       && correct.text.includes('<meta property="og:url" content="https://ratemyfather.com/priest/123/correct">'));
 

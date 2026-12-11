@@ -185,7 +185,7 @@ async function main() {
     const cssRes = await req('GET', cssHref);
     check('fingerprinted asset immutable cache', (cssRes.headers.get('cache-control') || '').includes('immutable'), cssRes.headers.get('cache-control'));
     const bareCss = await req('GET', '/style.css');
-    check('bare asset safe 1-day cache', bareCss.headers.get('cache-control') === 'public, max-age=86400', bareCss.headers.get('cache-control'));
+    check('bare asset safe 1-day cache', bareCss.headers.get('cache-control') === 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800', bareCss.headers.get('cache-control'));
     const avif = await req('GET', '/mural.avif');
     check('mural.avif serves', avif.status === 200);
     const man = await req('GET', '/site.webmanifest');
