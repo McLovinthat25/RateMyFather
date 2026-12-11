@@ -41,7 +41,7 @@ function makeDb() {
     priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)], [8, priest(8)]]),
     verification_staging: new Map([
       [101, staging(101, 1)],
-      [102, staging(102, 2, { source_date: staleDate })],
+      [102, staging(102, 2, { source_date: staleDate, source_title: 'Clergy appointments announcement', source_url: 'https://example.org/appointments' })],
       [103, staging(103, 3, { decision: 'ambiguous', flags: 'human_review' })],
       [104, staging(104, 4, { decision: 'not_listed', new_parish: null, new_city: null, new_state: null, new_role: null, quote: null })],
       [105, staging(105, 5, { decision: 'deceased', new_parish: null, new_city: null, new_state: null, new_role: null })],
@@ -124,7 +124,7 @@ function makeQuery(db) {
         id, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3],
         source_url: params[4], source_date: params[5], verified_at: params[6],
         evidence_class: params[7], what_it_proves: params[8], process: 'owner-staging-review-2026-12',
-        status: 'current', previous_value: null, correction_note: null, location_type: params[9],
+        status: 'current', previous_value: null, correction_note: null, location_type: params[9], current_as_of: params[10], evidence_basis: params[11], current_as_of_label: params[12],
       });
       return { rows: [{ id }] };
     }

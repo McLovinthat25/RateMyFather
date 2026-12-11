@@ -87,8 +87,8 @@ function makeQuery(db) {
       db.logs.push(log);
       return { rows: [{ id: log.id }] };
     }
-    if (has('INSERT INTO verification_facts (priest_id, fact_type, claim, source_name, source_url, source_date, verified_at, evidence_class, what_it_proves, process, status, location_type)')) {
-      const f = { id: db.nextFact++, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3], source_url: params[4], source_date: params[5], verified_at: params[6], evidence_class: params[7], what_it_proves: params[8], process: params[9], status: 'current', previous_value: null, correction_note: null, location_type: params[10] };
+    if (has('INSERT INTO verification_facts (priest_id, fact_type, claim, source_name, source_url, source_date, verified_at, evidence_class, what_it_proves, process, status, location_type, current_as_of, evidence_basis, current_as_of_label)')) {
+      const f = { id: db.nextFact++, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3], source_url: params[4], source_date: params[5], verified_at: params[6], evidence_class: params[7], what_it_proves: params[8], process: params[9], status: 'current', previous_value: null, correction_note: null, location_type: params[10], current_as_of: params[11], evidence_basis: params[12], current_as_of_label: params[13] };
       db.facts.push(f);
       return { rows: [{ id: f.id }] };
     }
@@ -154,7 +154,7 @@ function makeQuery(db) {
     }
     if (has('UPDATE priests SET name=$2')) {
       // restoreFromBefore priest restore: params [id, ...UNDO_PRIEST_COLS]
-      const cols = ['name', 'parish', 'city', 'state', 'diocese_code', 'ordination_year', 'source', 'user_added', 'zip', 'status', 'life_status', 'verification_status', 'verification_source', 'status_note', 'death_date', 'verified_at', 'parish_id', 'vf_life_verified', 'vf_assignment_current', 'vf_source_date', 'assignment_location_type'];
+      const cols = ['name', 'parish', 'city', 'state', 'diocese_code', 'ordination_year', 'source', 'user_added', 'zip', 'status', 'life_status', 'verification_status', 'verification_source', 'status_note', 'death_date', 'verified_at', 'parish_id', 'vf_life_verified', 'vf_assignment_current', 'vf_source_date', 'vf_current_as_of', 'vf_evidence_basis', 'vf_current_label', 'assignment_location_type'];
       const p = db.priests.get(params[0]);
       cols.forEach((c, i) => { p[c] = params[i + 1]; });
       return { rows: [] };

@@ -45,6 +45,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { verifiedCurrentSqlFor } = require('../lib/verification-facts');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -311,10 +312,10 @@ async function dbChecks(baseline) {
   const about = await q(`SELECT
     COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
     COUNT(*) FILTER (WHERE verification_status IS NOT NULL)::int AS checked,
-    COUNT(*) FILTER (WHERE vf_assignment_current AND ${caseSql} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
-    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
+    COUNT(*) FILTER (WHERE ${verifiedCurrentSqlFor('')})::int AS verified_current,
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND NOT ${verifiedCurrentSqlFor('')} AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
     COUNT(*) FILTER (WHERE (${ACTIVE_WHERE}) AND verification_status IS NULL)::int AS unchecked,
-    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND NOT vf_assignment_current AND NOT (life_status IS NOT NULL AND life_status <> 'active'))::int AS neither
+    COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND NOT ${verifiedCurrentSqlFor('')} AND (life_status IS NULL OR life_status = 'active'))::int AS neither
     FROM priests WHERE status='approved'`);
   const a = about[0];
   if (a.checked !== a.verified_current + a.resolved + a.neither) add('db-about-stats', 'critical', `About populations do not reconcile: checked ${a.checked} != confirmed ${a.verified_current} + resolved ${a.resolved} + neither ${a.neither}`);
@@ -418,7 +419,7 @@ async function liveChecks(kindOf) {
   // schedule EXISTS below is PARISH_LIVE_SCHEDULE_SQL from
   // server.js, keyed to the group through the entity match_key.
   const PARISH_SCHED = `EXISTS (SELECT 1 FROM parishes par WHERE par.match_key = LOWER(BTRIM(p.parish)) || '|' || LOWER(BTRIM(p.city)) || '|' || UPPER(BTRIM(p.state)) AND par.status='active' AND EXISTS (SELECT 1 FROM worship_sites ws JOIN schedule_versions sv ON sv.worship_site_id = ws.id AND sv.status = 'current' AND sv.checked_at >= CURRENT_DATE - 365 WHERE ws.parish_id = par.id AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id)))`;
-  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT p.id) FILTER (WHERE p.vf_assignment_current)::int AS vc, COUNT(DISTINCT r.priest_id)::int AS rated, ${PARISH_SCHED} AS sched FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state`);
+  const parishGroups = await q(`SELECT p.parish, COUNT(DISTINCT p.id)::int AS n, COUNT(DISTINCT p.id) FILTER (WHERE ${verifiedCurrentSqlFor('p')})::int AS vc, COUNT(DISTINCT r.priest_id)::int AS rated, ${PARISH_SCHED} AS sched FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE p.status='approved' AND (COALESCE(p.life_status,'') NOT IN ('deceased','retired','laicized','removed','suspended','on_leave','bishop') AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active')) AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> '' GROUP BY p.parish, p.city, p.state`);
   const parishCount = parishGroups.filter((g) => kindOf(g.parish) === 'parish' && ((g.n >= 2 && (g.vc >= 1 || g.rated >= 1)) || g.sched) && (g.n >= 3 || g.rated >= 1)).length;
   // Content gate mirror (Dec 3, 2026): landing pages can also be
   // earned on measured richness — the CONTENT_GATE rule in server.js,
@@ -429,7 +430,7 @@ async function liveChecks(kindOf) {
   const ENR = `(par.address_line IS NOT NULL OR par.website_url IS NOT NULL OR par.phone IS NOT NULL OR par.diocese_finder_url IS NOT NULL)`;
   const SCHED = `EXISTS (SELECT 1 FROM worship_sites ws JOIN schedule_versions sv ON sv.worship_site_id = ws.id AND sv.status = 'current' AND sv.checked_at >= CURRENT_DATE - 365 WHERE ws.parish_id = par.id AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id))`;
   const dioParRows = await q(`SELECT par.diocese_code AS code, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE ${ENR})::int AS enriched, COUNT(*) FILTER (WHERE ${SCHED})::int AS scheduled FROM parishes par WHERE par.status='active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`);
-  const dioVcRows = await q(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`);
+  const dioVcRows = await q(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${verifiedCurrentSqlFor('')} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`);
   const dioVcMap = new Map(dioVcRows.map((r) => [r.code, r.vc]));
   const numericDioSet = new Set(dios.map((r) => r.diocese_code));
   let extraDio = 0;
@@ -439,7 +440,7 @@ async function liveChecks(kindOf) {
     if (r.total > 0 && r.enriched / r.total >= cg.enrichedShare && r.scheduled >= cg.dioceseSchedules && vc >= cg.verifiedCurrent && !numericDioSet.has(r.code)) extraDio++;
   }
   const cityParRows = await q(`SELECT par.state, par.city, COUNT(*)::int AS total, COUNT(*) FILTER (WHERE ${ENR})::int AS enriched, COUNT(*) FILTER (WHERE ${SCHED})::int AS scheduled FROM parishes par WHERE par.status='active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`);
-  const cityVcRows = await q(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`);
+  const cityVcRows = await q(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${verifiedCurrentSqlFor('')} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`);
   const cityVcMap = new Map(cityVcRows.map((r) => [`${r.state}|${String(r.city).toUpperCase()}`, r.vc]));
   const numericCityRows = await q(`SELECT state, city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= 30`);
   const numericCitySet = new Set(numericCityRows.map((r) => `${r.state}|${String(r.city).toUpperCase()}`));
@@ -457,7 +458,7 @@ async function liveChecks(kindOf) {
   const aboutRows = await q(`SELECT
     COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
     COUNT(*) FILTER (WHERE verification_status IS NOT NULL)::int AS checked,
-    COUNT(*) FILTER (WHERE vf_assignment_current)::int AS verified_current,
+    COUNT(*) FILTER (WHERE ${verifiedCurrentSqlFor('')})::int AS verified_current,
     COUNT(*) FILTER (WHERE verification_status IS NOT NULL AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved,
     COUNT(*) FILTER (WHERE (${ACTIVE_WHERE}) AND verification_status IS NULL)::int AS unchecked
     FROM priests WHERE status='approved'`);

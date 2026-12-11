@@ -26,6 +26,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { verifiedCurrentSqlFor } = require('../lib/verification-facts');
 
 function loadEnv() {
   if (process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL) return;
@@ -75,7 +76,7 @@ function findNum(html, re, label, failures) {
   const failures = [];
 
   const [rev] = await sql.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
-  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND life_status='active' AND verification_status='verified' AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day'`);
+  const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${verifiedCurrentSqlFor('')}`);
   const [erie] = await sql.query(`
     SELECT COUNT(*)::int AS n FROM parishes par
     WHERE par.status='active' AND par.diocese_code='E'

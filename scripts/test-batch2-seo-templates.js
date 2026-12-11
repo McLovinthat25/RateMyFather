@@ -165,6 +165,8 @@ async function main() {
     grab(serverSrc, 'function publicSourceLabel'),
     grab(serverSrc, 'function factSourceLine'),
     grab(serverSrc, 'function plainFactClaim'),
+    grab(serverSrc, 'function currentEvidenceLabel'),
+    grab(serverSrc, 'function currentEvidenceText'),
     grab(serverSrc, 'function verificationHtml'),
     'this.out = { verificationHtml, plainFactClaim };',
   ].join('\n'), {

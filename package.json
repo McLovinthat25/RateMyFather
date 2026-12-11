@@ -17,7 +17,7 @@
     "perf:budget": "node scripts/perf-budget.js",
     "scan:secrets": "node scripts/secret-scan.js",
     "check:deps": "node scripts/dependency-check.js",
-    "test": "node scripts/test-batch5-trust-operations.js && node scripts/test-batch4-data-quality.js && node scripts/test-batch1-security.js && node scripts/test-batch2-seo-templates.js && node scripts/test-batch3-accessibility.js && node scripts/test-reaudit-dec11.js",
+    "test": "node scripts/test-batch5-trust-operations.js && node scripts/test-batch4-data-quality.js && node scripts/test-batch1-security.js && node scripts/test-batch2-seo-templates.js && node scripts/test-batch3-accessibility.js && node scripts/test-reaudit-dec11.js && node scripts/test-verified-current.js && node scripts/test-owner-staging.js",
     "ci:local": "sh scripts/ci-local.sh"
   },
   "version": "1.0.0"

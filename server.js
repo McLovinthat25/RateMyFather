@@ -23,7 +23,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
-const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType } = require('./lib/verification-facts');
+const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -803,26 +803,15 @@ function listingKindSql(col) {
 // the legacy test alone decides, exactly as before migration 016.
 // Every surface that says "currently" or "verified current
 // assignment" must go through this.
-// Round 3 A2: "Verified current assignment" only on evidence dated
-// within the last 12 months. vf_source_date (migration 023) is the
-// source date of the current assignment_current fact. Stale dated
-// evidence reads "Assignment confirmed as of {date}"; undated gets
-// no verified badge at all.
-function vfSourceDate(p) {
-  const v = p && p.vf_source_date;
-  if (!v) return null;
-  const d = v instanceof Date ? v : new Date(String(v).slice(0, 10) + 'T00:00:00Z');
-  return isNaN(d.getTime()) ? null : d;
-}
-function hasFreshEvidence(p) {
-  const d = vfSourceDate(p);
-  const now = Date.now();
-  return !!d && d.getTime() >= now - 365.25 * 24 * 3600 * 1000 && d.getTime() <= now + 24 * 3600 * 1000;
-}
-// Typed assignment locations (migration 026): the stored explicit
-// type wins; legacy rows derive it from the name, so a specific
-// abbey/monastery/office is assignable while sections, provinces and
-// bare roles stay null. Non-parish types are never called parishes.
+// Dec 11, 2026 correction: priests do not move every year, so
+// "verified current" keys off vf_current_as_of (migration 027), the
+// date as of which the evidence proves the assignment current: when
+// a current official listing was observed (however long he has served
+// there), or the date of dated evidence. Old appointments/bulletins/
+// directory editions, 2017, future and unknown provenance never
+// qualify. One calendar-12-month, no-future-grace boundary, shared
+// with SQL through lib/verification-facts.js.
+function hasFreshEvidence(p) { return !!p && isFreshDate(p.vf_current_as_of); }
 function assignmentLocationType(p) {
   if (!p || !p.parish) return null;
   if (LOCATION_TYPES.includes(p.assignment_location_type)) return p.assignment_location_type;
@@ -831,22 +820,26 @@ function assignmentLocationType(p) {
 function isVerifiedCurrent(p) {
   return p.life_status === 'active' && p.verification_status === 'verified' && !!assignmentLocationType(p) && p.vf_assignment_current === true && hasFreshEvidence(p);
 }
-// Checked assignment whose evidence is stale or undated (never
-// "current"): dated -> confirmed-as-of wording, undated -> neutral.
+// Honest display of the qualifying evidence: a stored label where
+// the exact day was not recorded ("Nov-Dec 2026", "2026"), else the
+// exact date. Never a fabricated day.
+function currentEvidenceLabel(p) {
+  if (!p || !p.vf_current_as_of) return '';
+  return p.vf_current_label || fmtVerifiedDate(p.vf_current_as_of);
+}
+function currentEvidenceText(p) {
+  const d = currentEvidenceLabel(p);
+  if (!d) return '';
+  return String(p.vf_evidence_basis || '').startsWith('current_listing') ? `last checked ${d}` : `dated evidence ${d}`;
+}
 function staleAssignmentBadge(p) {
   if (!p || p.user_added || isVerifiedCurrent(p)) return '';
   if (p.life_status !== 'active' || p.verification_status !== 'verified' || p.vf_assignment_current !== true) return '';
-  const d = vfSourceDate(p);
-  if (d && d.getTime() <= Date.now() + 24 * 3600 * 1000) return `<span class="badge badge-historical">Assignment confirmed as of ${esc(fmtVerifiedDate(d))}</span>`;
-  return '<span class="badge badge-historical">Assignment checked, source undated</span>';
+  const d = currentEvidenceLabel(p);
+  if (d && !isFreshDate(p.vf_current_as_of) && String(p.vf_current_as_of instanceof Date ? p.vf_current_as_of.toISOString() : p.vf_current_as_of).slice(0, 10) <= new Date().toISOString().slice(0, 10)) return `<span class="badge badge-historical">Assignment confirmed as of ${esc(d)}</span>`;
+  return '<span class="badge badge-historical">Assignment checked, not confirmed current</span>';
 }
-const FRESH_VF_SQL = (alias) => `(${alias}vf_assignment_current AND ${alias}vf_source_date IS NOT NULL AND ${alias}vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND ${alias}vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
-// P2-3 (Dec 11): the one SQL mirror of isVerifiedCurrent() for the
-// p alias: active, verified, a workplace listing, and fresh dated
-// evidence. Sitemap, indexable, parish and hub counts all use this
-// instead of fresh-evidence-only copies, so they cannot diverge
-// from the badge/noindex test on the profile itself.
-const VERIFIED_CURRENT_SQL_P = `(p.life_status = 'active' AND p.verification_status = 'verified' AND (p.assignment_location_type IS NOT NULL OR ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare')) AND ${FRESH_VF_SQL('p.')})`;
+const VERIFIED_CURRENT_SQL_P = verifiedCurrentSqlFor('p');
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
 // such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
@@ -1076,7 +1069,7 @@ function publicSourceLabel(fact) {
 // link to the source URL when one was stored.
 function factSourceLine(fact) {
   const label = publicSourceLabel(fact) || EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Directory-review source';
-  const date = fact.source_date ? fmtVerifiedDate(fact.source_date) : '';
+  const date = String(fact.evidence_basis || '').startsWith('current_listing') ? '' : (fact.source_date ? fmtVerifiedDate(fact.source_date) : '');
   let link = '';
   if (fact.source_url) {
     try {
@@ -1134,7 +1127,8 @@ function verificationHtml(p, facts) {
     ? `<div><dt>${shownSources.length === 1 ? 'Source' : 'Sources'}</dt><dd>${shownSources.join('<br>')}</dd></div>`
     : '';
   const assignFact = ordered.find((f) => f.fact_type === 'assignment_current');
-  const vdate = (vs === 'verified') ? (fmtVerifiedDate(p.verified_at) || (assignFact ? fmtVerifiedDate(assignFact.source_date) : '')) : '';
+  const vdate = (vs === 'verified') ? (currentEvidenceLabel(p) || fmtVerifiedDate(p.verified_at)) : '';
+  const vtext = currentEvidenceText(p);
   const vsource = assignFact ? (publicSourceLabel(assignFact) || EVIDENCE_CLASS_LABELS[assignFact.evidence_class] || '') : '';
   const dateRow = vdate ? `<div><dt>Last verified</dt><dd>${esc(vdate)}</dd></div>` : '';
   const detailParts = ordered.filter((f) => f.fact_type !== 'life_status')
@@ -1149,14 +1143,14 @@ function verificationHtml(p, facts) {
   const statusRow = (ddText, withSources = true) => `<div><dt>Listing status</dt><dd>${ddText}${withSources ? details : ''}</dd></div>${withSources ? sourcesRow : ''}${dateRow}`;
   if (vs === 'verified' && isVerifiedCurrent(p)) {
     return {
-      badge: `<span class="badge badge-verified">Verified current assignment</span>${vdate ? ` <span class="small last-verified">Last verified: ${esc(vdate)}${vsource ? ` (${esc(vsource)})` : ''}</span>` : ''}`,
+      badge: `<span class="badge badge-verified">Verified current assignment${vtext ? `, ${esc(vtext)}` : ''}</span>${vsource ? ` <span class="small last-verified">(${esc(vsource)})</span>` : ''}`,
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
   if (vs === 'verified' && p.vf_assignment_current && !isVerifiedCurrent(p) && p.life_status === 'active' && assignmentLocationType(p)) {
-    const d = vfSourceDate(p);
-    if (d) return { badge: staleAssignmentBadge(p), fact: statusRow(`The assignment shown was confirmed as of ${esc(fmtVerifiedDate(d))}. That evidence is more than 12 months old, so it is not shown as a verified current assignment.`) };
-    return { badge: staleAssignmentBadge(p), fact: statusRow('The assignment shown was checked, but the source has no date, so it is not shown as a verified current assignment.') };
+    const d = currentEvidenceLabel(p);
+    if (d) return { badge: staleAssignmentBadge(p), fact: statusRow(`The assignment shown was confirmed as of ${esc(d)}. That evidence is more than 12 months old, so it is not shown as a verified current assignment.`) };
+    return { badge: staleAssignmentBadge(p), fact: statusRow('The assignment shown was checked, but the evidence does not confirm it as a current assignment.') };
   }
   if (vs === 'verified') {
     // Where the facts model confirms life but not the assignment
@@ -2802,7 +2796,7 @@ app.get('/api/search/suggest', async (req, res) => {
       }
     }
     const priestRows = (await pool.query(
-      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_life_verified, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, vf_life_verified, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
     const cityRows = await cityPromise;
     const payload = {
@@ -3316,7 +3310,7 @@ app.get('/api/priests/batch', async (req, res) => {
   if (!unique.length) return res.json([]);
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_source_date, p.vf_life_verified, p.assignment_location_type,
+      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_source_date, p.vf_current_as_of, p.vf_evidence_basis, p.vf_current_label, p.vf_life_verified, p.assignment_location_type,
               COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
@@ -3775,14 +3769,14 @@ app.get('/browse', async (req, res) => {
     // (vf_assignment_current): the legacy life/verification test is
     // retained inside the vf derivation, and the kind test stays as
     // the SQL mirror of the card label.
-    const freshRef = `(${lifeRef} = 'active' AND ${verifRef} = 'verified' AND ${vfRef} AND ${dateRef} IS NOT NULL AND ${dateRef} >= CURRENT_DATE - INTERVAL '12 months' AND ${dateRef} <= CURRENT_DATE + INTERVAL '1 day')`;
-    if (assignParam === 'current') conds.push(`${freshRef} AND (${typeRef} IS NOT NULL OR ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
-    if (assignParam === 'listing') conds.push(`NOT (${freshRef} AND (${typeRef} IS NOT NULL OR ${kindExpr} IN ('parish','chaplaincy','education','healthcare')))`);
+    const vcRef = verifiedCurrentSql({ life: lifeRef, verification: verifRef, parish: colRef, type: typeRef, vf: vfRef, currentAsOf: dateRef });
+    if (assignParam === 'current') conds.push(vcRef);
+    if (assignParam === 'listing') conds.push(`NOT ${vcRef}`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
     return conds;
   };
-  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current', 'priests.vf_source_date', 'priests.assignment_location_type');
-  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current', 'p.vf_source_date', 'p.assignment_location_type');
+  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current', 'priests.vf_current_as_of', 'priests.assignment_location_type');
+  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current', 'p.vf_current_as_of', 'p.assignment_location_type');
   const whereAll = [...where, ...dirConds];
   let cards = [];
   let totalCount = 0;
@@ -4513,7 +4507,7 @@ app.get('/priest/:id', async (req, res) => {
     // status_note columns never reach a public page. On failure the
     // block is simply omitted; the raw columns are never the fallback.
     (async () => {
-      try { return (await pool.query(`SELECT id, fact_type, claim, source_name, source_url, source_date, evidence_class, status FROM verification_facts WHERE priest_id=$1 AND status='current' ORDER BY id`, [p.id])).rows; }
+      try { return (await pool.query(`SELECT id, fact_type, claim, source_name, source_url, source_date, current_as_of, evidence_basis, current_as_of_label, evidence_class, status FROM verification_facts WHERE priest_id=$1 AND status='current' ORDER BY id`, [p.id])).rows; }
       catch (e) { console.error('verification facts failed', e.message); return null; }
     })(),
   ]);
@@ -5167,12 +5161,12 @@ async function contentGateSets() {
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.diocese_code IS NOT NULL AND par.diocese_code <> '' GROUP BY par.diocese_code`).then((r) => r.rows),
-      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
+      pool.query(`SELECT diocese_code AS code, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND ${verifiedCurrentSqlFor('')} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code`).then((r) => r.rows),
       pool.query(`SELECT par.state, par.city, COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE ${PARISH_ENRICHED_SQL})::int AS enriched,
               COUNT(*) FILTER (WHERE ${PARISH_LIVE_SCHEDULE_SQL})::int AS scheduled
        FROM parishes par WHERE par.status = 'active' AND par.city IS NOT NULL AND par.city <> '' AND par.state IS NOT NULL AND par.state <> '' GROUP BY par.state, par.city`).then((r) => r.rows),
-      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day' AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
+      pool.query(`SELECT state, city, COUNT(*)::int AS vc FROM priests WHERE status = 'approved' AND ${ACTIVE_WHERE} AND ${verifiedCurrentSqlFor('')} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city`).then((r) => r.rows),
     ]);
     const dioVcMap = new Map(dioVc.map((r) => [r.code, r.vc]));
     for (const r of dioPar) {
@@ -5583,7 +5577,7 @@ function scheduleBlockHtml(sched, ent) {
     <p class="small">Wrong time? <a href="/schedule-report/${ent.id}">Report a wrong time</a> and it will be re-checked against the parish.</p>
   </section>`;
 }
-const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
+const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.vf_current_as_of, DATE '1900-01-01'), COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
 const INDEXABLE_PROFILE_SQL = `((${VERIFIED_CURRENT_SQL_P}) OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
 async function landingPaths() {
   const cities = (await pool.query(
@@ -5660,7 +5654,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have that page. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
   const rows = (await pool.query(
-    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
+    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.vf_current_as_of, p.vf_evidence_basis, p.vf_current_label, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
      WHERE p.status='approved' AND p.state=$1 AND UPPER(LEFT(p.name, 1))=$2
        AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
@@ -5714,7 +5708,7 @@ app.get('/place/:state/:city', async (req, res) => {
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
     landingTopRated('p.state=$1 AND p.city=$2', [state, city], means),
     pool.query(
-      `SELECT id, name, parish, vf_assignment_current, vf_source_date, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
+      `SELECT id, name, parish, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
     (async () => {
       try {
         return (await pool.query(
@@ -5844,7 +5838,7 @@ app.get('/diocese/:code', async (req, res) => {
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
-    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
+    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
   const dioListHtml = (rows) => {
     const byCity = new Map();
     for (const r of rows) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
@@ -6100,8 +6094,8 @@ async function locationPage(req, res) {
   let locationLede;
   if (!priests.length) locationLede = `No priests are currently listed at this ${placeWord}.`;
   else if (priests.length === 1 && verifiedPriests.length === 1) {
-    const d = fmtVerifiedDate(priests[0].verified_at) || fmtVerifiedDate(priests[0].vf_source_date);
-    locationLede = `${esc(displayName(priests[0]))} serves here. Verified current assignment${d ? `, verified ${esc(d)}` : ''}. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;
+    const d = currentEvidenceText(priests[0]);
+    locationLede = `${esc(displayName(priests[0]))} serves here. Verified current assignment${d ? `, ${esc(d)}` : ''}. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;
   } else if (priests.length === 1) {
     locationLede = `${esc(displayName(priests[0]))} was listed here in the 2017 directory. That listing has not been verified as a current assignment. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;
   } else {
@@ -6275,9 +6269,9 @@ app.get('/google:id.html', (req, res) => {
 function aboutBucketRows(r) {
   const n = (v) => Number(v) || 0;
   return [
-    { key: 'verified_current', label: 'Checked, current assignment verified', count: n(r.bucket_verified_current), definition: 'Confirmed in the assignment shown by a source dated within the last 12 months.' },
+    { key: 'verified_current', label: 'Checked, current assignment verified', count: n(r.bucket_verified_current), definition: 'Confirmed in the assignment shown against a current official listing checked within the last 12 months, or dated evidence from the last 12 months. How long a priest has served there does not matter; old announcements and old directory editions do not count.' },
     { key: 'resolved', label: 'Checked, listing resolved', count: n(r.bucket_resolved), definition: 'Checked and found retired, moved, a bishop, or otherwise no longer in the listed assignment.' },
-    { key: 'checked_other', label: 'Checked, assignment not confirmed as current', count: n(r.bucket_checked_other), definition: 'Checked, but no source dated within the last 12 months confirms the current assignment, so the listing is shown without a verified current badge.' },
+    { key: 'checked_other', label: 'Checked, assignment not confirmed as current', count: n(r.bucket_checked_other), definition: 'Checked, but no current listing or dated evidence from the last 12 months confirms the current assignment, so the listing is shown without a verified current badge.' },
     { key: 'unchecked_browse', label: 'Not checked yet, in the browse directory', count: n(r.bucket_unchecked_browse), definition: 'Still listed in browse; the assignment shown is the 2017 listing.' },
     { key: 'unchecked_not_browse', label: 'Not checked yet, outside browse', count: n(r.bucket_unchecked_not_browse), definition: 'Not in the browse directory and not yet checked.' },
   ];
@@ -6325,7 +6319,7 @@ app.get('/about', async (req, res) => {
     // R5-4: one canonical verified-current predicate, identical to
     // isVerifiedCurrent() and the Browse "Verified current" filter,
     // so About and Browse can never print different counts.
-    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND (assignment_location_type IS NOT NULL OR ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare')) AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
+    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND (assignment_location_type IS NOT NULL OR ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare')) AND ${verifiedCurrentSqlFor('')})`;
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
@@ -7286,16 +7280,17 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       // normal flow (placeStated && !scoped) rather than answering
       // nationally or denying that anyone matches.
       if (scoped || !placeStated) {
+        const totalVc = (await pool.query(
+          `SELECT COUNT(*)::int AS n FROM priests p WHERE p.status='approved' AND ${VERIFIED_CURRENT_SQL_P} AND ${scopeWhere}`, scopeParams)).rows[0].n;
         const rows = (await pool.query(
-          `SELECT p.* FROM priests p WHERE p.status='approved' AND p.vf_assignment_current AND ${scopeWhere} ORDER BY p.name LIMIT 1000`, scopeParams)).rows
-          .filter((p) => isVerifiedCurrent(p));
-        if (!rows.length) {
+          `SELECT p.* FROM priests p WHERE p.status='approved' AND ${VERIFIED_CURRENT_SQL_P} AND ${scopeWhere} ORDER BY p.name LIMIT 5`, scopeParams)).rows;
+        if (!totalVc) {
           return res.json({ text: `${correctionNote}No priest in ${label} has a verified current assignment yet. Verified means the assignment was confirmed against a current source; most listings are still the 2017 directory listing. Browse shows the verified ones under Assignment: Verified current.`, cards: [] });
         }
         const first = rows.slice(0, 5);
         const stats = await statsFor(first.map((p) => p.id));
         return res.json({
-          text: `${correctionNote}${rows.length} priest${rows.length === 1 ? ' has' : 's have'} a verified current assignment in ${label} — confirmed against a current source, not just the 2017 listing.${rows.length > 5 ? ' Here are the first five by name; Browse shows the full list under Assignment: Verified current.' : ''}`,
+          text: `${correctionNote}${totalVc} priest${totalVc === 1 ? ' has' : 's have'} a verified current assignment in ${label} — confirmed against a current source, not just the 2017 listing.${totalVc > 5 ? ' Here are the first five by name; Browse shows the full list under Assignment: Verified current.' : ''}`,
           cards: toCards(first.map((p) => ({ p, st: stats[p.id] }))),
         });
       }
@@ -7957,7 +7952,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
     const { rows: priestRowsAll } = await pool.query(
-      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, vf_source_date, assignment_location_type, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
+      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, assignment_location_type, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
       [[...priestIds]]);
     priestRowsAll.forEach((p) => priestMap.set(Number(p.id), p));
   }
@@ -8293,7 +8288,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const safeOnly = humanReview || st.decision === 'not_listed';
     const dateStr = (v) => (v ? String(v instanceof Date ? v.toISOString() : v).slice(0, 10) : null);
     const srcDate = dateStr(st.source_date);
-    const fresh = ownerActions.stagingIsFresh(srcDate);
+    const fresh = ownerActions.stagingQualifiesCurrent(st);
     const decisionLabel = {
       verified_current: 'Verified current assignment', verified_as_of: 'Assignment confirmed as of source date',
       moved: 'Moved to a new assignment', retired: 'Retired', deceased: 'Deceased',
@@ -8304,7 +8299,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     if (st.decision === 'ambiguous' || st.decision === 'human_review') {
       verdict = '<strong>Recommendation: your call.</strong> This match is not settled. Check the source, edit the decision and fields to what the evidence actually shows, then approve. It cannot publish as ambiguous.';
     } else if (st.decision === 'verified_current' && !fresh) {
-      verdict = '<strong>Recommendation: publish as confirmed-as-of, not current.</strong> The source is stale or undated, so a verified-current claim would not be honest. Change the decision below, or reject.';
+      verdict = '<strong>Recommendation: publish as confirmed-as-of, not current.</strong> The evidence is neither a current listing checked within 12 months nor dated within 12 months, so a verified-current claim would not be honest. Change the decision below, or reject.';
     } else if (st.decision === 'deceased' && !st.death_date) {
       verdict = '<strong>Recommendation: hold unless you can add an explicit death date.</strong> Deceased cannot publish without one.';
     } else if (st.decision === 'not_listed') {
@@ -8318,7 +8313,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     }
     const evidence = safeOnly
       ? `<p class="owner-why"><strong>Evidence:</strong> ${humanReview ? 'Held for human review; only safe fields are shown here. ' : ''}Source: ${st.source_url ? `<a href="${esc(st.source_url)}" target="_blank" rel="noopener">${esc(st.source_title || 'source')}</a>` : esc(st.source_title || 'no source link')}${srcDate ? `, dated ${esc(srcDate)}` : ', undated'}${st.source_tier ? ` &middot; tier ${esc(st.source_tier)}` : ''} &middot; confidence ${esc(st.confidence || 'not rated')}${st.accessed_date ? ` &middot; accessed ${esc(dateStr(st.accessed_date))}` : ''}</p>`
-      : `<p class="owner-why"><strong>Evidence:</strong> Source: ${st.source_url ? `<a href="${esc(st.source_url)}" target="_blank" rel="noopener">${esc(st.source_title || 'source')}</a>` : esc(st.source_title || 'no source link')}${srcDate ? `, dated ${esc(srcDate)}${fresh ? ' (within 12 months)' : ' (older than 12 months)'}` : ', undated'}${st.source_tier ? ` &middot; tier ${esc(st.source_tier)}` : ''} &middot; confidence ${esc(st.confidence || 'not rated')}${st.accessed_date ? ` &middot; accessed ${esc(dateStr(st.accessed_date))}` : ''}${flags ? ` &middot; flags: ${esc(flags)}` : ''}</p>
+      : `<p class="owner-why"><strong>Evidence:</strong> Source: ${st.source_url ? `<a href="${esc(st.source_url)}" target="_blank" rel="noopener">${esc(st.source_title || 'source')}</a>` : esc(st.source_title || 'no source link')}${srcDate ? `, dated ${esc(srcDate)}` : ', undated'}${fresh ? ' (qualifies as current)' : ' (does not qualify as current)'}${st.source_tier ? ` &middot; tier ${esc(st.source_tier)}` : ''} &middot; confidence ${esc(st.confidence || 'not rated')}${st.accessed_date ? ` &middot; accessed ${esc(dateStr(st.accessed_date))}` : ''}${flags ? ` &middot; flags: ${esc(flags)}` : ''}</p>
     ${st.quote ? `<blockquote class="owner-quote">${esc(st.quote)}</blockquote>` : ''}
     ${st.match_basis ? `<p class="owner-meta small">Match basis: ${esc(st.match_basis)}</p>` : ''}`;
     const proposed = [st.new_parish, st.new_city, st.new_state].filter(Boolean).join(', ');
@@ -8596,13 +8591,13 @@ function dqScoredSql() {
     scored AS (
       SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.verified_at, p.verification_status, k.kind,
         (CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') THEN 25 ELSE 0 END
-         + CASE WHEN p.vf_assignment_current IS NOT TRUE THEN 20 ELSE 0 END
+         + CASE WHEN NOT ${VERIFIED_CURRENT_SQL_P} THEN 20 ELSE 0 END
          + CASE WHEN p.assignment_location_type IS NULL AND k.kind NOT IN ('parish','chaplaincy','education','healthcare') THEN 20 ELSE 0 END
          + CASE WHEN d.name IS NOT NULL THEN 15 ELSE 0 END
          + CASE WHEN p.city IS NULL OR btrim(p.city) = '' THEN 10 ELSE 0 END
          + CASE WHEN p.ordination_year < 1965 THEN 10 ELSE 0 END) AS score,
         EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AS has_r,
-        (p.vf_assignment_current IS NOT TRUE) AS has_v,
+        (NOT ${VERIFIED_CURRENT_SQL_P}) AS has_v,
         (p.assignment_location_type IS NULL AND k.kind NOT IN ('parish','chaplaincy','education','healthcare')) AS has_k,
         (d.name IS NOT NULL) AS has_d,
         (p.city IS NULL OR btrim(p.city) = '') AS has_c,
@@ -9077,6 +9072,11 @@ async function boot() {
   // database is slow to wake (Neon free tier suspends when idle). Then run
   // migrations in the background; all are idempotent (IF NOT EXISTS), so
   // re-running them on boot is safe.
+  // Migration 027 columns are read by the verified-current predicate
+  // on nearly every page, so that one idempotent migration runs before
+  // listen; the rest keep the background pattern below.
+  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); }
+  catch (e) { console.error('migration 027 failed', e.message); }
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;
