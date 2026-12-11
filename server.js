@@ -8297,7 +8297,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const decisionLabel = {
       verified_current: 'Verified current assignment', verified_as_of: 'Assignment confirmed as of source date',
       moved: 'Moved to a new assignment', retired: 'Retired', deceased: 'Deceased',
-      bishop: 'Bishop', not_listed: 'Not listed in source', ambiguous: 'Ambiguous match',
+      bishop: 'Bishop', not_listed: 'Not listed in source', listed_no_assignment: 'Listed, no assignment shown', ambiguous: 'Ambiguous match',
       human_review: 'Needs human review',
     }[st.decision] || st.decision;
     let verdict = '';
@@ -8309,6 +8309,8 @@ app.get('/owner', requireOwner, async (req, res) => {
       verdict = '<strong>Recommendation: hold unless you can add an explicit death date.</strong> Deceased cannot publish without one.';
     } else if (st.decision === 'not_listed') {
       verdict = '<strong>Recommendation: your call.</strong> Approving records only that he was not in that source on that date and drops any verified-current badge. It does not mark him moved, retired, or deceased, and no reason is recorded.';
+    } else if (st.decision === 'listed_no_assignment') {
+      verdict = '<strong>Recommendation: approve if the quote shows him listed.</strong> Approving records only that he was listed in that source with no assignment shown there. It does not mark him assigned, moved, retired, or deceased, and no reason is recorded.';
     } else if (st.confidence === 'high') {
       verdict = '<strong>Recommendation: approve if the quote matches the man.</strong> High-confidence held row; it was held only because the quote could not be re-verified automatically.';
     } else {
@@ -8322,7 +8324,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const proposed = [st.new_parish, st.new_city, st.new_state].filter(Boolean).join(', ');
     const lifeByDecision = { verified_current: 'active', verified_as_of: 'active', moved: 'active', retired: 'retired', deceased: 'deceased', bishop: 'bishop' };
     const lifeNow = lifeByDecision[st.decision] || (p ? p.life_status : '') || '';
-    const decisionOpts = ['verified_current', 'verified_as_of', 'moved', 'retired', 'deceased', 'bishop', 'not_listed', 'ambiguous']
+    const decisionOpts = ['verified_current', 'verified_as_of', 'moved', 'retired', 'deceased', 'bishop', 'not_listed', 'listed_no_assignment', 'ambiguous']
       .map((d) => `<option value="${d}"${st.decision === d ? ' selected' : ''}>${d}</option>`).join('');
     const lifeOpts = LIFE_OPTS.map(([v, l]) => `<option value="${v}"${lifeNow === v ? ' selected' : ''}>${l}</option>`).join('');
     const dec = (mode, label, cls) => `<form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} staging item for ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
