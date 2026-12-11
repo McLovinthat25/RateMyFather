@@ -87,8 +87,8 @@ function makeQuery(db) {
       db.logs.push(log);
       return { rows: [{ id: log.id }] };
     }
-    if (has('INSERT INTO verification_facts (priest_id, fact_type, claim, source_name, source_url, source_date, verified_at, evidence_class, what_it_proves, process, status)')) {
-      const f = { id: db.nextFact++, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3], source_url: params[4], source_date: params[5], verified_at: params[6], evidence_class: params[7], what_it_proves: params[8], process: params[9], status: 'current', previous_value: null, correction_note: null };
+    if (has('INSERT INTO verification_facts (priest_id, fact_type, claim, source_name, source_url, source_date, verified_at, evidence_class, what_it_proves, process, status, location_type)')) {
+      const f = { id: db.nextFact++, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3], source_url: params[4], source_date: params[5], verified_at: params[6], evidence_class: params[7], what_it_proves: params[8], process: params[9], status: 'current', previous_value: null, correction_note: null, location_type: params[10] };
       db.facts.push(f);
       return { rows: [{ id: f.id }] };
     }
@@ -131,7 +131,7 @@ function makeQuery(db) {
     }
     if (has("UPDATE priests SET parish=$2, city=$3, state=$4, parish_id=$5, life_status='active'")) {
       const p = db.priests.get(params[0]);
-      Object.assign(p, { parish: params[1], city: params[2], state: params[3], parish_id: params[4], life_status: 'active', verification_status: 'verified', verification_source: params[5], status_note: params[6], verified_at: '2026-12-07' });
+      Object.assign(p, { parish: params[1], city: params[2], state: params[3], parish_id: params[4], life_status: 'active', verification_status: 'verified', verification_source: params[5], status_note: params[6], verified_at: '2026-12-07', assignment_location_type: 'parish' });
       return { rows: [] };
     }
     if (has("UPDATE priests SET life_status='retired'")) {
@@ -147,12 +147,14 @@ function makeQuery(db) {
     if (has('vf_life_verified = EXISTS')) {
       const p = db.priests.get(params[0]);
       p.vf_life_verified = db.facts.some((f) => f.priest_id === params[0] && f.fact_type === 'life_status' && f.status === 'current' && f.evidence_class !== 'directory_2017');
-      p.vf_assignment_current = db.facts.some((f) => f.priest_id === params[0] && f.fact_type === 'assignment_current' && f.status === 'current');
+      const cur = db.facts.filter((f) => f.priest_id === params[0] && f.fact_type === 'assignment_current' && f.status === 'current');
+      p.vf_assignment_current = cur.length > 0;
+      p.assignment_location_type = cur.length ? (([...cur].reverse().find((f) => f.location_type) || {}).location_type || p.assignment_location_type || null) : null;
       return { rows: [] };
     }
     if (has('UPDATE priests SET name=$2')) {
       // restoreFromBefore priest restore: params [id, ...UNDO_PRIEST_COLS]
-      const cols = ['name', 'parish', 'city', 'state', 'diocese_code', 'ordination_year', 'source', 'user_added', 'zip', 'status', 'life_status', 'verification_status', 'verification_source', 'status_note', 'death_date', 'verified_at', 'parish_id', 'vf_life_verified', 'vf_assignment_current'];
+      const cols = ['name', 'parish', 'city', 'state', 'diocese_code', 'ordination_year', 'source', 'user_added', 'zip', 'status', 'life_status', 'verification_status', 'verification_source', 'status_note', 'death_date', 'verified_at', 'parish_id', 'vf_life_verified', 'vf_assignment_current', 'vf_source_date', 'assignment_location_type'];
       const p = db.priests.get(params[0]);
       cols.forEach((c, i) => { p[c] = params[i + 1]; });
       return { rows: [] };
@@ -388,6 +390,21 @@ async function main() {
     const q = makeQuery(db);
     const r = await av.applyOwnerCorrection(q, 999);
     report('12 missing correction refuses', !r.ok && r.reason === 'not-found', `reason=${r.reason}`);
+  }
+
+  // 13. Parish checker cannot disguise or overwrite typed cache.
+  {
+    const db = makeDb(); const q = makeQuery(db);
+    db.priests.set(100, priestRow({ parish: 'Sample Abbey', parish_id: null, assignment_location_type: 'abbey', vf_assignment_current: true }));
+    db.facts.push({ id: 1, priest_id: 100, fact_type: 'assignment_current', claim: 'Listed at Sample Abbey (abbey).', source_name: 'Abbey', source_url: 'https://example.org', source_date: '2026-12-01', verified_at: '2026-12-01', evidence_class: 'sweep_other', what_it_proves: '', process: 'staging', status: 'current', previous_value: null, correction_note: null, location_type: 'abbey' });
+    db.nextFact = 2; db.corrections.set(50, correctionRow());
+    const r = await av.applyOwnerCorrection(q, 50);
+    report('13a parish apply replaces abbey cache and types fact', r.ok && db.priests.get(100).assignment_location_type === 'parish' && db.facts.some((f) => f.status === 'current' && f.fact_type === 'assignment_current' && f.location_type === 'parish'));
+    await av.undoAutoAction(q, r.logId);
+    report('13b undo restores abbey cache', db.priests.get(100).parish === 'Sample Abbey' && db.priests.get(100).assignment_location_type === 'abbey');
+    db.corrections.set(51, correctionRow({ id: 51, av_findings: { confirming: EV, changeKind: 'assignment', dest: { id: null, name: 'Other Monastery', city: 'Albany', state: 'NY' }, notes: [] } }));
+    const bad = await av.applyOwnerCorrection(q, 51);
+    report('13c non-parish destination refused', !bad.ok && bad.reason === 'no-destination' && db.priests.get(100).parish === 'Sample Abbey');
   }
 
   const failed = results.filter((r) => !r.pass);

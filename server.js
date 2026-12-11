@@ -23,7 +23,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
-const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf } = require('./lib/verification-facts');
+const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -1203,7 +1203,7 @@ function profilePersonLd(p) {
     ld.worksFor = {
       '@type': assignmentLocationType(p) === 'parish' ? 'CatholicChurch' : 'Organization',
       name: cleanLocationName(p.parish),
-      url: `${SITE_URL}${locationLandingPath(p.state, p.city, p.parish)}`,
+      url: `${SITE_URL}${locationLandingPath(p.state, p.city, p.parish, p.assignment_location_type)}`,
     };
     if (p.city || p.state) {
       ld.worksFor.address = { '@type': 'PostalAddress' };
@@ -2610,7 +2610,7 @@ function massTimesHtml(p, opts) {
   // No Mass-times box when the stored "parish" is not a parish at all
   // (a directory section, an order's province, a diocesan office): a
   // "Find Mass times at United States Province" link is nonsense.
-  if (p.parish && assignmentKind(p) !== 'parish') return '';
+  if (p.parish && (assignmentLocationType(p) !== 'parish' || assignmentKind(p) !== 'parish')) return '';
   const parish = massTimesParish(p);
   const city = String(p.city || '').trim();
   const state = stateName(String(p.state || '').trim());
@@ -2802,7 +2802,7 @@ app.get('/api/search/suggest', async (req, res) => {
       }
     }
     const priestRows = (await pool.query(
-      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_life_verified FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_life_verified, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
     const cityRows = await cityPromise;
     const payload = {
@@ -3316,7 +3316,7 @@ app.get('/api/priests/batch', async (req, res) => {
   if (!unique.length) return res.json([]);
   try {
     const { rows } = await pool.query(
-      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_source_date, p.vf_life_verified,
+      `SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.user_added, p.life_status, p.verification_status, p.vf_assignment_current, p.vf_source_date, p.vf_life_verified, p.assignment_location_type,
               COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
@@ -4461,7 +4461,7 @@ app.get('/priest/:id', async (req, res) => {
   // that had their own try/catch keep it, with the same failure mode
   // (that block is simply not rendered); the pieces that had none
   // still fail the request exactly as before.
-  const parishKey = assignmentKind(p) === 'parish' ? (p.parish || '') : '';
+  const parishKey = assignmentKind(p) === 'parish' && assignmentLocationType(p) === 'parish' ? (p.parish || '') : '';
   const [stats, revs, church, cityCount, rel, parishInfo, responses, verifFacts] = await Promise.all([
     statsFor([p.id]),
     pool.query(`SELECT id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows),
@@ -4595,7 +4595,7 @@ app.get('/priest/:id', async (req, res) => {
   if (p.state && (STATE_NAMES[p.state] || isNonUsState(p.state))) crumbs.push({ label: isNonUsState(p.state) ? 'Outside the United States' : stateName(p.state), href: stateLandingPath(p.state) });
   if (p.city && p.state && (STATE_NAMES[p.state] || isNonUsState(p.state))) crumbs.push({ label: `${p.city}, ${stateName(p.state)}`, href: cityLandingPath(p.state, p.city) });
   if (p.parish && p.city && p.state && locationKind(p.parish) !== 'section') {
-    crumbs.push({ label: cleanLocationName(p.parish), href: locationLandingPath(p.state, p.city, p.parish) });
+    crumbs.push({ label: cleanLocationName(p.parish), href: locationLandingPath(p.state, p.city, p.parish, p.assignment_location_type) });
   }
   // P1-7 (Dec 11): a verified-current profile never carries an
   // unlabelled 2017 directory diocese in its breadcrumb. Use the
@@ -4848,7 +4848,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   // working page, not a dead end — view the profile, rate another priest
   // at the same parish (the profile's related block), save the priest,
   // or keep browsing.
-  const prow = (await pool.query(`SELECT name, parish, city, state FROM priests WHERE id=$1`, [pid])).rows[0] || {};
+  const prow = (await pool.query(`SELECT name, parish, city, state, assignment_location_type FROM priests WHERE id=$1`, [pid])).rows[0] || {};
   // The "rate another" step goes to the parish page when the parish
   // has one (the T2 second door), and falls back to the profile's
   // related block when it does not.
@@ -4857,7 +4857,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   if (prow.parish && prow.city && prow.state) {
     try {
       const info = await parishPageInfo(prow.parish, prow.city, prow.state);
-      if (info) { parishHref = parishLandingPath(prow.state, prow.city, prow.parish); parishPriestCount = info.n; }
+      if (info) { parishHref = parishLandingPath(prow.state, prow.city, prow.parish, prow.assignment_location_type); parishPriestCount = info.n; }
     } catch (e) { console.error('confirmation parish link failed', e.message); }
   }
   const nextSteps = `<h2>What next?</h2><ul class="next-steps">
@@ -5315,9 +5315,15 @@ function locationKind(name) {
   }
   return assignmentKind({ parish: n });
 }
-function locationLandingPath(state, city, parish) {
-  const kind = locationKind(parish);
-  const base = kind === 'parish' ? 'parish' : 'location';
+function consensusLocationType(types, parish) {
+  const uniq = [...new Set((types || []).filter((t) => LOCATION_TYPES.includes(t)))];
+  if (uniq.length > 1) return 'conflict';
+  if (!uniq.length) return null;
+  return resolveLocationType(parish, uniq[0]) || 'conflict';
+}
+function locationLandingPath(state, city, parish, explicitType) {
+  const typed = explicitType === 'conflict' ? 'conflict' : (LOCATION_TYPES.includes(explicitType) ? (resolveLocationType(parish, explicitType) || 'conflict') : null);
+  const base = typed ? (typed === 'parish' ? 'parish' : 'location') : (locationKind(parish) === 'parish' ? 'parish' : 'location');
   return `/${base}/${slugifyPlace(state)}/${slugifyPlace(city)}/${slugifyPlace(cleanLocationName(parish))}`;
 }
 function cityLandingPath(state, city) { return `/place/${slugifyPlace(state)}/${slugifyPlace(city)}`; }
@@ -5377,7 +5383,7 @@ function stateLandingPath(state) {
   if (isNonUsState(state)) return '/state/outside-us';
   return `/state/${slugifyPlace(state)}`;
 }
-function parishLandingPath(state, city, parish) { return locationLandingPath(state, city, parish); }
+function parishLandingPath(state, city, parish, explicitType) { return locationLandingPath(state, city, parish, explicitType); }
 // Whether one parish entity carries a live stored schedule, under
 // exactly the content gate's definition (PARISH_LIVE_SCHEDULE_SQL:
 // a current version with at least one rule, checked within the
@@ -5600,6 +5606,7 @@ async function landingPaths() {
     `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n,
             COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated,
+            (array_agg(DISTINCT p.assignment_location_type) FILTER (WHERE p.assignment_location_type IS NOT NULL)) AS location_types,
             MAX(${PROFILE_LASTMOD_SQL}) AS lastmod
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
@@ -5609,7 +5616,8 @@ async function landingPaths() {
   const parishes = [];
   for (const g of parishGroups) {
     if (locationKind(g.parish) === 'section') continue;
-    const path = locationLandingPath(g.state, g.city, g.parish);
+    g.location_type = consensusLocationType(g.location_types, g.parish);
+    const path = locationLandingPath(g.state, g.city, g.parish, g.location_type);
     if (seenLoc.has(path)) continue;
     seenLoc.add(path);
     parishes.push(g);
@@ -5652,7 +5660,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have that page. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
   const rows = (await pool.query(
-    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.verification_status, p.life_status FROM priests p
+    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
      WHERE p.status='approved' AND p.state=$1 AND UPPER(LEFT(p.name, 1))=$2
        AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
@@ -5706,7 +5714,7 @@ app.get('/place/:state/:city', async (req, res) => {
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
     landingTopRated('p.state=$1 AND p.city=$2', [state, city], means),
     pool.query(
-      `SELECT id, name, parish, vf_assignment_current, vf_source_date, verification_status, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
+      `SELECT id, name, parish, vf_assignment_current, vf_source_date, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
     (async () => {
       try {
         return (await pool.query(
@@ -5836,7 +5844,7 @@ app.get('/diocese/:code', async (req, res) => {
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
-    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, verification_status, life_status FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
+    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
   const dioListHtml = (rows) => {
     const byCity = new Map();
     for (const r of rows) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
@@ -6005,14 +6013,15 @@ async function locationPage(req, res) {
   let city = cityMatch ? cityMatch.city : null;
   let parish = null;
   let ent = null;
+  let groupType = null;
   if (city) {
     const groups = (await pool.query(
-      `SELECT parish, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
+      `SELECT parish, COUNT(*)::int AS n, (array_agg(DISTINCT assignment_location_type) FILTER (WHERE assignment_location_type IS NOT NULL)) AS location_types FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
     const slugMatches = (name) => slugifyPlace(cleanLocationName(name)) === parishSlug
       || oldSlugifyPlace(name) === parishSlug || oldSlugifyPlace(cleanLocationName(name)) === parishSlug
       || slugifyPlace(name) === parishSlug;
     const gMatch = groups.filter((r) => slugMatches(r.parish)).sort((a, b) => b.n - a.n)[0];
-    if (gMatch) parish = gMatch.parish;
+    if (gMatch) { parish = gMatch.parish; groupType = consensusLocationType(gMatch.location_types, parish); }
   }
   if (!parish) {
     try {
@@ -6025,16 +6034,17 @@ async function locationPage(req, res) {
     } catch (e) { console.error('parish entity route resolution failed', e.message); }
     if (!parish) return notFound();
   }
-  const kind = locationKind(parish);
+  const kind = groupType ? (groupType === 'parish' ? 'parish' : 'location') : locationKind(parish);
   // P1-5: a directory section heading was never a place; its old
   // URL is gone for good (410), not a missing page that might return.
   if (kind === 'section') return res.status(410).send(page('Gone', '<h1>Gone</h1><p>That was a directory section heading, not a parish. <a href="/browse">Browse the directory</a> instead.</p>', '', { noindex: true }));
   const displayParish = cleanLocationName(parish);
-  const canonicalPath = locationLandingPath(state, city, parish);
+  const canonicalPath = locationLandingPath(state, city, parish, groupType);
   if (req.path !== canonicalPath) return res.redirect(301, canonicalPath);
   const info = await parishPageInfo(parish, city, state);
   if (!info) return notFound();
-  if (!ent) ent = await parishEntity(parish, city, state);
+  if (kind !== 'parish') ent = null;
+  if (!ent && kind === 'parish') ent = await parishEntity(parish, city, state);
   const sched = ent ? await parishSchedule(ent.id) : null;
   const finderOpts = ent && ent.diocese_finder_url
     ? { finderUrl: ent.diocese_finder_url, finderLabel: ent.diocese_code && DIOCESE_NAMES[ent.diocese_code] ? dioceseOfficialName(ent.diocese_code) : 'diocesan' }
@@ -6068,7 +6078,7 @@ async function locationPage(req, res) {
     { label: displayParish },
   ];
   const parishLabel = `${displayParish}, ${city}, ${state}`;
-  const typedKind = locationTypeOf(parish);
+  const typedKind = LOCATION_TYPES.includes(groupType) ? groupType : (groupType === 'conflict' ? null : locationTypeOf(parish));
   const placeWord = kind === 'parish' ? 'parish' : typedKind ? LOCATION_TYPE_LABELS[typedKind].toLowerCase() : 'location';
   const orgLd = kind === 'parish'
     ? (parishChurchLd(ent) ? [parishChurchLd(ent)] : [])
@@ -6131,7 +6141,7 @@ async function locationPage(req, res) {
     <section class="home-section" id="listed-priests"><div class="section-head"><h2>${LISTED_PRIESTS_HEADING}</h2></div><ul class="parish-priests">${rowsHtml || `<li class="parish-priest">No verified current assignments at this ${placeWord}.</li>`}</ul></section>
     ${unverifiedRowsHtml ? `<section class="home-section"><div class="section-head"><h2>Unverified 2017 listings</h2></div><ul class="parish-priests">${unverifiedRowsHtml}</ul></section>` : ''}
     ${nearbyHtml}
-    ${massTimesHtml({ parish, city, state }, finderOpts)}
+    ${kind === 'parish' ? massTimesHtml({ parish, city, state }, finderOpts) : ''}
   `, '', {
     canonical: canonicalPath,
     fullTitle: cappedTitle([`${parishLabel} | RateMyFather`, parishLabel, `${displayParish}, ${city}`, displayParish]),
@@ -6166,7 +6176,7 @@ async function buildSitemaps() {
   files.set('sitemap-states.xml', urlsetXml(landing.states.map((r) => ({ path: stateLandingPath(r.state), lastmod: r.lastmod }))));
   files.set('sitemap-dioceses.xml', urlsetXml(landing.dioceses.map((r) => ({ path: dioceseLandingPath(r.diocese_code), lastmod: r.lastmod }))));
   files.set('sitemap-cities.xml', urlsetXml(landing.cities.map((r) => ({ path: cityLandingPath(r.state, r.city), lastmod: r.lastmod }))));
-  files.set('sitemap-locations.xml', urlsetXml(landing.parishes.map((g) => ({ path: locationLandingPath(g.state, g.city, g.parish), lastmod: g.lastmod }))));
+  files.set('sitemap-locations.xml', urlsetXml(landing.parishes.map((g) => ({ path: locationLandingPath(g.state, g.city, g.parish, g.location_type), lastmod: g.lastmod }))));
   const { rows } = await pool.query(
     `SELECT p.id, ${PROFILE_LASTMOD_SQL} AS lastmod FROM priests p
      WHERE p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
@@ -7947,7 +7957,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
     const { rows: priestRowsAll } = await pool.query(
-      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, vf_source_date, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
+      `SELECT id, name, parish, city, state, diocese_code, life_status, verification_status, vf_assignment_current, vf_source_date, assignment_location_type, ordination_year, user_added, status FROM priests WHERE id = ANY($1)`,
       [[...priestIds]]);
     priestRowsAll.forEach((p) => priestMap.set(Number(p.id), p));
   }
@@ -8585,13 +8595,13 @@ function dqScoredSql() {
       SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.ordination_year, p.verified_at, p.verification_status, k.kind,
         (CASE WHEN EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') THEN 25 ELSE 0 END
          + CASE WHEN p.vf_assignment_current IS NOT TRUE THEN 20 ELSE 0 END
-         + CASE WHEN k.kind NOT IN ('parish','chaplaincy','education','healthcare') THEN 20 ELSE 0 END
+         + CASE WHEN p.assignment_location_type IS NULL AND k.kind NOT IN ('parish','chaplaincy','education','healthcare') THEN 20 ELSE 0 END
          + CASE WHEN d.name IS NOT NULL THEN 15 ELSE 0 END
          + CASE WHEN p.city IS NULL OR btrim(p.city) = '' THEN 10 ELSE 0 END
          + CASE WHEN p.ordination_year < 1965 THEN 10 ELSE 0 END) AS score,
         EXISTS (SELECT 1 FROM reviews r WHERE r.priest_id = p.id AND r.status='approved') AS has_r,
         (p.vf_assignment_current IS NOT TRUE) AS has_v,
-        (k.kind NOT IN ('parish','chaplaincy','education','healthcare')) AS has_k,
+        (p.assignment_location_type IS NULL AND k.kind NOT IN ('parish','chaplaincy','education','healthcare')) AS has_k,
         (d.name IS NOT NULL) AS has_d,
         (p.city IS NULL OR btrim(p.city) = '') AS has_c,
         (p.ordination_year < 1965) AS has_a,
