@@ -23,6 +23,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
+const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -818,8 +819,17 @@ function hasFreshEvidence(p) {
   const now = Date.now();
   return !!d && d.getTime() >= now - 365.25 * 24 * 3600 * 1000 && d.getTime() <= now + 24 * 3600 * 1000;
 }
+// Typed assignment locations (migration 026): the stored explicit
+// type wins; legacy rows derive it from the name, so a specific
+// abbey/monastery/office is assignable while sections, provinces and
+// bare roles stay null. Non-parish types are never called parishes.
+function assignmentLocationType(p) {
+  if (!p || !p.parish) return null;
+  if (LOCATION_TYPES.includes(p.assignment_location_type)) return p.assignment_location_type;
+  return locationTypeOf(p.parish);
+}
 function isVerifiedCurrent(p) {
-  return p.life_status === 'active' && p.verification_status === 'verified' && WORKPLACE_KINDS.has(assignmentKind(p)) && p.vf_assignment_current === true && hasFreshEvidence(p);
+  return p.life_status === 'active' && p.verification_status === 'verified' && !!assignmentLocationType(p) && p.vf_assignment_current === true && hasFreshEvidence(p);
 }
 // Checked assignment whose evidence is stale or undated (never
 // "current"): dated -> confirmed-as-of wording, undated -> neutral.
@@ -836,7 +846,7 @@ const FRESH_VF_SQL = (alias) => `(${alias}vf_assignment_current AND ${alias}vf_s
 // evidence. Sitemap, indexable, parish and hub counts all use this
 // instead of fresh-evidence-only copies, so they cannot diverge
 // from the badge/noindex test on the profile itself.
-const VERIFIED_CURRENT_SQL_P = `(p.life_status = 'active' AND p.verification_status = 'verified' AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare') AND ${FRESH_VF_SQL('p.')})`;
+const VERIFIED_CURRENT_SQL_P = `(p.life_status = 'active' AND p.verification_status = 'verified' AND (p.assignment_location_type IS NOT NULL OR ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare')) AND ${FRESH_VF_SQL('p.')})`;
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
 // such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
@@ -851,6 +861,8 @@ function assignment(p) {
     const kind = assignmentKind(p);
     if (kind === 'section') {
       parts.push('2017 directory section: ' + esc(p.parish));
+    } else if (p.vf_assignment_current && p.verification_status === 'verified' && p.life_status === 'active' && assignmentLocationType(p) && assignmentLocationType(p) !== 'parish') {
+      parts.push((isVerifiedCurrent(p) ? 'Currently at ' : 'Listed at ') + esc(p.parish) + ` <span class="assign-note">(${esc(LOCATION_TYPE_LABELS[assignmentLocationType(p)].toLowerCase())} assignment; not a parish)</span>`);
     } else if (kind === 'order') {
       parts.push('Listed under ' + esc(p.parish) + ' <span class="assign-note">(religious order listing in the 2017 directory; no parish assignment recorded)</span>');
     } else if (kind === 'office') {
@@ -887,6 +899,8 @@ function assignmentText(p) {
     const kind = assignmentKind(p);
     if (kind === 'section') {
       parts.push('2017 directory section: ' + p.parish);
+    } else if (p.vf_assignment_current && p.verification_status === 'verified' && p.life_status === 'active' && assignmentLocationType(p) && assignmentLocationType(p) !== 'parish') {
+      parts.push((isVerifiedCurrent(p) ? 'Currently at ' : 'Listed at ') + p.parish + ` (${LOCATION_TYPE_LABELS[assignmentLocationType(p)].toLowerCase()} assignment; not a parish)`);
     } else if (kind === 'order') {
       parts.push('Listed under ' + p.parish + ' (religious order listing in the 2017 directory; no parish assignment recorded)');
     } else if (kind === 'office') {
@@ -1139,7 +1153,7 @@ function verificationHtml(p, facts) {
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
-  if (vs === 'verified' && p.vf_assignment_current && !isVerifiedCurrent(p) && p.life_status === 'active' && WORKPLACE_KINDS.has(assignmentKind(p))) {
+  if (vs === 'verified' && p.vf_assignment_current && !isVerifiedCurrent(p) && p.life_status === 'active' && assignmentLocationType(p)) {
     const d = vfSourceDate(p);
     if (d) return { badge: staleAssignmentBadge(p), fact: statusRow(`The assignment shown was confirmed as of ${esc(fmtVerifiedDate(d))}. That evidence is more than 12 months old, so it is not shown as a verified current assignment.`) };
     return { badge: staleAssignmentBadge(p), fact: statusRow('The assignment shown was checked, but the source has no date, so it is not shown as a verified current assignment.') };
@@ -1185,9 +1199,9 @@ function profilePersonLd(p) {
     && (isVerifiedCurrent(p) || p.vf_life_verified || p.verification_status === 'verified')) {
     ld.jobTitle = 'Catholic priest';
   }
-  if (!p.user_added && isVerifiedCurrent(p) && p.parish && WORKPLACE_KINDS.has(assignmentKind(p))) {
+  if (!p.user_added && isVerifiedCurrent(p) && p.parish && assignmentLocationType(p) && assignmentLocationType(p) !== 'religious_house') {
     ld.worksFor = {
-      '@type': assignmentKind(p) === 'parish' ? 'CatholicChurch' : 'Organization',
+      '@type': assignmentLocationType(p) === 'parish' ? 'CatholicChurch' : 'Organization',
       name: cleanLocationName(p.parish),
       url: `${SITE_URL}${locationLandingPath(p.state, p.city, p.parish)}`,
     };
@@ -3749,7 +3763,7 @@ app.get('/browse', async (req, res) => {
   const assignExplicit = ['current', 'listing', 'all'].includes(String(req.query.assign || '')) ? String(req.query.assign) : '';
   const assignParam = assignExplicit || ((q || FILTERS[filter] || ratedParam) ? 'all' : 'current');
   const kindParam = LISTING_KINDS.includes(String(req.query.kind || '')) ? String(req.query.kind) : '';
-  const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef, dateRef) => {
+  const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef, dateRef, typeRef) => {
     const conds = [];
     const existsRv = `EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
     const countRv = `(SELECT COUNT(*) FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
@@ -3762,13 +3776,13 @@ app.get('/browse', async (req, res) => {
     // retained inside the vf derivation, and the kind test stays as
     // the SQL mirror of the card label.
     const freshRef = `(${lifeRef} = 'active' AND ${verifRef} = 'verified' AND ${vfRef} AND ${dateRef} IS NOT NULL AND ${dateRef} >= CURRENT_DATE - INTERVAL '12 months' AND ${dateRef} <= CURRENT_DATE + INTERVAL '1 day')`;
-    if (assignParam === 'current') conds.push(`${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare')`);
-    if (assignParam === 'listing') conds.push(`NOT (${freshRef} AND ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
+    if (assignParam === 'current') conds.push(`${freshRef} AND (${typeRef} IS NOT NULL OR ${kindExpr} IN ('parish','chaplaincy','education','healthcare'))`);
+    if (assignParam === 'listing') conds.push(`NOT (${freshRef} AND (${typeRef} IS NOT NULL OR ${kindExpr} IN ('parish','chaplaincy','education','healthcare')))`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
     return conds;
   };
-  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current', 'priests.vf_source_date');
-  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current', 'p.vf_source_date');
+  const dirConds = dirCondsFor('priests.id', 'parish', 'life_status', 'verification_status', 'priests.vf_assignment_current', 'priests.vf_source_date', 'priests.assignment_location_type');
+  const dirCondsP = dirCondsFor('p.id', 'p.parish', 'p.life_status', 'p.verification_status', 'p.vf_assignment_current', 'p.vf_source_date', 'p.assignment_location_type');
   const whereAll = [...where, ...dirConds];
   let cards = [];
   let totalCount = 0;
@@ -5685,7 +5699,7 @@ app.get('/place/:state/:city', async (req, res) => {
   const [stats, top, list, parishGroups, dioRows, stateCount] = await Promise.all([
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P} AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current,
             COUNT(DISTINCT p.id) FILTER (WHERE ${INDEXABLE_PROFILE_SQL})::int AS indexable,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -5812,7 +5826,7 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P} AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current
+            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
@@ -5923,7 +5937,7 @@ app.get('/state/:state', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P} AND ${listingKindSql('p.parish')} IN ('parish','chaplaincy','education','healthcare'))::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -6054,7 +6068,8 @@ async function locationPage(req, res) {
     { label: displayParish },
   ];
   const parishLabel = `${displayParish}, ${city}, ${state}`;
-  const placeWord = kind === 'parish' ? 'parish' : 'location';
+  const typedKind = locationTypeOf(parish);
+  const placeWord = kind === 'parish' ? 'parish' : typedKind ? LOCATION_TYPE_LABELS[typedKind].toLowerCase() : 'location';
   const orgLd = kind === 'parish'
     ? (parishChurchLd(ent) ? [parishChurchLd(ent)] : [])
     : [{ '@context': 'https://schema.org', '@type': 'Organization', name: displayParish, url: `${SITE_URL}${canonicalPath}` }];
@@ -6109,7 +6124,7 @@ async function locationPage(req, res) {
     <div class="section-head"><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${locationLede}</p>
     ${rateCta}
-    <p class="small">Sit in these pews? Share this page with a fellow parishioner. ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
+    <p class="small">${kind === 'parish' ? 'Sit in these pews? Share this page with a fellow parishioner.' : `Share this ${esc(placeWord)} page.`} ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
@@ -6300,7 +6315,7 @@ app.get('/about', async (req, res) => {
     // R5-4: one canonical verified-current predicate, identical to
     // isVerifiedCurrent() and the Browse "Verified current" filter,
     // so About and Browse can never print different counts.
-    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare') AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
+    const vcSql = `(life_status = 'active' AND verification_status = 'verified' AND (assignment_location_type IS NOT NULL OR ${listingKindSql('parish')} IN ('parish','chaplaincy','education','healthcare')) AND vf_assignment_current AND vf_source_date IS NOT NULL AND vf_source_date >= CURRENT_DATE - INTERVAL '12 months' AND vf_source_date <= CURRENT_DATE + INTERVAL '1 day')`;
     const r = (await pool.query(`SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
@@ -8315,6 +8330,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <label>City <input type="text" name="city" value="${esc(st.new_city || (p ? p.city || '' : ''))}" maxlength="120"></label>
     <label>State <input type="text" name="state" value="${esc(st.new_state || (p ? p.state || '' : ''))}" maxlength="2" size="3"></label>
     <label>Role <input type="text" name="role" value="${esc(st.new_role || '')}" maxlength="120"></label>
+    <label>Location type <select name="location_type"><option value="">Derive from name</option>${LOCATION_TYPES.map((t) => `<option value="${t}"${st.new_location_type === t ? ' selected' : ''}>${LOCATION_TYPE_LABELS[t]}</option>`).join('')}</select></label>
     <label>Life status <select name="life_status">${lifeOpts}</select></label>
     <label>Death date (deceased only) <input type="date" name="death_date" value="${esc(dateStr(st.death_date) || '')}"></label>
     </div></details>

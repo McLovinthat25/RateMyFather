@@ -38,13 +38,15 @@ function staging(id, recordId, extra) {
 
 function makeDb() {
   return {
-    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)]]),
+    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)]]),
     verification_staging: new Map([
       [101, staging(101, 1)],
       [102, staging(102, 2, { source_date: staleDate })],
       [103, staging(103, 3, { decision: 'ambiguous', flags: 'human_review' })],
       [104, staging(104, 4, { decision: 'not_listed', new_parish: null, new_city: null, new_state: null, new_role: null, quote: null })],
       [105, staging(105, 5, { decision: 'deceased', new_parish: null, new_city: null, new_state: null, new_role: null })],
+      [106, staging(106, 6, { new_parish: 'Sample Abbey', new_role: null })],
+      [107, staging(107, 7, { new_parish: 'United States Province', new_role: null })],
     ]),
     facts: [
       { id: 201, priest_id: 1, fact_type: 'assignment_current', claim: 'At St. Old', source_name: 'old', source_url: null, source_date: staleDate, verified_at: staleDate, evidence_class: 'sweep_other', what_it_proves: 'old', process: 'sample', status: 'current', previous_value: null, correction_note: null },
@@ -96,7 +98,7 @@ function makeQuery(db) {
       const conditional = t.includes("review_status IN ('pending','parked')");
       if (!row || (conditional && (row.published || !['pending', 'parked'].includes(row.review_status)))) return { rows: [] };
       row.decision = params[1]; row.new_parish = params[2]; row.new_city = params[3];
-      row.new_state = params[4]; row.new_role = params[5]; row.death_date = params[6];
+      row.new_state = params[4]; row.new_role = params[5]; row.death_date = params[6]; row.new_location_type = params[7];
       return { rows: [{ id: row.id }] };
     }
     if (t.includes('UPDATE verification_staging SET review_status=$2, published=FALSE')) {
@@ -121,7 +123,7 @@ function makeQuery(db) {
         id, priest_id: params[0], fact_type: params[1], claim: params[2], source_name: params[3],
         source_url: params[4], source_date: params[5], verified_at: params[6],
         evidence_class: params[7], what_it_proves: params[8], process: 'owner-staging-review-2026-12',
-        status: 'current', previous_value: null, correction_note: null,
+        status: 'current', previous_value: null, correction_note: null, location_type: params[9],
       });
       return { rows: [{ id }] };
     }
@@ -230,6 +232,17 @@ function check(name, cond) {
   check('deceased without date refused', !r.ok && r.reason === 'missing-death-date' && db.priests.get(5).life_status === 'active');
   r = await oa.stagingDecision(q, 105, 'approve', { decision: 'deceased', parish: '', city: '', state: '', role: '', life_status: 'deceased', death_date: '2026-01-15' });
   check('deceased with date publishes, row kept', r.ok && db.priests.get(5).life_status === 'deceased' && db.priests.get(5).death_date === '2026-01-15' && db.priests.get(5).vf_assignment_current === false);
+
+  // 6. Typed locations: abbey publishes as abbey, province never.
+  r = await oa.stagingDecision(q, 106, 'approve', form({ parish: 'Sample Abbey', role: '' }));
+  check('abbey assignment publishes typed, not parish', r.ok && db.priests.get(6).assignment_location_type === 'abbey' && db.priests.get(6).parish_id === null && db.facts.some((f) => f.priest_id === 6 && f.fact_type === 'assignment_current' && f.location_type === 'abbey' && /Listed at Sample Abbey.*\(abbey\)/.test(f.claim)));
+  const abbeyLog = r.logId;
+  await oa.undoOwnerAction(q, abbeyLog);
+  check('undo abbey restores queue', db.verification_staging.get(106).review_status === 'pending' && !db.facts.some((f) => f.priest_id === 6));
+  r = await oa.stagingDecision(q, 107, 'approve', form({ parish: 'United States Province', role: '' }));
+  check('abstract province refused', !r.ok && r.reason === 'not-a-workplace');
+  r = await oa.stagingDecision(q, 106, 'approve', form({ parish: 'Sample Abbey', role: '', location_type: 'parish' }));
+  check('abbey disguised as parish refused', !r.ok && r.reason === 'location-type-mismatch');
 
   check('backup log + audit rows written', db.log.length >= 8 && db.audit.length >= 8);
   console.log(failures ? `\n${failures} FAILURES` : '\nSAMPLE TEST PASS: staging approve, stale refusal, save, park/unpark, reject, not_listed, deceased, duplicate refusal, backup/audit and undo all worked.');

@@ -225,6 +225,7 @@ async function main() {
     SITE_URL: 'https://ratemyfather.com',
     WORKPLACE_KINDS: new Set(['parish', 'chaplaincy', 'education', 'healthcare']),
     assignmentKind: (p) => p._kind || 'parish',
+    assignmentLocationType: (p) => p._type || 'parish',
     isVerifiedCurrent: (p) => !!p._vc,
     locationLandingPath: (state, city, parish) => `/parish/${String(state).toLowerCase()}/${String(city).toLowerCase()}/x`,
   });
