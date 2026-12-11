@@ -2625,6 +2625,21 @@ function massTimesHtml(p, opts) {
 // live lists when it runs, but rendering them here means the dropdowns work
 // with no JavaScript too, and an active place filter survives a text-search
 // refine even if the script fails to load.
+// P4-3 (Dec 11): place lists and browse totals change slowly.
+// Place rows cache 10 minutes per state (bishop toggle in the key);
+// browse COUNTs cache 60 seconds per exact SQL+params. No personal
+// data, no HTML caching, CSP nonce unaffected.
+const placeRowsCache = new Map();
+const browseCountCache = new Map();
+async function cachedBrowseCount(sql, params) {
+  const key = sql + '|' + JSON.stringify(params);
+  const hit = browseCountCache.get(key);
+  if (hit && Date.now() - hit.at < 60 * 1000) return hit.n;
+  const n = (await pool.query(sql, params)).rows[0].n;
+  if (browseCountCache.size > 200) browseCountCache.clear();
+  browseCountCache.set(key, { at: Date.now(), n });
+  return n;
+}
 async function placeOptions(state, city, diocese) {
   const stRaw = String(state || '');
   const st = stRaw.toLowerCase() === OUTSIDE_US || isNonUsState(stRaw) ? OUTSIDE_US.toUpperCase() : stRaw.toUpperCase();
@@ -2638,11 +2653,14 @@ async function placeOptions(state, city, diocese) {
     // diocese lists depend only on the state parameter, not on each
     // other's results), so fetch them together instead of in sequence
     // (search improvement pass, Dec 1, 2026). Output is unchanged.
-    const [stRows, cRows, dRows] = await Promise.all([
+    const cacheKey = st + '|' + bishopBrowseInclude;
+    const cachedRows = placeRowsCache.get(cacheKey);
+    const [stRows, cRows, dRows] = (cachedRows && Date.now() - cachedRows.at < 10 * 60 * 1000) ? cachedRows.rows : await Promise.all([
       pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`).then((r) => r.rows),
       st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
       st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
     ]);
+    placeRowsCache.set(cacheKey, { at: Date.now(), rows: [stRows, cRows, dRows] });
     stateOpts += groupedStateOptionsHtml(stRows.map((r) => r.state), st);
     cityOpts += [...cRows].sort((a, b) => String(a.city).localeCompare(String(b.city)))
       .map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
@@ -3789,8 +3807,8 @@ app.get('/browse', async (req, res) => {
     let rows = [];
     // The total count does not depend on the page rows; start it now
     // and collect it after (performance pass, Dec 3, 2026).
-    const countPromise = pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
-      .then((r) => { totalCount = r.rows[0].n; })
+    const countPromise = cachedBrowseCount(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
+      .then((n) => { totalCount = n; })
       .catch((e) => { console.error(e.message); });
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
@@ -3804,8 +3822,8 @@ app.get('/browse', async (req, res) => {
     let rows = [];
     // The total count does not depend on the page rows or their stats;
     // start it now and collect it after (performance pass, Dec 3, 2026).
-    const countPromise = pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
-      .then((r) => { totalCount = r.rows[0].n; })
+    const countPromise = cachedBrowseCount(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
+      .then((n) => { totalCount = n; })
       .catch((e) => { console.error(e.message); });
     try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
@@ -6422,12 +6440,12 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <h2>How long data is kept</h2>
   <ul>
     <li>Published reviews, and the abuse-prevention hash stored with each one: for as long as the review is published. Both are deleted when the review is deleted.</li>
-    <li>Contact details you give in a report or a correction: deleted 12 months after the request is resolved.</li>
+    <li>Contact details you give in a correction: deleted 12 months after the request is resolved. The report form collects no contact details.</li>
     <li>Legal notices and removal requests: deleted 3 years after the request is resolved.</li>
     <li>Search terms that returned no result: deleted after 90 days.</li>
     <li>Game and trivia scores and display names: deleted after 12 months.</li>
     <li>The log of refused review submissions: deleted after 12 months.</li>
-    <li>Server logs: deleted after 30 days.</li>
+    <li>Server logs: held by the hosting provider under its own retention, which the site does not control. The site keeps no separate log archive.</li>
   </ul>
   <p>A scheduled job deletes these records every day.</p>
   <h2>Your privacy rights</h2>
@@ -6461,7 +6479,7 @@ app.get('/moderation', async (req, res) => {
   <tr><th scope="row">Report on a review</th><td>3 days</td><td>${medCell(med.report_n, med.report_med)}</td></tr>
   <tr><th scope="row">Correction request</th><td>7 days</td><td>${medCell(med.corr_n, med.corr_med)}</td></tr>
   <tr><th scope="row">Legal notice, reply or removal request</th><td>acknowledged in 2 business days, decided in 10 days</td><td>${medCell(med.legal_n, med.legal_med)}</td></tr>
-  <tr><th scope="row">Privacy request</th><td>30 days</td><td>Fewer than 5 requests</td></tr>
+  <tr><th scope="row">Privacy request</th><td>30 days</td><td>Target only: privacy requests arrive by email and are not in the queue table, so no median is published</td></tr>
   </tbody></table>`;
     countsHtml = `<h2>Moderation counts</h2>
   <p>Computed from the moderation records each time this page loads (today: ${new Date().toISOString().slice(0, 10)}):</p>
@@ -6506,16 +6524,16 @@ app.get('/moderation', async (req, res) => {
 
 
 app.get('/moderation/reports/2026-q4', async (req, res) => {
-  let body = '<p>Counts are computed from the moderation records each time this page loads.</p>';
+  let body = '<p>Counts cover items created in 2026 Q4 (1 October to 31 December 2026) only, by their current status. They are computed from the moderation records each time this page loads; a frozen snapshot table is still staged, so a status decided after the quarter can still move a row between statuses, but no later item can enter these counts.</p>';
   try {
     const r = (await pool.query(`SELECT
-      (SELECT COUNT(*) FROM reviews WHERE status='approved')::int AS published,
-      (SELECT COUNT(*) FROM reviews WHERE status='pending')::int AS held,
-      (SELECT COUNT(*) FROM reviews WHERE status='rejected')::int AS rejected,
-      (SELECT COUNT(*) FROM reports)::int AS reports,
-      (SELECT COUNT(*) FROM corrections)::int AS corrections,
-      (SELECT COUNT(*) FROM legal_notices)::int AS legal,
-      (SELECT COUNT(*) FROM priest_responses)::int AS responses`)).rows[0];
+      (SELECT COUNT(*) FROM reviews WHERE status='approved' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS published,
+      (SELECT COUNT(*) FROM reviews WHERE status='pending' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS held,
+      (SELECT COUNT(*) FROM reviews WHERE status='rejected' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS rejected,
+      (SELECT COUNT(*) FROM reports WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS reports,
+      (SELECT COUNT(*) FROM corrections WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS corrections,
+      (SELECT COUNT(*) FROM legal_notices WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS legal,
+      (SELECT COUNT(*) FROM priest_responses WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS responses`)).rows[0];
     body += `<ul><li>Reviews published: ${r.published}</li><li>Reviews held: ${r.held}</li><li>Reviews rejected: ${r.rejected}</li><li>Reports received: ${r.reports}</li><li>Correction, reply and removal requests: ${r.corrections}</li><li>Legal notices: ${r.legal}</li><li>Priest or parish responses published: ${r.responses}</li></ul>`;
   } catch (e) { console.error('transparency snapshot failed', e.message); }
   res.send(infoPage('Moderation report 2026 Q4', body, { canonical: '/moderation/reports/2026-q4', statusLine: true, description: 'Quarterly moderation counts for RateMyFather, 2026 Q4.' }));
