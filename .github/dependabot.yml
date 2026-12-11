@@ -1,0 +1,18 @@
+# O-2 dependency updates (Batch 5, Dec 8, 2026). LOCAL ONLY until
+# pushed with a token that has workflow/config scope; the offline
+# tests workflow (.github/workflows/offline-tests.yml) is likewise
+# not live yet (GitHub returned 404 for the workflow path on push).
+# Weekly, grouped minor/patch. Major bumps (e.g. express 4 -> 5)
+# arrive as their own PR and must never auto-merge.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
