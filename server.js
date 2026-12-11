@@ -626,6 +626,29 @@ async function approvedReviewTotal() {
   } catch (e) { console.error('review total failed', e.message); }
   return reviewTotalCache.n;
 }
+// Growth #5 (Dec 11): one quiet weekly line, cached 5 minutes.
+// Reviews are approved reviews created in the last 7 days; newly
+// verified means a current assignment_current fact whose verified_at
+// (when the source was consulted, never the source date) is in the
+// window, distinct priests, browse-visible only. Zero parts are
+// omitted, never smoothed.
+let weeklyCache = { at: 0, line: '' };
+async function weeklyLineHtml() {
+  if (weeklyCache.at && Date.now() - weeklyCache.at < 5 * 60 * 1000) return weeklyCache.line;
+  try {
+    const r = (await pool.query(
+      `SELECT (SELECT COUNT(*)::int FROM reviews WHERE status='approved' AND created_at >= NOW() - INTERVAL '7 days') AS reviews,
+              (SELECT COUNT(DISTINCT p.id)::int FROM verification_facts f JOIN priests p ON p.id = f.priest_id
+                WHERE f.fact_type='assignment_current' AND f.status='current'
+                  AND f.verified_at >= CURRENT_DATE - INTERVAL '7 days' AND f.verified_at <= CURRENT_DATE
+                  AND p.status='approved' AND ${ACTIVE_WHERE_P}) AS verified`)).rows[0];
+    const parts = [];
+    if (r && r.reviews > 0) parts.push(`${r.reviews} new review${r.reviews === 1 ? '' : 's'}`);
+    if (r && r.verified > 0) parts.push(`${r.verified.toLocaleString()} priest${r.verified === 1 ? '' : 's'} newly verified`);
+    weeklyCache = { at: Date.now(), line: parts.length ? `<p class="small weekly-line">This week: ${parts.join(' &middot; ')}.</p>` : '' };
+  } catch (e) { console.error('weekly line failed', e.message); weeklyCache = { at: Date.now(), line: '' }; }
+  return weeklyCache.line;
+}
 function earlyRankingLede(n) {
   return `Ranked with small samples weighted toward the average; review counts are on every card. These are early rankings: the whole directory holds ${n} approved review${n === 1 ? '' : 's'} so far.`;
 }
@@ -1214,9 +1237,9 @@ function saveBtn(p, label) {
 // apart in analytics: utm_source=share, utm_medium=<surface>.
 // Outbound channel links (community posts, etc.) use the convention
 // utm_source=<channel>, utm_medium=community, utm_campaign=<push>.
-function shareBtnHtml({ label, path, medium, text, title }) {
+function shareBtnHtml({ label, path, medium, text, title, cls }) {
   const url = `${SITE_URL}${path}?utm_source=share&utm_medium=${encodeURIComponent(medium)}`;
-  return `<button type="button" class="btn btn--ghost btn--sm" data-share data-share-url="${esc(url)}" data-share-text="${esc(text || '')}" data-share-title="${esc(title || '')}" data-share-surface="${esc(medium)}">${esc(label)}</button> <span class="small share-note" aria-live="polite"></span>`;
+  return `<button type="button" class="${cls || 'btn btn--ghost btn--sm'}" data-share data-share-url="${esc(url)}" data-share-text="${esc(text || '')}" data-share-title="${esc(title || '')}" data-share-surface="${esc(medium)}">${esc(label)}</button> <span class="small share-note" aria-live="polite"></span>`;
 }
 function priestCard(p, st) {
   const avg = overallAvg(st);
@@ -1944,22 +1967,28 @@ function errorCspHeader() {
 // CSP. Call sites: app.param 404, priest-profile 404s, the global
 // 500 handler, and the catch-all 404.
 function sendErrorPage(res, status, html) {
-  res.setHeader('Content-Security-Policy', errorCspHeader());
+  // U-18 (Dec 11): only the self-contained 500 uses the hash CSP.
+  // The 404 renders through layout() under the main nonce CSP.
+  if (status >= 500) res.setHeader('Content-Security-Policy', errorCspHeader());
   return res.status(status).send(html);
 }
-function errorPage(opts) {
-  var body = '<header class="topnav"><div class="wrap nav-inner"><a class="brand" href="/">Rate<span class="accent">My</span>Father</a>'
-    + '<nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div></header>'
-    + '<main class="wrap"><h1>' + esc(opts.heading) + '</h1><p>' + esc(opts.message) + '</p>'
-    + opts.actions
-    + '<section class="card" aria-label="The Lost Sheep game">'
+function lostSheepHtml() {
+  return ''
+    + '<section class="card lost-sheep" aria-label="The Lost Sheep game">'
     + '<div class="game-head"><h2>The Lost Sheep</h2><span class="game-score">Sheep: <span id="sheep-score">0</span> &middot; Best: <span id="sheep-best">0</span> &middot; Streak: <span id="sheep-streak" class="game-streak">0</span></span><span class="game-time" id="sheep-time">0:45</span></div>'
     + '<div class="game-bar" aria-hidden="true"><i id="sheep-bar"></i></div>'
     + '<div class="diff-row"><span class="lbl">Difficulty</span><button type="button" class="diff-btn sheep-diff-btn" data-diff="easy" aria-pressed="false">Easy</button><button type="button" class="diff-btn sheep-diff-btn" data-diff="medium" aria-pressed="true">Medium</button><button type="button" class="diff-btn sheep-diff-btn" data-diff="hard" aria-pressed="false">Hard</button></div>'
     + '<div class="game-grid" id="sheep-grid"></div>'
     + '<div class="game-overlay" id="sheep-start-panel"><p>Sheep pop out of the bushes. Tap one to round it up. A golden sheep is worth 3, and catching sheep in a row builds your streak: every 5 in a row adds a bonus point per sheep. But a sheep that slips away breaks your streak, and in the last ten seconds the flock panics and runs faster. Mind the wolf &mdash; tapping him costs a sheep and breaks your streak too.</p><p class="kbd-hint">On a computer, keys 1 to 9 catch the sheep in each bush. Space starts a round.</p><p><button class="btn" id="sheep-start" type="button">Start rounding them up</button></p></div>'
     + '<div class="game-overlay" id="sheep-end-panel" hidden><p id="sheep-end-text"></p><p><button class="btn" id="sheep-again" type="button">Play again</button></p></div>'
-    + '</section>'
+    + '</section>';
+}
+function errorPage(opts) {
+  var body = '<header class="topnav"><div class="wrap nav-inner"><a class="brand" href="/">Rate<span class="accent">My</span>Father</a>'
+    + '<nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a></nav></div></header>'
+    + '<main class="wrap"><h1>' + esc(opts.heading) + '</h1><p>' + esc(opts.message) + '</p>'
+    + opts.actions
+    + lostSheepHtml()
     + '<p class="small"><a href="/">Home</a> &middot; <a href="/browse">Browse priests</a> &middot; <a href="/games">Arcade</a> &middot; <a href="/about">About</a></p>'
     + '</main><footer class="wrap site-footer"><p class="footer-brand">Rate<span class="accent">My</span>Father</p><p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory.</p><nav class="footer-nav" aria-label="Site"><a href="/contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/accessibility">Accessibility</a><a href="/add-priest">Add a priest</a></nav><p>Reviews are individual users&rsquo; opinions, not statements of fact, and are not verified or endorsed by RateMyFather.</p></footer>'
     + '<script>' + LOST_SHEEP_SCRIPT + '</script>';
@@ -1974,17 +2003,18 @@ function errorPage(opts) {
 // self-contained page with the Lost Sheep game, so a visitor who followed a
 // dead link gets something to do instead of a dead end.
 function notFoundPage() {
-  return errorPage({
-    title: 'Not found',
-    heading: 'We could not find that page',
-    message: 'The link may be mistyped, or the priest may not be listed. Try searching by name, parish, or city — or play a quick round while you are here.',
-    actions: `<form action="/browse" method="get"><div class="search">
+  // U-18 (Dec 11): the 404 uses the real site header, menu, footer
+  // and scripts through layout(); only the 500 stays self-contained.
+  return page('Not found', `<h1>We could not find that page</h1>
+    <p>The link may be mistyped, or the priest may not be listed. Try searching by name, parish, or city, or play a quick round while you are here.</p>
+    <form action="/browse" method="get"><div class="search">
       <input name="q" placeholder="Search by name, parish, or city" aria-label="Search">
       <button class="btn" type="submit">Search</button>
     </div></form>
-    <div class="btnrow"><a class="btn" href="/browse">Browse all priests</a> <a class="btn btn-secondary" href="/games">Play the arcade</a></div>
-    <p class="small">If the priest is not listed, you can <a href="/add-priest">submit them for moderation review</a>.</p>`,
-  });
+    <div class="btnrow"><a class="btn" href="/browse">Browse all priests</a> <a class="btn btn--ghost" href="/games">Play the arcade</a></div>
+    <p class="small">If the priest is not listed, you can <a href="/add-priest">submit them for moderation review</a>.</p>
+    ${lostSheepHtml()}
+    <script${cspNonceAttr()}>${LOST_SHEEP_SCRIPT}</script>`, '', { noindex: true, hideChat: true });
 }
 
 // ---------- owner auth (server side) ----------
@@ -2061,51 +2091,73 @@ async function audit(action, targetType, targetId, detail) {
 }
 
 
-// U-20 share preview images, generated server-side as PNG with no
-// third party and no image dependency: a tiny embedded 12x20 bitmap
-// font (ASCII, extracted from DejaVu Serif Bold) drawn into an RGB
-// buffer, encoded with zlib. Burgundy ground, cream text, gold rule.
-const OG_FONT = Buffer.from('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOAA4ADgAGAAYABgAEAAQAAAAGAA4ABgAAAAAAAAAAAAAAAAAAAAAADYANgA2ADYANgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHAwYGBgY/Dz8PDAwMDH8Pfw8ZCBkIGQgAAAAAAAAAAAAAAAAAAAQABAAfCDYMNAR8AD8APwwPDAcMJAw3DB8IBAAEAAAAAAAAAAAAAAAAADwBbgPmAuYG5gxuCT0LAwcCBwYHDAMIAQAAAAAAAAAAAAAAAAAAAAAPDhwGHAYeAB8BdwhzDHEPcA9wBzgPHwsAAAAAAAAAAAAAAAAAAAAAMAAwADAAMAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAA4AHAAYADgAOAA4ADgAOAA4ADgAOAAYABwADgACAAAAAAAAAAAAQABwADgAGAAcABwAHAAcABwAHAAcABwAGAA4AHAAQAAAAAAAAAAAAAAACABJAGsAPgA+AGsASQAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAMAAwADAD8PPw8DAAMAAwADAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwADAAcABgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfAB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAeAAwAAAAAAAAAAAAAAAAAAAAAAAMAAwAHAAYABgAGAAwADAAMABgAGAAYADAAMAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5wDnAOcA5wDnEOcQw5DB8AAAAAAAAAAAAAAAAAAAAAAA8APwAnAAcABwAHAAcABwAHAAcABwA/DAAAAAAAAAAAAAAAAAAAAAA/AGMMQQwBDAEMAwwDCAcADAAwBH8MfwwAAAAAAAAAAAAAAAAAAAAAHwhjDGEMAQwDDA8IAwwBDgEOQQ5jDD8IAAAAAAAAAAAAAAAAAAAAAAcIBwgPCAsIGwgzCCMIYwh/DgMIAwgPDgAAAAAAAAAAAAAAAAAAAAA/DD8MIAAgAD8AMwwBDAEOAQ5hDGMMPwAAAAAAAAAAAAAAAAAAAAAADwgcDDgEcAB/CHkMeQ55DnkOOQ45DB8IAAAAAAAAAAAAAAAAAAAAAH8Ofw5gDGAMAQgBCAMAAwAGAAYADAAMAAAAAAAAAAAAAAAAAAAAAAAfCDkMeQ55DjkMHwg5DHEOcQ5xDnkMHwgAAAAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5xDnEOOQ4fDgEMYQxzCB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMAA4ADAAAAAAADAAOAAwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADAAOAAwAAAAAAA4ADAAMABgAEAAAAAAAAAAAAAAAAAAAAAAAQAPAw8fCDwAPAAfCAMPAA8AAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPw8/DwAAAAA/Dz8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAPAAfCAcOAA8ADwcOHwg8ACAAAAAAAAAAAAAAAAAAAAAAAAAAPwBnCEMIAwgHCA4ACAAIAAAAHAAcABwAAAAAAAAAAAAAAAAAAAAAAAMPDgEYADAAMw9nA2YDZgNmA2cDMw8wABgADgEDDwAAAAAAAAAAAAAHAAcADwgLCAsMEQwRDD8OIA5gD0AH8Q8AAAAAAAAAAAAAAAAAAAAAfw48BzwHPAc8Dz8OPAc8AzwDPAM8B38PAAAAAAAAAAAAAAAAAAAAAA8OHAc4AXgBcABwAHAAcAB4ATgDHAcPDAAAAAAAAAAAAAAAAAAAAAB/DjwHPAM8AzwDPAM8AzwDPAM8AzwHfw4AAAAAAAAAAAAAAAAAAAAAfw88ATwBPAQ8BD8MPAQ8BDwAPAE8AX8PAAAAAAAAAAAAAAAAAAAAAH8PPAE8ATwEPAQ/DDwEPAQ8ADwAPAB/AAAAAAAAAAAAAAAAAAAAAAAPDhwDOAF4AXAAcABwB3ADeAM4AxwDDw8AAAAAAAAAAAAAAAAAAAAAfgc8AzwDPAM8Az8PPAM8AzwDPAM8A34HAAAAAAAAAAAAAAAAAAAAAH4APAA8ADwAPAA8ADwAPAA8ADwAPAB+AAAAAAAAAAAAAAAAAAAAAAB+ADwAPAA8ADwAPAA8ADwAPAA8ADwAPAA8ADwAOADwAAAAAAAAAAAAfgc8AzwGPAw/AD8IPww9DjwPPAc8A34BAAAAAAAAAAAAAAAAAAAAAH4APAA8ADwAPAA8ADwAPAA8ADwDPAN/DwAAAAAAAAAAAAAAAAAAAAB8AD4APgA/ATcBNwszCjMOMwwxDDAAeAAAAAAAAAAAAAAAAAAAAAAAeAM8AD4APwA/CDcMMwwxDjAPMAcwA3gBAAAAAAAAAAAAAAAAAAAAAA8OHAc4A3gDcANwA3ADcAN4AzgDHAcPDgAAAAAAAAAAAAAAAAAAAAB/DDwPPAc8BzwHPA8/DDwAPAA8ADwAfwAAAAAAAAAAAAAAAAAAAAAADw4cBzgDeANwA3ADcANwA3gDOAMcBw8OAAwADwAHAAAAAAAAAAAAAH8OPA88BzwHPAc8Dz8MPQ48DzwHPAd+AwAAAAAAAAAAAAAAAAAAAAAfCDAOcAZwAH8APwwPDgEOYA5gDnAOHwgAAAAAAAAAAAAAAAAAAAAA/w+HAYcBBwAHAAcABwAHAAcABwAHAB8MAAAAAAAAAAAAAAAAAAAAAP4DOAA4ADgAOAA4ADgAPAA8ATwBHgMPDgAAAAAAAAAAAAAAAAAAAAD8A3gBOAM8AjwCHgYeBA4MDwgHCAcABwAAAAAAAAAAAAAAAAAAAAAA/Ad4B3gHOA88CzwLHQsfAR8BDwEOAA4AAAAAAAAAAAAAAAAAAAAAAPwPeAY8DB4IDwgPAAcIDwwLDBEOMA/5DwAAAAAAAAAAAAAAAAAAAAD8B3gCOAQ8DB4IDwgPAA8ADwAPAA8AHwwAAAAAAAAAAAAAAAAAAAAAfw9AD0EOAwwHCAcIDwAeADwAPAF4AX8PAAAAAAAAAAAAAAAAAAA+ADgAOAA4ADgAOAA4ADgAOAA4ADgAOAA4ADgAPgAAAAAAAAAAAAAAAADAAMAAYABgAGAAMAAwADAAGAAYABgAHAAMAAwAAAAAAAAAAAAAAHwAHAAcABwAHAAcABwAHAAcABwAHAAcABwAHAB8AAAAAAAAAAAAAAAAAAMIBwwPDBwGMAMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/wj/CAAAAAAwABgACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD8AYwhjCD8IcwhzCHMIcwg/DgAAAAAAAAAAAAAAAAAA+AA4ADgAOAA/CDkMOA44DjgOOA44DjkM/wgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwA5CHAIcABwAHAAcAw5CB8AAAAAAAAAAAAAAAAAAAADDAEMAQwBDB8MeQxxDHEMcQxxDHEMeQwfDwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfADsIcQxxDH8McABwDDkIHwAAAAAAAAAAAAAAAAAAAB8AOQA4ADgA/gA4ADgAOAA4ADgAOAA4AP4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8PeQxxDHEMcQxxDHEMeQwfDAEMYQxjCB8AAAAAAAAA+AA4ADgAOAA/DD0MOA44DjgOOA44DjgO/Q8AAAAAAAAAAAAAAAAAAAAAOAA4AAAA+AA4ADgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAADAAMAAAAPgAOAA4ADgAOAA4ADgAOAA4ADgAOAB4APAAAAAAAAAA+AA4ADgAOAA5DjgIOQA/AD8IOwg5DDgO/Q8AAAAAAAAAAAAAAAAAAPgAOAA4ADgAOAA4ADgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8NPQ45DjgOOA44DjgOOA7/DwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/DD0MOA44DjgOOA44DjgO/Q8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAHwA5DHEMcQ5xDnEOcQw5DB8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP8IOQw4DjgOOA44DjgOOQw/CDgAOAA4APwAAAAAAAAAAAAAAAAAAAAfD3kMcQxxDHEMcQxxDHkMHwwBDAEMAQwDDwAAAAAAAAAAAAAAAAAA/wg8CDgAOAA4ADgAOAA4APwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4AcQhxCHwAfwAPCEMIYwg/AAAAAAAAAAAAAAAAAAAAAAA4ADgAOAD+ADgAOAA4ADgAOAA4ADsAPgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+w45DjkOOQ45DjkOOQ45Dh8PAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPkMcAhxCDkAOQA/AB4AHgAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD5CHEMcww7DDoOPg8cDxwHHAcAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/wx5AD8AHgAeAB4ANwAnCPcMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPkMcAh5CDkAOQA/AB4AHgAMAAwADABIAHgAAAAAAAAAAAAAAAAAAAB/CEcITwAOAB4APAA4CHAI/wgAAAAAAAAAAAAAAAAAAAcMDgAOAA4ADgAOAB4AfAAeAA4ADgAOAA4ADgAHDAAAAAAAAAAAAAAwADAAMAAwADAAMAAwADAAMAAwADAAMAAwADAAMAAwADAAAAAAAAAAfAAOAA4ADgAOAA4ADwAHDA8ADgAOAA4ADgAOAHwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8BPw8hDgAAAAAAAAAAAAAAAAAAAAA=', 'base64');
+// U-20 share preview images (Dec 11 rewrite): real antialiased
+// DejaVu Serif Bold glyphs with per-glyph advances (lib/og-font.js),
+// bilinearly scaled and alpha-blended into an RGB buffer, encoded
+// with zlib. No third party, no image dependency. Burgundy ground,
+// cream text, gold rule. The old 12x20 bitmap clipped m/w and broke
+// letterspacing; nothing here uses a fixed advance.
+const OG_FONT = require('./lib/og-font');
+let ogFontData = null;
 function ogPng(lines) {
   const W = 1200, H = 630;
+  const zlib = require('zlib');
+  if (!ogFontData) ogFontData = zlib.inflateSync(Buffer.from(OG_FONT.data, 'base64'));
   const buf = Buffer.alloc(W * H * 3);
-  const bg = [0x6e, 0x1a, 0x26], cream = [0xfa, 0xf6, 0xec], gold = [0xc9, 0xa4, 0x4a];
+  const bg = [0x6e, 0x1a, 0x26], gold = [0xc9, 0xa4, 0x4a];
   for (let i = 0; i < W * H; i++) { buf[i*3] = bg[0]; buf[i*3+1] = bg[1]; buf[i*3+2] = bg[2]; }
   const rect = (x, y, w, h, c) => { for (let yy = y; yy < y + h && yy < H; yy++) for (let xx = x; xx < x + w && xx < W; xx++) { const o = (yy * W + xx) * 3; buf[o] = c[0]; buf[o+1] = c[1]; buf[o+2] = c[2]; } };
   rect(0, 0, W, 14, gold); rect(0, H - 14, W, 14, gold);
-  const drawText = (text, x, y, scale, c) => {
+  const glyph = (ch) => OG_FONT.glyphs[(ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) <= 126) ? ch.charCodeAt(0) - 32 : 31];
+  const textWidth = (text, size) => [...String(text)].reduce((a, ch) => a + glyph(ch)[0], 0) * size / OG_FONT.size;
+  const drawText = (text, x, y, size, c) => {
+    const k = size / OG_FONT.size;
     let cx = x;
     for (const ch of String(text)) {
-      const code = ch.charCodeAt(0);
-      const idx = (code >= 32 && code <= 126) ? code - 32 : 31;
-      for (let gy = 0; gy < 20; gy++) {
-        const b0 = OG_FONT[idx * 40 + gy * 2], b1 = OG_FONT[idx * 40 + gy * 2 + 1];
-        for (let gx = 0; gx < 12; gx++) {
-          const bit = gx < 8 ? (b0 >> (7 - gx)) & 1 : (b1 >> (11 - gx)) & 1;
-          if (bit) rect(cx + gx * scale, y + gy * scale, scale, scale, c);
+      const [adv, xoff, yoff, gw, gh, off] = glyph(ch);
+      if (gw && gh) {
+        const dw = Math.max(1, Math.round(gw * k)), dh = Math.max(1, Math.round(gh * k));
+        const dx0 = Math.round(cx + xoff * k), dy0 = Math.round(y + yoff * k);
+        for (let dy = 0; dy < dh; dy++) for (let dx = 0; dx < dw; dx++) {
+          const sx = Math.min(gw - 1.001, Math.max(0, (dx + 0.5) / k - 0.5));
+          const sy = Math.min(gh - 1.001, Math.max(0, (dy + 0.5) / k - 0.5));
+          const x0 = Math.floor(sx), y0 = Math.floor(sy), fx = sx - x0, fy = sy - y0;
+          const a = (xx, yy) => ogFontData[off + Math.min(gh - 1, yy) * gw + Math.min(gw - 1, xx)];
+          const alpha = ((a(x0,y0)*(1-fx) + a(x0+1,y0)*fx) * (1-fy) + (a(x0,y0+1)*(1-fx) + a(x0+1,y0+1)*fx) * fy) / 255;
+          if (alpha <= 0) continue;
+          const X = dx0 + dx, Y = dy0 + dy;
+          if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+          const o = (Y * W + X) * 3;
+          for (let i = 0; i < 3; i++) buf[o+i] = Math.round(c[i] * alpha + buf[o+i] * (1 - alpha));
         }
       }
-      cx += 11 * scale;
+      cx += adv * k;
     }
-    return cx;
   };
-  const wrap = (text, scale, maxW) => {
-    const words = String(text).split(/\s+/).filter(Boolean);
+  const wrap = (text, size, maxW) => {
     const out = []; let line = '';
-    for (const w of words) {
+    for (const w of String(text).split(/\s+/).filter(Boolean)) {
       const t = line ? line + ' ' + w : w;
-      if (t.length * 11 * scale > maxW && line) { out.push(line); line = w; } else line = t;
+      if (textWidth(t, size) > maxW && line) { out.push(line); line = w; } else line = t;
     }
     if (line) out.push(line);
     return out;
   };
-  let y = 190;
-  drawText('RateMyFather', 80, 64, 2, gold);
-  for (const [text, scale, c, gap] of lines) {
-    for (const ln of wrap(text, scale, W - 160)) { drawText(ln, 80, y, scale, c); y += 20 * scale + gap; }
-    y += 18;
-  }
-  const zlib = require('zlib');
+  drawText('RateMyFather', 80, 56, 36, gold);
+  let y = 170;
+  lines.forEach(([text, size, c, gap], idx) => {
+    if (!text) return;
+    let sz = size;
+    let wrapped = wrap(text, sz, W - 160);
+    const maxLines = idx === 0 ? 2 : 2;
+    while (wrapped.length > maxLines && sz > 30) { sz -= 6; wrapped = wrap(text, sz, W - 160); }
+    if (wrapped.length > maxLines) {
+      wrapped = wrapped.slice(0, maxLines);
+      wrapped[maxLines - 1] = wrapped[maxLines - 1].replace(/\s+\S*$/, '') + '...';
+    }
+    for (const ln of wrapped) { drawText(ln, 80, y, sz, c); y += Math.round(sz * 1.25) + gap; }
+    y += 16;
+  });
   const raw = Buffer.alloc(H * (1 + W * 3));
   for (let yy = 0; yy < H; yy++) { raw[yy * (1 + W * 3)] = 0; buf.copy(raw, yy * (1 + W * 3) + 1, yy * W * 3, (yy + 1) * W * 3); }
   const crcTable = ogPng._crc || (ogPng._crc = (() => { const t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })());
@@ -2130,23 +2182,31 @@ app.get('/og/priest/:id.png', async (req, res) => {
     const avg = overallAvg(st);
     const score = avg == null ? 'Not yet rated' : `${avg.toFixed(1)} out of 5 from ${st.n} review${st.n === 1 ? '' : 's'}`;
     const place = [p.parish ? cleanLocationName(p.parish) : '', [p.city, p.state].filter(Boolean).join(', ')].filter(Boolean).join(', ');
-    const png = ogPng([[ogAscii(displayName(p)), 4, [250,246,236], 14], [ogAscii(place), 2, [230,214,164], 10], [score, 3, [201,164,74], 12]]);
+    const png = ogPng([[ogAscii(displayName(p)), 66, [250,246,236], 8], [ogAscii(place), 34, [230,214,164], 6], [score, 44, [201,164,74], 6]]);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.type('image/png').send(png);
   } catch (e) { console.error('og priest failed', e.message); return res.status(500).type('text/plain').send('Error'); }
 });
 app.get('/og/parish/:state/:city/:parish.png', async (req, res) => {
   try {
-    const state = String(req.params.state).toUpperCase();
+    // U-20 (Dec 11): non-US slugs resolve, only browse-visible
+    // priests count, and the query is scoped to one city instead of
+    // grouping a whole state. No parish average is printed, because
+    // the parish page itself shows no such metric.
+    const state = resolveStateSegment(req.params.state);
+    if (!state || state === OUTSIDE_US) return res.status(404).type('text/plain').send('Not found');
+    const cities = (await pool.query(
+      `SELECT city FROM priests WHERE status='approved' AND state=$1 AND city IS NOT NULL GROUP BY city`, [state])).rows;
+    const cityRow = cities.find((r) => slugifyPlace(r.city) === req.params.city);
+    if (!cityRow) return res.status(404).type('text/plain').send('Not found');
     const { rows } = await pool.query(
-      `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n, COUNT(r.id)::int AS reviews,
-              (AVG(r.homily) + AVG(r.likability)) / 2 AS overall
+      `SELECT p.parish, p.city, p.state, COUNT(DISTINCT p.id)::int AS n, COUNT(r.id)::int AS reviews
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND p.state=$1 GROUP BY p.parish, p.city, p.state`, [state]);
-    const hit = rows.find((r) => slugifyPlace(r.city) === req.params.city && slugifyPlace(cleanLocationName(r.parish || '')) === req.params.parish);
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2 GROUP BY p.parish, p.city, p.state`, [state, cityRow.city]);
+    const hit = rows.find((r) => slugifyPlace(cleanLocationName(r.parish || '')) === req.params.parish);
     if (!hit) return res.status(404).type('text/plain').send('Not found');
-    const score = hit.reviews ? `${Number(hit.overall).toFixed(1)} out of 5 from ${hit.reviews} review${hit.reviews === 1 ? '' : 's'}` : 'Not yet rated';
-    const png = ogPng([[ogAscii(cleanLocationName(hit.parish)), 4, [250,246,236], 14], [ogAscii(`${hit.city}, ${hit.state}`), 2, [230,214,164], 10], [score, 3, [201,164,74], 12]]);
+    const score = `${hit.n} priest${hit.n === 1 ? '' : 's'} listed, ${hit.reviews} review${hit.reviews === 1 ? '' : 's'}`;
+    const png = ogPng([[ogAscii(cleanLocationName(hit.parish)), 66, [250,246,236], 8], [ogAscii(`${hit.city}, ${hit.state}`), 34, [230,214,164], 6], [score, 44, [201,164,74], 6]]);
     res.setHeader('Cache-Control', 'public, max-age=86400');
     return res.type('image/png').send(png);
   } catch (e) { console.error('og parish failed', e.message); return res.status(500).type('text/plain').send('Error'); }
@@ -2207,10 +2267,12 @@ app.get('/', async (req, res) => {
     }
     if (homeRows.length) {
       const totalReviews = await approvedReviewTotal();
+      const weeklyLine = await weeklyLineHtml();
       ratingsHtml = `<section class="home-section">
     <div class="section-head">
     <h2>${homeHeading}</h2>
     <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with only ${totalReviews} approved reviews in the whole directory so far, most scores are preliminary. Every score carries its review count.</p>
+    ${weeklyLine}
     </div>
     <div class="cards">${homeRows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
     <p class="section-more"><a href="/browse?rated=rated&amp;sort=top">All rated priests, highest first</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed first</a></p>
@@ -4290,7 +4352,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
     const anchor = ANCHORS[name] && ANCHORS[name][chosen];
     return `<fieldset class="star-field" id="f-${name}" tabindex="-1"${fieldAria(errors, name)}><legend>${legend}${sub ? ` <span class="small">(${sub})</span>` : ''}</legend>
       <div class="star-input" data-star-group="${name}">
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-${name}-${v}" name="${name}" value="${v}"${required ? ' required' : ''}${chosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS[name][v].label)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-${name}-${v}" name="${name}" value="${v}"${required ? ' required' : ''}${chosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS[name][v].label)}. ${esc(ANCHORS[name][v].text)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
       ${fieldErrorHtml(errors, name)}
       <p class="small" data-anchor="${name}" aria-live="polite">${anchor ? esc(anchor.text) : prompt}</p>
@@ -4298,45 +4360,45 @@ function reviewFormHtml(p, values = {}, errors = []) {
   };
   const churchChosen = val('church_beauty');
   const churchAnchor = ANCHORS.church_beauty[churchChosen];
+  // P3-10 + growth #3 (Dec 11): all five meanings are available
+  // before selection in one closed details, and every star's
+  // accessible name carries its meaning. Optional fields live in
+  // one Add more details that re-opens on a validation re-render
+  // or whenever it holds a value, so errors can never hide.
+  const meaningsHtml = `<details class="star-meanings"><summary>What the stars mean</summary>${[['pace', 'Pace of Mass (speed only)'], ['homily', 'Homily'], ['likability', 'Likability']].map(([k, label]) => `<p><strong>${label}</strong></p><ul>${[1, 2, 3, 4, 5].map((v) => `<li>${v}, ${esc(ANCHORS[k][v].label)}: ${esc(ANCHORS[k][v].text)}</li>`).join('')}</ul>`).join('')}</details>`;
+  const optionalFields = ['church_beauty', 'attendance_duration', 'mass_context', 'body'];
+  const addMoreOpen = optionalFields.some((k) => errFor(errors, k) || val(k));
   return `  <section class="rate-section">
     <div class="section-head">
       <p class="lede">Your review is anonymous: no name, no email, no account.</p>
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? ' ratings-complete' : ''}">${formGuardFields()}
       ${formErrorsHtml(errors)}
-      <div class="form-progress" data-progress aria-hidden="true">
-        <span class="fp-item" data-step="1"><span class="fp-dot">1</span>Rate</span>
-        <span class="fp-item" data-step="2"><span class="fp-dot">2</span>Building <span class="fp-opt">(optional)</span></span>
-        <span class="fp-item" data-step="3"><span class="fp-dot">3</span>Your visit</span>
-        <span class="fp-item" data-step="4"><span class="fp-dot">4</span>Notes <span class="fp-opt">(optional)</span></span>
-      </div>
-      <p class="small form-progress-text" data-progress-text aria-live="polite">Most reviews take under a minute.</p>
-      <p class="form-step">Step 1 of 4 &middot; Rate the priest</p>
+      ${meaningsHtml}
       ${starGroup('pace', 'Pace of Mass', 'speed only, not a quality grade', 'Pick a rating to see what it means.', true)}
       <details class="pace-note"><summary>How long is a typical Mass?</summary><p class="small">${MASS_TIMING_NOTE}</p></details>
       ${starGroup('homily', 'Homily', '', 'Pick a rating to see what it means.', true)}
       ${starGroup('likability', 'Likability', '', 'Pick a rating to see what it means.', true)}
-      <p class="form-step">Step 2 of 4 &middot; The church building (optional)</p>
+      <details class="add-more"${addMoreOpen ? ' open' : ''}><summary>Add more (optional)</summary>
       <fieldset class="star-field church-fieldset" id="f-church_beauty" tabindex="-1"${fieldAria(errors, 'church_beauty')}><legend>Church beauty <span class="small">(the building itself)</span></legend>
       <div class="star-input" data-star-group="church_beauty">
         <label class="star-opt star-none"><input type="radio" id="f-church_beauty-none" name="church_beauty" value=""${churchChosen === '' ? ' checked' : ''}><span class="star-none-text">No rating</span></label>
-        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-church_beauty-${v}" name="church_beauty" value="${v}"${churchChosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS.church_beauty[v].label)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
+        ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-church_beauty-${v}" name="church_beauty" value="${v}"${churchChosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS.church_beauty[v].label)}. ${esc(ANCHORS.church_beauty[v].text)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
       ${fieldErrorHtml(errors, 'church_beauty')}
       <p class="small" data-anchor="church_beauty" aria-live="polite">${churchAnchor ? esc(churchAnchor.text) : 'Optional. Pick a rating to see what it means.'}</p>
       <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
-      <p class="form-step">Step 3 of 4 &middot; Your visit</p>
       <p><label for="f-attendance_duration">How long have you attended this parish or known this priest? (optional)</label> <select id="f-attendance_duration" name="attendance_duration"${fieldAria(errors, 'attendance_duration')}>
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}"${val('attendance_duration') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'attendance_duration')}</p>
       <p><label for="f-mass_context">Mass context (optional):</label> <input id="f-mass_context" name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass" value="${esc(val('mass_context'))}"></p>
-      <p class="form-step">Step 4 of 4 &middot; Anything to add (optional)</p>
-      ${abuseReportHtml(false)}
       <div class="small"><p>Written review rules:</p><ul>
         <li>Keep it to your own experience and opinion.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
         <li>Do not make unverified factual allegations about any person.</li>
       </ul><p>Reviews that break these rules may be refused, held for moderation, or removed. See the <a href="/moderation">Content &amp; Moderation Policy</a>.</p></div>
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
+      </details>
+      ${abuseReportHtml(false)}
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion.</label>${fieldErrorHtml(errors, 'attest')}</p>
       <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--review">Submit review</button></p>
@@ -4617,7 +4679,7 @@ app.get('/priest/:id', async (req, res) => {
         ${INACTIVE_LIFE_SET.has(p.life_status) && p.life_status !== 'retired' ? '' : `<p class="profile-head-review"><a class="btn btn--review" href="/priest/${p.id}/review">Write a review</a></p>`}
       </header>
       <section class="rating-summary band" aria-labelledby="rating-summary-heading">
-        <h2 class="eyebrow" id="rating-summary-heading">Ratings</h2>
+        <h2 id="rating-summary-heading">Ratings</h2>
         ${barsHtml ? `<div class="score-row"><div class="bars">${barsHtml}</div></div>` : ''}
         ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)}.</p>` : '<p class="profile-count">No published reviews yet. Be the first to rate this priest.</p>'}
         ${distHtml}
@@ -4759,15 +4821,15 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   // has one (the T2 second door), and falls back to the profile's
   // related block when it does not.
   let parishHref = `/priest/${pid}#related`;
+  let parishPriestCount = 0;
   if (prow.parish && prow.city && prow.state) {
     try {
       const info = await parishPageInfo(prow.parish, prow.city, prow.state);
-      if (info) parishHref = parishLandingPath(prow.state, prow.city, prow.parish);
+      if (info) { parishHref = parishLandingPath(prow.state, prow.city, prow.parish); parishPriestCount = info.n; }
     } catch (e) { console.error('confirmation parish link failed', e.message); }
   }
   const nextSteps = `<h2>What next?</h2><ul class="next-steps">
     <li><a href="/priest/${pid}">View the profile</a></li>
-    <li><a href="${parishHref}">Rate another priest${prow.parish && assignmentKind(prow) === 'parish' ? ` at ${esc(prow.parish)}` : ' nearby'}</a></li>
     <li>${saveBtn({ id: pid, name: prow.name || '' }, 'Save this priest')}</li>
     <li><a href="/browse">Browse more priests</a></li>
   </ul>`;
@@ -4783,15 +4845,16 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const surname = (prow.name || '').split(',')[0].trim();
   const fatherName = surname ? `Father ${surname}` : 'this priest';
   const parishBit = prow.parish && assignmentKind(prow) === 'parish' ? prow.parish : null;
+  const shareIsParish = parishHref.startsWith('/parish/') || parishHref.startsWith('/location/');
   const pewShare = `<section class="pew-share card--ruled">
     <h2>Bring your pew</h2>
-    <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share his page with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
-    <p class="thank-actions">${shareBtnHtml({ label: 'Share this parish', path: parishHref.startsWith('/parish/') || parishHref.startsWith('/location/') ? parishHref : `/priest/${pid}`, medium: 'post_review', text: `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.`, title: displayName(prow) })} <a class="btn btn--ghost btn--sm" href="${parishHref}">Rate another priest here</a></p>
+    <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share ${shareIsParish ? 'this parish page' : 'his page'} with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
+    <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating of ${fatherName} on RateMyFather.`, title: displayName(prow) })}${parishPriestCount >= 2 ? ` <a class="btn--review" href="${parishHref}#listed-priests">Rate another priest here</a>` : ''}</p>
   </section>`;
   if (status === 'approved') {
     res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p>What happens next: your ratings now count toward his averages, shown with the review count. Nothing else is needed from you.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p>What happens next: screening usually takes a few days. If it passes, it appears on his profile and counts toward his averages. If it breaks the rules, it is not published.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p>What happens next: the review stays held until the owner reviews it. If it passes, it appears on his profile and counts toward his averages. If it breaks the rules, it is not published.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -5994,7 +6057,7 @@ async function locationPage(req, res) {
   let locationLede;
   if (!priests.length) locationLede = `No priests are currently listed at this ${placeWord}.`;
   else if (priests.length === 1 && verifiedPriests.length === 1) {
-    const d = fmtVerifiedDate(priests[0].vf_source_date) || fmtVerifiedDate(priests[0].verified_at);
+    const d = fmtVerifiedDate(priests[0].verified_at) || fmtVerifiedDate(priests[0].vf_source_date);
     locationLede = `${esc(displayName(priests[0]))} serves here. Verified current assignment${d ? `, verified ${esc(d)}` : ''}. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;
   } else if (priests.length === 1) {
     locationLede = `${esc(displayName(priests[0]))} was listed here in the 2017 directory. That listing has not been verified as a current assignment. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;

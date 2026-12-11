@@ -66,7 +66,7 @@ async function main() {
   check('footer bottom clearance 104px', styleSrc.includes('footer.site-footer{padding-bottom:104px}'));
   check('dead main padding cascade removed', !styleSrc.includes('main{padding:56px') && styleSrc.includes('main.wrap{padding-top:40px'));
   check('breadcrumb target >=24px', styleSrc.includes('.breadcrumbs a{display:inline-block;padding:6px 2px;min-height:24px}'));
-  check('landing/next-steps targets >=24px', styleSrc.includes('.landing-list a,.next-steps a{display:inline-block;padding:4px 0;min-height:24px}'));
+  check('landing/next-steps targets >=44px', styleSrc.includes('.landing-list a,.next-steps a{display:inline-flex;align-items:center;padding:4px 0;min-height:44px}'));
   check('footer button target 40px', styleSrc.includes('.footer-nav .footer-btn{display:inline-flex;align-items:center;min-height:40px'));
   check('summary target >=24px', styleSrc.includes('.verif-details summary{padding:6px 0;min-height:24px}'));
   check('forced-colors block present', styleSrc.includes('@media (forced-colors:active)'));
@@ -136,7 +136,7 @@ async function main() {
   check('review preserved body escaped', review.includes('Warm &amp; &quot;welcoming&quot; &lt;script&gt;') && !review.includes('<script>'));
   check('review preserved selections checked', review.includes('name="pace" value="4" required checked') && review.includes('name="church_beauty" value="2" checked'));
   check('review preserved select + context + attest', review.includes('<option value="1 to 3 years" selected>') && review.includes('value="Sunday &lt;10am&gt;"') && review.includes('name="attest" required checked'));
-  check('star radio names include meanings', review.includes('aria-label="4 star, Brisk"') && review.includes('aria-label="5 star, Shapes my week"') && review.includes('aria-label="2 star, Modest"'));
+  check('star radio names include meanings', review.includes('aria-label="4 star, Brisk. Brisk, about 45 to 60 minutes') && review.includes('aria-label="5 star, Shapes my week.') && review.includes('aria-label="2 star, Modest.') && review.includes('What the stars mean'));
   check('pace wording speed only', review.includes('Pace of Mass, speed only') || review.includes('(speed only, not a quality grade)'));
   check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">Brisk, about 45 to 60 minutes'));
   const add = F.addPriestFormHtml({ name: '', parish: 'St <Mary>' }, [{ field: 'name', message: 'A name is required.' }]);
@@ -151,7 +151,7 @@ async function main() {
   const actionsAt = serverSrc.indexOf('profile-actions', profileAt);
   const factsAt = serverSrc.indexOf('profile-facts', profileAt);
   check('profile: summary before actions before facts', profileAt > 0 && actionsAt > profileAt && factsAt > actionsAt);
-  check('profile: rating summary real h2', serverSrc.includes('<h2 class="eyebrow" id="rating-summary-heading">Ratings</h2>'));
+  check('profile: rating summary real h2', serverSrc.includes('<h2 id="rating-summary-heading">Ratings</h2>'));
   check('profile: honesty copy inside summary', serverSrc.slice(profileAt, actionsAt).includes('DISCLAIMER') && serverSrc.slice(profileAt, actionsAt).includes('Pace of Mass measures speed only'));
 
   // ---- HTTP against dead DB ----
