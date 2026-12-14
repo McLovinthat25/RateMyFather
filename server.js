@@ -6663,8 +6663,11 @@ function chatResolveDiocese(phrase) {
 }
 // Public label for a resolved diocese in chatbot answers.
 function dioceseChatLabel(hit) {
-  if (DIOCESE_NAMES[hit.code]) return `the Diocese of ${hit.name}`;
-  return `the ${hit.name}`;
+  // Official-name map, same as the landing pages and profiles:
+  // archdioceses must not read as dioceses ("Archdiocese of New
+  // York", never "Diocese of New York"). Resolved from the code
+  // alone, so callers that pass only { code } label correctly too.
+  return `the ${dioceseOfficialName(hit.code)}`;
 }
 // Damerau-Levenshtein distance (optimal string alignment: one
 // transposition counts as one edit, so "eire" -> "erie" is distance
@@ -7160,7 +7163,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   if (mostReviews && !atMatch && !parishMarker) {
     try {
     if (dioceseAmbiguous) {
-      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `${dioceseChatLabel(o)} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
     }
     if (unresolvedDiocese) {
       return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
@@ -7349,7 +7352,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       return res.json({ text: `No priests are listed in ${label} in the directory.`, cards: [] });
     }
     if (dioceseAmbiguous && scopedQuestion) {
-      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `${dioceseChatLabel(o)} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
     }
     if (unresolvedDiocese && scopedQuestion) {
       return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
@@ -7521,7 +7524,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       return res.json({ text: `I do not recognize a diocese called "${unresolvedDiocese}". Diocese names on this site follow the 2017 directory — for example, "Diocese of Erie" or "Diocese of Fresno".`, cards: [] });
     }
     if (dioceseAmbiguous) {
-      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `the Diocese of ${o.name} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
+      return res.json({ text: `That diocese name matches more than one jurisdiction: ${dioceseAmbiguous.map((o) => `${dioceseChatLabel(o)} (${o.code})`).join('; ')}. Add the state or the full name and I will answer for that one.`, cards: [] });
     }
     if (unresolvedPlace && (placeFraming || stateHit || zipHit)) {
       return res.json({ text: await cannotApplyPlace(unresolvedPlace, stateHit ? stateHit.name : null), cards: [] });
@@ -7918,7 +7921,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   };
   const priestLine = (p) => {
     if (!p) return '<span class="owner-missing">Priest record not found — it may have been removed since this item arrived.</span>';
-    return `<a href="/priest/${p.id}">${esc(p.name)}</a> &mdash; ${assignment(p)}${p.diocese_code ? ` &middot; Diocese of ${esc(dioceseName(p.diocese_code))} (${esc(p.diocese_code)})` : ''} &middot; ${priestStatusText(p)}`;
+    return `<a href="/priest/${p.id}">${esc(p.name)}</a> &mdash; ${assignment(p)}${p.diocese_code ? ` &middot; ${esc(dioceseOfficialName(p.diocese_code))} (${esc(p.diocese_code)})` : ''} &middot; ${priestStatusText(p)}`;
   };
   const GENERIC_PARISH_WORDS_OWNER = new Set(['saint', 'st', 'church', 'parish', 'catholic', 'the', 'of', 'our', 'lady', 'holy', 'sacred', 'heart', 'christ', 'king', 'queen', 'school', 'center', 'centre', 'mission', 'chapel', 'cathedral', 'basilica']);
   const parishCandidates = async (corr, priest) => {
@@ -8112,7 +8115,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     if (r.parish_id) {
       return `<article class="owner-item">
       <h3>Mass times report — ${esc(r.parish_name || 'a parish')}</h3>
-      <p class="owner-priest">${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}${r.parish_diocese ? ` &middot; Diocese of ${esc(dioceseName(r.parish_diocese))}` : ''}</p>
+      <p class="owner-priest">${esc(r.parish_name || '')}${r.parish_city ? ` (${esc(r.parish_city)}, ${esc(r.parish_state || '')})` : ''}${r.parish_diocese ? ` &middot; ${esc(dioceseOfficialName(r.parish_diocese))}` : ''}</p>
       <blockquote class="owner-quote">${esc(r.details)}</blockquote>
       <p class="owner-meta small">${submittedLine(r)}</p>
       ${r.av_status ? avFindingLine(r.av_status, r.av_findings) : ''}
@@ -8643,7 +8646,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
   const reasonLine = (r) => DQ_COMPONENTS.filter(([f]) => r[f]).map(([, code, label, pts]) => `${code}: ${label} (+${pts})`).join(' &middot; ');
   const listingLine = (r) => {
     const place = [r.parish, r.city, r.state].filter((x) => x && String(x).trim()).join(', ') || 'No listing on record';
-    return `${esc(place)}${r.diocese_code ? ` &mdash; Diocese of ${esc(dioceseName(r.diocese_code))} (${esc(r.diocese_code)})` : ''} &middot; ${KIND_LABELS[r.kind] || esc(r.kind)} &middot; ordained ${r.ordination_year || 'year unknown'} &middot; ${r.review_count === 0 ? 'no approved reviews' : `${r.review_count} approved review${r.review_count === 1 ? '' : 's'}`}`;
+    return `${esc(place)}${r.diocese_code ? ` &mdash; ${esc(dioceseOfficialName(r.diocese_code))} (${esc(r.diocese_code)})` : ''} &middot; ${KIND_LABELS[r.kind] || esc(r.kind)} &middot; ordained ${r.ordination_year || 'year unknown'} &middot; ${r.review_count === 0 ? 'no approved reviews' : `${r.review_count} approved review${r.review_count === 1 ? '' : 's'}`}`;
   };
   let body = '';
   if (showDismissed) {
