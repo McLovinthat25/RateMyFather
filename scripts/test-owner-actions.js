@@ -222,13 +222,20 @@ function check(name, cond) {
   r = await oa.reportDecision(q, 30, 'reject-review');
   check('report reject ok', r.ok && db.reviews.get(23).status === 'rejected' && db.reports.get(30).status === 'resolved');
 
-  // 7. Merge duplicate + undo.
+  // 7. Merge duplicate + undo. One source reviewed both profiles
+  // (the Poloche class): the written survivor review stays, the
+  // later star-only loser review is rejected at merge time.
+  Object.assign(db.reviews.get(20), { body: 'Written', source_token_hash: 'same-source', created_at: '2026-11-30T05:02:00Z' });
+  db.reviews.set(24, { id: 24, priest_id: 2, pace: 2, homily: 5, likability: 5, body: null, status: 'approved', source_token_hash: 'same-source', created_at: '2026-11-30T05:37:00Z' });
   r = await oa.duplicateDecision(q, 1, 2, 'merge', 1);
   check('merge ok, loser unpublished, reviews moved',
     r.ok && db.priests.get(2).status === 'rejected' && db.reviews.get(23).priest_id === 1);
+  check('merge rejects same-source duplicate, keeps written review',
+    db.reviews.get(24).status === 'rejected' && db.reviews.get(20).status === 'approved');
   await oa.undoOwnerAction(q, r.logId);
   check('merge undo restores loser + review owner',
-    db.priests.get(2).status === 'approved' && db.reviews.get(23).priest_id === 2);
+    db.priests.get(2).status === 'approved' && db.reviews.get(23).priest_id === 2
+    && db.reviews.get(24).status === 'approved' && db.reviews.get(24).priest_id === 2);
   r = await oa.duplicateDecision(q, 1, 2, 'hold');
   check('duplicate hold recorded', r.ok && db.decisions.get('duplicate:1:2').decision === 'hold');
 

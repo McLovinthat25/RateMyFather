@@ -1155,8 +1155,11 @@ function verificationHtml(p, facts) {
   if (vs === 'verified') {
     // Where the facts model confirms life but not the assignment
     // (life-only evidence, or a non-workplace listing), say exactly
-    // that in plain words.
-    if (p.vf_life_verified && !p.vf_assignment_current) {
+    // that in plain words. Active records only (Dec 13, 2026): a
+    // bishop or retired priest checked against a current source
+    // holds no current parish assignment by design, and his listing
+    // is not "from 2017".
+    if (p.vf_life_verified && !p.vf_assignment_current && (!p.life_status || p.life_status === 'active')) {
       return { badge: '', fact: statusRow('We checked that this priest is living, but we could not confirm his current assignment. The assignment shown is from 2017.') };
     }
     return { badge: '', fact: statusRow('This listing has been checked against a current source.') };

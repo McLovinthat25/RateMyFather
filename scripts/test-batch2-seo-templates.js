@@ -189,6 +189,11 @@ async function main() {
   check('life-only plain copy, no internal shorthand',
     lifeHtml.fact.includes('could not confirm his current assignment')
     && !lifeHtml.fact.includes("recorded as 'active'") && !lifeHtml.fact.includes('Life status verified'));
+  const bishopHtml = V({ verification_status: 'verified', life_status: 'bishop', vf_life_verified: true, vf_assignment_current: false },
+    [fact({ fact_type: 'life_status', claim: 'Bishop, per the archdiocese leadership page.' })]);
+  check('bishop never gets the life-only 2017 sentence',
+    bishopHtml.fact.includes('checked against a current source')
+    && !bishopHtml.fact.includes('assignment shown is from 2017'));
   const unknownHtml = V({ verification_status: 'unknown' }, []);
   check('unknown state plain, no empty source row',
     unknownHtml.fact.includes('could not confirm one') && !unknownHtml.fact.includes('<dt>Source'));

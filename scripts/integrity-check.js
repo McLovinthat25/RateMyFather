@@ -30,6 +30,10 @@
 //   low/info — observations, including findings resolved since the
 //              baseline was written.
 //
+// Counts are never capped (Dec 13, 2026: LIMIT 20 with no ORDER BY
+// reported 20 cache-drift priests when there were 38). Queries return
+// every row in deterministic order; add() caps only the printed ID list.
+//
 // Known findings live in scripts/integrity-baseline.json. Anything
 // beyond the baseline is new and is flagged at the higher severity.
 // Regenerate the baseline only deliberately, after the owner has
@@ -242,7 +246,7 @@ async function dbChecks(baseline) {
   else pass('db-classification-mirror', `JS and SQL classifiers agree on all ${distinct.length} distinct parish values`);
 
   // Required fields and place consistency
-  const noName = await q(`SELECT id FROM priests WHERE status='approved' AND (name IS NULL OR btrim(name)='') LIMIT 20`);
+  const noName = await q(`SELECT id FROM priests WHERE status='approved' AND (name IS NULL OR btrim(name)='') ORDER BY id`);
   if (noName.length) add('db-required-fields', 'critical', `${noName.length} approved priest(s) with an empty name`, noName.map((r) => r.id));
   const halfPlace = await q(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ((city IS NULL OR city='') <> (state IS NULL OR state=''))`);
   if (halfPlace[0].n) add('db-required-fields', 'medium', `${halfPlace[0].n} record(s) carry a city without a state or a state without a city`);
@@ -262,20 +266,20 @@ async function dbChecks(baseline) {
   else pass('db-raw-diocese-codes', `all ${codes.length} diocese codes in the data have display names`);
 
   // Review invariants
-  const orphans = await q(`SELECT r.id FROM reviews r LEFT JOIN priests p ON p.id = r.priest_id WHERE p.id IS NULL LIMIT 20`);
+  const orphans = await q(`SELECT r.id FROM reviews r LEFT JOIN priests p ON p.id = r.priest_id WHERE p.id IS NULL ORDER BY r.id`);
   if (orphans.length) add('db-review-invariants', 'critical', `${orphans.length} review(s) reference a priest who does not exist`, orphans.map((r) => r.id));
-  const stackSrc = await q(`SELECT priest_id, COUNT(*)::int AS n FROM reviews WHERE status <> 'rejected' GROUP BY priest_id, source_token_hash HAVING COUNT(*)>1 LIMIT 20`);
+  const stackSrc = await q(`SELECT priest_id, COUNT(*)::int AS n FROM reviews WHERE status <> 'rejected' GROUP BY priest_id, source_token_hash HAVING COUNT(*)>1 ORDER BY priest_id`);
   if (stackSrc.length) add('db-review-invariants', 'critical', `${stackSrc.length} priest/source pair(s) hold more than one live review — the stacking invariant is broken`, stackSrc.map((r) => r.priest_id));
-  const stackBrowser = await q(`SELECT priest_id, COUNT(*)::int AS n FROM reviews WHERE status <> 'rejected' AND browser_token_hash IS NOT NULL GROUP BY priest_id, browser_token_hash HAVING COUNT(*)>1 LIMIT 20`);
+  const stackBrowser = await q(`SELECT priest_id, COUNT(*)::int AS n FROM reviews WHERE status <> 'rejected' AND browser_token_hash IS NOT NULL GROUP BY priest_id, browser_token_hash HAVING COUNT(*)>1 ORDER BY priest_id`);
   if (stackBrowser.length) add('db-review-invariants', 'critical', `${stackBrowser.length} priest/browser pair(s) hold more than one live review`, stackBrowser.map((r) => r.priest_id));
   const badStatus = await q(`SELECT DISTINCT status FROM reviews WHERE status NOT IN ('approved','pending','rejected')`);
   if (badStatus.length) add('db-review-invariants', 'high', `review status value(s) outside the known set: ${badStatus.map((r) => r.status).join(', ')}`);
   if (!orphans.length && !stackSrc.length && !stackBrowser.length && !badStatus.length) pass('db-review-invariants', 'no orphan reviews; duplicate-prevention invariant holds on both tokens; statuses valid');
 
   // Import damage shapes
-  const frag = await q(`SELECT id, name FROM priests WHERE name ~ '\\s''[0-9]' LIMIT 20`);
+  const frag = await q(`SELECT id, name FROM priests WHERE name ~ '\\s''[0-9]' ORDER BY id`);
   if (frag.length) add('db-name-damage', 'medium', `${frag.length} name(s) still carry an ordination-year fragment`, frag.map((r) => r.id));
-  const longParish = await q(`SELECT id FROM priests WHERE LENGTH(parish) > 200 LIMIT 20`);
+  const longParish = await q(`SELECT id FROM priests WHERE LENGTH(parish) > 200 ORDER BY id`);
   if (longParish.length) add('db-name-damage', 'medium', `${longParish.length} parish value(s) over 200 characters (run-on import shape)`, longParish.map((r) => r.id));
   if (!frag.length && !longParish.length) pass('db-name-damage', 'no name fragments or run-on parish values');
 
@@ -285,13 +289,13 @@ async function dbChecks(baseline) {
   // life-only evidence, or any checked priest with no fact is a
   // critical false-claim risk.
   const factTotal = await q(`SELECT COUNT(*)::int AS n FROM verification_facts`);
-  const uncheckedFacts = await q(`SELECT p.id FROM priests p WHERE p.verification_status IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type <> 'assignment_historical') LIMIT 20`);
+  const uncheckedFacts = await q(`SELECT p.id FROM priests p WHERE p.verification_status IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type <> 'assignment_historical') ORDER BY p.id`);
   if (uncheckedFacts.length) add('db-verification-facts', 'critical', `${uncheckedFacts.length} checked priest(s) have no sweep-derived verification fact`, uncheckedFacts.map((r) => r.id));
-  const lifeOnlyAssign = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='assignment_current' AND status='current' AND evidence_class IN ('birthday_list','prayer_calendar','obituary','directory_2017','legacy_unspecified') LIMIT 20`);
+  const lifeOnlyAssign = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='assignment_current' AND status='current' AND evidence_class IN ('birthday_list','prayer_calendar','obituary','directory_2017','legacy_unspecified') ORDER BY priest_id, id`);
   if (lifeOnlyAssign.length) add('db-verification-facts', 'critical', `${lifeOnlyAssign.length} assignment_current fact(s) rest on life-only or unspecified evidence — the Aakula pattern inside the facts model`, lifeOnlyAssign.map((r) => r.priest_id));
-  const badAssign = await q(`SELECT f.priest_id FROM verification_facts f JOIN priests p ON p.id = f.priest_id WHERE f.fact_type='assignment_current' AND f.status='current' AND (p.verification_status <> 'verified' OR p.life_status <> 'active') LIMIT 20`);
+  const badAssign = await q(`SELECT f.priest_id FROM verification_facts f JOIN priests p ON p.id = f.priest_id WHERE f.fact_type='assignment_current' AND f.status='current' AND (p.verification_status <> 'verified' OR p.life_status <> 'active') ORDER BY f.priest_id, f.id`);
   if (badAssign.length) add('db-verification-facts', 'critical', `${badAssign.length} assignment_current fact(s) on priests who are not verified+active`, badAssign.map((r) => r.priest_id));
-  const cacheDrift = await q(`SELECT id FROM priests p WHERE p.vf_assignment_current <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current') OR p.vf_life_verified <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='life_status' AND f.status='current' AND f.evidence_class <> 'directory_2017') LIMIT 20`);
+  const cacheDrift = await q(`SELECT id FROM priests p WHERE p.vf_assignment_current <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current') OR p.vf_life_verified <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='life_status' AND f.status='current' AND f.evidence_class <> 'directory_2017') ORDER BY p.id`);
   if (cacheDrift.length) add('db-verification-facts', 'critical', `${cacheDrift.length} priest(s) whose vf_* cache disagrees with verification_facts`, cacheDrift.map((r) => r.id));
   if (!uncheckedFacts.length && !lifeOnlyAssign.length && !badAssign.length && !cacheDrift.length) pass('db-verification-facts', `${factTotal[0].n} verification facts; every checked priest has sweep facts; no assignment_current fact on life-only evidence; vf_* cache matches the facts exactly`);
 

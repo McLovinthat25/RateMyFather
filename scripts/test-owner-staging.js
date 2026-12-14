@@ -38,7 +38,7 @@ function staging(id, recordId, extra) {
 
 function makeDb() {
   return {
-    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)], [8, priest(8)]]),
+    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)], [8, priest(8)], [9, priest(9, { status: 'rejected', life_status: 'removed' })]]),
     verification_staging: new Map([
       [101, staging(101, 1)],
       [102, staging(102, 2, { source_date: staleDate, source_title: 'Clergy appointments announcement', source_url: 'https://example.org/appointments' })],
@@ -48,6 +48,7 @@ function makeDb() {
       [106, staging(106, 6, { new_parish: 'Sample Abbey', new_role: null })],
       [107, staging(107, 7, { new_parish: 'United States Province', new_role: null })],
       [108, staging(108, 8, { decision: 'listed_no_assignment', new_parish: null, new_city: null, new_state: null, new_role: null, quote: 'Sample, Priest8' })],
+      [109, staging(109, 9)],
     ]),
     facts: [
       { id: 201, priest_id: 1, fact_type: 'assignment_current', claim: 'At St. Old', source_name: 'old', source_url: null, source_date: staleDate, verified_at: staleDate, evidence_class: 'sweep_other', what_it_proves: 'old', process: 'sample', status: 'current', previous_value: null, correction_note: null },
@@ -250,6 +251,15 @@ function check(name, cond) {
   check('listed_no_assignment publishes affiliation only', r.ok && db.priests.get(8).life_status === 'active' && db.facts.some((f) => f.priest_id === 8 && f.fact_type === 'affiliation' && /no assignment shown/.test(f.claim)));
   const vf = require(path.join(__dirname, '..', 'lib', 'verification-facts'));
   check('explicit non-parish type wins over default parish', vf.resolveLocationType('Villa Tevere', 'religious_house') === 'religious_house' && vf.resolveLocationType('St. Mary Church', 'religious_house') === null);
+
+  // 8. Approved records only: staging never revives a rejected
+  // merge loser (the Lucas class, Dec 13, 2026).
+  r = await oa.stagingDecision(q, 109, 'approve', form());
+  check('rejected record publish refused, no writes',
+    !r.ok && r.reason === 'record-not-approved'
+    && db.verification_staging.get(109).review_status === 'pending'
+    && db.priests.get(9).life_status === 'removed'
+    && !db.facts.some((f) => f.priest_id === 9));
 
   check('backup log + audit rows written', db.log.length >= 8 && db.audit.length >= 8);
   console.log(failures ? `\n${failures} FAILURES` : '\nSAMPLE TEST PASS: staging approve, stale refusal, save, park/unpark, reject, not_listed, deceased, duplicate refusal, backup/audit and undo all worked.');
