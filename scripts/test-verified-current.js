@@ -21,6 +21,46 @@ check('audited classifier live vs old snapshot',
   V.classifyAudited2026({ source_name: 'Clergy directory', source_url: '', source_date: null }, {}, null).isLive
   && !V.classifyAudited2026({ source_name: '2022 directory', source_url: '', source_date: null }, {}, null).isLive);
 check('staging undated current listing qualifies', oa.stagingQualifiesCurrent({ source_title: 'Priest directory', source_url: 'https://x.org/priests', source_date: null, accessed_date: new Date().toISOString().slice(0,10), match_basis: '' }));
+// Wave 3, Dec 15, 2026: a dated announcement whose title/URL carries
+// a live-listing word is dated evidence, never a current listing on
+// the day it was opened (Grand Rapids B202 Barnum / B203 Zemaitis).
+const GR = { sourceName: 'Pray for our priests as they begin new assignments, Diocese of Grand Rapids (2026)',
+  sourceUrl: 'https://grdiocese.org/pray-for-our-priests-as-they-begin-new-assignments-2/',
+  sourceDate: '2026-07-01', evidenceClass: 'sweep_other' };
+const gr = V.qualifyingCurrentEvidence({ ...GR, today: '2026-12-15', observedDate: '2026-12-15' });
+check('Grand Rapids dated announcement is dated, not current_listing', gr.basis === 'dated' && gr.currentAsOf === '2026-07-01');
+check('announcement URL alone is dated', V.qualifyingCurrentEvidence({ sourceName: 'Diocese of Grand Rapids', sourceUrl: GR.sourceUrl, sourceDate: '2026-07-01', today: '2026-12-15', observedDate: '2026-12-15', evidenceClass: 'sweep_other' }).basis === 'dated');
+check('undated announcement proves no current_as_of', V.qualifyingCurrentEvidence({ ...GR, sourceDate: null, today: '2026-12-15', observedDate: '2026-12-15' }) === null);
+check('dated clergy changes with clergy-page words is dated', q({ sourceName: 'Clergy changes, clergy page', sourceDate: '2026-06-01', evidenceClass: 'sweep_other' }).basis === 'dated');
+check('dated appointments directory is dated', q({ sourceName: '2026 clergy appointments, priest directory', sourceDate: '2026-06-01', evidenceClass: 'sweep_other' }).basis === 'dated');
+check('undated our-priests listing still current_listing', q({ sourceName: 'Our priests', sourceUrl: 'https://x.org/our-priests/' }).basis === 'current_listing');
+check('live assignments directory still current_listing', q({ sourceName: 'Priest directory, current assignments', sourceUrl: 'https://x.org/directory' }).basis === 'current_listing');
+check('match_basis appointment note does not downgrade a directory', q({ sourceName: 'Clergy directory', extraText: 'no appointment found; the directory lists him at St. Mary' }).basis === 'current_listing');
+const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+check('staging announcement 5 months old qualifies dated; 13 months old does not',
+  oa.stagingQualifiesCurrent({ source_title: GR.sourceName, source_url: GR.sourceUrl, source_date: daysAgo(150), accessed_date: daysAgo(0), match_basis: '' })
+  && !oa.stagingQualifiesCurrent({ source_title: GR.sourceName, source_url: GR.sourceUrl, source_date: daysAgo(400), accessed_date: daysAgo(0), match_basis: '' }));
+// US parish coverage: intake class is provenance, not evidence.
+const row = (o) => ({ parish: 'St. Mary Parish', state: 'PA', assignment_location_type: 'parish', user_added: false, status: 'approved', life_status: 'active', ...o });
+const cov = V.usParishCoverage([
+  row({}),                                            // 2017 directory priest
+  row({ user_added: true }),                          // pending-intake, verified in a named US parish
+  row({ user_added: true, state: 'PR' }),             // territory: US, not states/DC
+  row({ assignment_location_type: 'office', parish: 'Diocese of Erie' }),
+  row({ assignment_location_type: null, parish: 'Diocese of Nellore', state: 'IN' }), // bare diocese derives office
+  row({ assignment_location_type: 'seminary', parish: 'St. Mary Seminary' }),
+  row({ assignment_location_type: 'healthcare', parish: 'St. Mary Hospital' }),
+  row({ state: 'ON' }), row({ state: null }),         // non-US / missing
+  row({ life_status: 'retired' }), row({ status: 'pending', user_added: true }),
+  row({ parish: '' }),
+]);
+check('coverage counts user-added verified parish priests', cov.usParish === 3 && cov.usParishUserAdded === 2);
+check('coverage states/DC excludes territories', cov.statesDcParish === 2);
+check('coverage denominator named', cov.denominator === 19471 && /19,471 priests in parish ministry \(2023, 175 dioceses\)/.test(cov.denominatorLabel));
+check('coverage office/bare-diocese/retired/non-US excluded', !V.isParishCoverageRow(row({ assignment_location_type: 'office' }))
+  && !V.isParishCoverageRow(row({ assignment_location_type: null, parish: 'Archdiocese of Philadelphia' }))
+  && !V.isParishCoverageRow(row({ life_status: 'retired', user_added: true }))
+  && !V.isParishCoverageRow(row({ state: 'XX', user_added: true })));
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 const stats = fs.readFileSync(path.join(__dirname, 'stats-consistency.js'), 'utf8');
 check('no inline vf_source_date freshness copies', !/vf_source_date[^`\n]*CURRENT_DATE/.test(server) && !/vf_source_date/.test(stats));
