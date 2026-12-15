@@ -38,7 +38,7 @@ function staging(id, recordId, extra) {
 
 function makeDb() {
   return {
-    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)], [8, priest(8)], [9, priest(9, { status: 'rejected', life_status: 'removed' })]]),
+    priests: new Map([[1, priest(1)], [2, priest(2)], [3, priest(3)], [4, priest(4)], [5, priest(5)], [6, priest(6)], [7, priest(7)], [8, priest(8)], [9, priest(9, { status: 'rejected', life_status: 'removed' })], [10, priest(10)], [11, priest(11)]]),
     verification_staging: new Map([
       [101, staging(101, 1)],
       [102, staging(102, 2, { source_date: staleDate, source_title: 'Clergy appointments announcement', source_url: 'https://example.org/appointments' })],
@@ -49,6 +49,8 @@ function makeDb() {
       [107, staging(107, 7, { new_parish: 'United States Province', new_role: null })],
       [108, staging(108, 8, { decision: 'listed_no_assignment', new_parish: null, new_city: null, new_state: null, new_role: null, quote: 'Sample, Priest8' })],
       [109, staging(109, 9)],
+      [110, staging(110, 10, { decision: 'on_leave', new_parish: null, new_city: null, new_state: null, new_role: null, quote: 'Sample Priest10 granted a leave of absence' })],
+      [111, staging(111, 11, { decision: 'suspended', new_parish: null, new_city: null, new_state: null, new_role: null, quote: null })],
     ]),
     facts: [
       { id: 201, priest_id: 1, fact_type: 'assignment_current', claim: 'At St. Old', source_name: 'old', source_url: null, source_date: staleDate, verified_at: staleDate, evidence_class: 'sweep_other', what_it_proves: 'old', process: 'sample', status: 'current', previous_value: null, correction_note: null },
@@ -260,6 +262,15 @@ function check(name, cond) {
     && db.verification_staging.get(109).review_status === 'pending'
     && db.priests.get(9).life_status === 'removed'
     && !db.facts.some((f) => f.priest_id === 9));
+
+  // 9. Status-only decisions: source + quote required, no reason
+  // in the claim, assignment fields ignored, badge dropped.
+  r = await oa.stagingDecision(q, 111, 'approve', { decision: 'suspended' });
+  check('status-only without quote refused', !r.ok && r.reason === 'missing-evidence' && db.priests.get(11).life_status === 'active');
+  r = await oa.stagingDecision(q, 110, 'approve', form({ decision: 'on_leave', parish: 'St. Should Not Apply' }));
+  check('on_leave publishes status only, listing untouched', r.ok && db.priests.get(10).life_status === 'on_leave' && db.priests.get(10).parish === 'St. Old' && db.priests.get(10).vf_assignment_current === false && db.facts.some((f) => f.priest_id === 10 && f.fact_type === 'life_status' && /^On leave, per /.test(f.claim) && /No reason is recorded/.test(f.what_it_proves)) && !db.facts.some((f) => f.priest_id === 10 && f.fact_type === 'assignment_current' && f.status === 'current'));
+  check('status-only set is exactly the four', JSON.stringify(oa.STAGING_STATUS_ONLY) === JSON.stringify(['on_leave', 'suspended', 'laicized', 'moved_out']));
+  check('house of formation beats bare diocese; bare diocese still office; bare order still null', vf.locationTypeOf('Diocese of Little Rock House of Formation') === 'religious_house' && vf.locationTypeOf('Diocese of Phoenix') === 'office' && vf.locationTypeOf('Legionaries of Christ') === null);
 
   check('backup log + audit rows written', db.log.length >= 8 && db.audit.length >= 8);
   console.log(failures ? `\n${failures} FAILURES` : '\nSAMPLE TEST PASS: staging approve, stale refusal, save, park/unpark, reject, not_listed, deceased, duplicate refusal, backup/audit and undo all worked.');

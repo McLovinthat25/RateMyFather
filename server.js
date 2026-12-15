@@ -8588,7 +8588,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const decisionLabel = {
       verified_current: 'Verified current assignment', verified_as_of: 'Assignment confirmed as of source date',
       moved: 'Moved to a new assignment', retired: 'Retired', deceased: 'Deceased',
-      bishop: 'Bishop', not_listed: 'Not listed in source', listed_no_assignment: 'Listed, no assignment shown', ambiguous: 'Ambiguous match',
+      bishop: 'Bishop', not_listed: 'Not listed in source', listed_no_assignment: 'Listed, no assignment shown', on_leave: 'On leave (status only)', suspended: 'Suspended (status only)', laicized: 'Laicized (status only)', moved_out: 'Moved out (status only)', ambiguous: 'Ambiguous match',
       human_review: 'Needs human review',
     }[st.decision] || st.decision;
     let verdict = '';
@@ -8613,12 +8613,12 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${st.quote ? `<blockquote class="owner-quote">${esc(st.quote)}</blockquote>` : ''}
     ${st.match_basis ? `<p class="owner-meta small">Match basis: ${esc(st.match_basis)}</p>` : ''}`;
     const proposed = [st.new_parish, st.new_city, st.new_state].filter(Boolean).join(', ');
-    const lifeByDecision = { verified_current: 'active', verified_as_of: 'active', moved: 'active', retired: 'retired', deceased: 'deceased', bishop: 'bishop' };
+    const lifeByDecision = { verified_current: 'active', verified_as_of: 'active', moved: 'active', retired: 'retired', deceased: 'deceased', bishop: 'bishop', on_leave: 'on_leave', suspended: 'suspended', laicized: 'laicized', moved_out: 'moved_out' };
     const lifeNow = lifeByDecision[st.decision] || (p ? p.life_status : '') || '';
     // A select must always represent stored state: human_review /
     // not_found render selected, so an untouched Approve is refused
     // by the server instead of publishing as verified_current.
-    const decisionOpts = ['verified_current', 'verified_as_of', 'moved', 'retired', 'deceased', 'bishop', 'not_listed', 'listed_no_assignment', 'ambiguous', 'human_review', 'not_found']
+    const decisionOpts = ['verified_current', 'verified_as_of', 'moved', 'retired', 'deceased', 'bishop', 'not_listed', 'listed_no_assignment', 'on_leave', 'suspended', 'laicized', 'moved_out', 'ambiguous', 'human_review', 'not_found']
       .map((d) => `<option value="${d}"${st.decision === d ? ' selected' : ''}>${['human_review', 'not_found', 'ambiguous'].includes(d) ? `${d} — choose a decision to publish` : d}</option>`).join('');
     const lifeOpts = LIFE_OPTS.map(([v, l]) => `<option value="${v}"${(lifeNow || '') === v ? ' selected' : ''}>${l}</option>`).join('');
     const dec = (mode, label, cls) => `<form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} staging item for ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
