@@ -63,7 +63,8 @@
     // Assignment text comes from the server (the batch API computes it
     // with the same rules as every other surface); the local fallback
     // only covers older cached responses.
-    var assignText = p.assignment || '';
+    // JSON is not HTML-safe: escape at the innerHTML sink.
+    var assignText = p.assignment ? esc(p.assignment) : '';
     if (!assignText) {
       var assign = [];
       if (p.parish) assign.push('Listed at ' + esc(p.parish));
@@ -83,7 +84,7 @@
       (!p.user_added && p.verified ? '<span class="badge badge-verified">Assignment verified</span>' : '') +
       (p.hasNewReviews ? '<span class="badge">New review' + (p.newReviewCount === 1 ? '' : 's') + ' since you last looked</span>' : '') + scores +
       '</span><span class="chevron" aria-hidden="true">&rsaquo;</span></a>' +
-      (avg == null ? '<a class="be-first" href="/priest/' + p.id + '/review">Be the first to rate</a>' : '') +
+      (avg == null && p.canReview !== false ? '<a class="be-first" href="/priest/' + p.id + '/review">Be the first to rate</a>' : '') +
       '<button type="button" class="save-btn is-saved" data-priest-id="' + p.id + '" data-priest-name="' + esc(p.name) + '" data-label="Save" aria-pressed="true" aria-label="Saved ' + esc(p.name) + ', tap to remove"><span class="save-icon" aria-hidden="true">★</span><span class="save-label">Saved</span></button>' +
       '</div>';
   }

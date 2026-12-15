@@ -210,8 +210,11 @@ async function main() {
     check('legal POST error re-renders preserved', legalPost.status === 400 && legalPost.text.includes('href="#f-details"') && legalPost.text.includes('value="kept-contact"'));
     const corrGet = await req('GET', '/priest/9/correct');
     check('chat hidden on correct form', !corrGet.text.includes('id="chat-widget"'));
+    // Dec 15, 2026: correction GET verifies the priest (dead DB here),
+    // so take the form token from /legal; POST validation is pre-DB.
+    const corrTokenPage = await req('GET', '/legal');
     await sleep(2200);
-    const corrPost = await req('POST', '/correction', { rmf_form_ts: guardToken(corrGet.text), priest_id: '9', type: 'reply', details: '', contact: 'kept' });
+    const corrPost = await req('POST', '/correction', { rmf_form_ts: guardToken(corrTokenPage.text), priest_id: '9', type: 'reply', details: '', contact: 'kept' });
     check('correction POST error re-renders preserved', corrPost.status === 400 && corrPost.text.includes('<option value="reply" selected>') && corrPost.text.includes('value="kept"'));
     // schedule-report: token from legal page is form-scoped only by
     // signature, so reuse a fresh legal token after the wait.

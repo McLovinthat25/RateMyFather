@@ -59,6 +59,15 @@
   function storeGet(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
   function storeSet(key, val) { try { localStorage.setItem(key, val); } catch (e) {} }
   function storeDel(key) { try { localStorage.removeItem(key); } catch (e) {} }
+  // A small local collection (stories met, endings reached): browser
+  // only, names only, never sent anywhere.
+  function rememberInCollection(key, name) {
+    var list = [];
+    try { list = JSON.parse(storeGet(key) || '[]'); } catch (e) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    if (list.indexOf(name) < 0) { list.push(name); storeSet(key, JSON.stringify(list)); }
+    return list;
+  }
 
   // ---- home parish (optional) ----
   // A player may pick a home parish from the site's parish data. It lives
@@ -1656,8 +1665,22 @@
         : 'Monsignor Coach: ' + oppLine + ' ' + matchLine + ' Your ball — keep it rolling.';
       state = 'choose'; showChoose();
     }
+    var rivalrySaved = false;
+    function rivalryRecord() {
+      var rec = { w: 0, l: 0, d: 0 };
+      try { var got = JSON.parse(storeGet('rmf-bowl-rivalry') || 'null'); if (got) rec = { w: got.w || 0, l: got.l || 0, d: got.d || 0 }; } catch (e) {}
+      return rec;
+    }
     function gameOver() {
       state = 'over';
+      // The rivalry keeps a local ledger (Dec 15): one match becomes a
+      // season against St Swithin's, which is a reason to kick off again.
+      var rivalry = rivalryRecord();
+      if (!rivalrySaved) {
+        rivalrySaved = true;
+        if (tds > oppTds) rivalry.w++; else if (tds < oppTds) rivalry.l++; else rivalry.d++;
+        storeSet('rmf-bowl-rivalry', JSON.stringify(rivalry));
+      }
       var finalBest = writeBest('rungun', score);
       submitParishScore('rungun', score);
       best = finalBest;
@@ -1665,7 +1688,7 @@
       api.showOverlay(bowlCard('Full time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
         '<p class="ax-p15-mb4">' + tds + (tds === 1 ? ' touchdown' : ' touchdowns') + ' · ' + yardsGained + ' yards gained · ' + score + ' game points.</p>' +
         (bestPlay > 0 ? '<p class="ax-p15-mb4">' + (bestPlayWasDrive ? 'Best drive' : 'Best play') + ': +' + bestPlay + ' yards.</p>' : '') +
-        '<p class="ax-p14-mb16b">Best: ' + finalBest + '</p>' + parishNoteSlot('rungun'),
+        '<p class="ax-p14-mb16b">Best: ' + finalBest + ' · Against St Swithin\u2019s: won ' + rivalry.w + ', lost ' + rivalry.l + ', drawn ' + rivalry.d + '.</p>' + parishNoteSlot('rungun'),
         '<button type="button" class="big-btn press ax-bowl-btn" id="bowl-again">Play again</button>' +
         '<button type="button" class="linklike" id="bowl-back">Back to arcade</button>' +
         keyHint('Keyboard: Space or Enter plays again.')));
@@ -1680,7 +1703,7 @@
       quarter = 1; clock = RUNGUN_QUARTER_SECONDS; score = 0; tds = 0; oppTds = 0; totalYards = 0;
       bestPlay = 0; bestPlayWasDrive = false; drivePlays = 0; driveYards = 0; drivePI = 0; driveFirstDowns = 0; popYards = 0; popT = 0;
       h1Runs = 0; h1Passes = 0; adjMode = null;
-      qTurnover = false; qScored = false;
+      qTurnover = false; qScored = false; rivalrySaved = false;
       px = GAME_W / 2; py = RUNGUN_START_Y; timeGoneShown = false;
       down = 1; seriesStart = 80; seriesGain = 0;
       coachLine = 'Run it or pass it, ' + priestName + '. Your call.';
@@ -1776,7 +1799,9 @@
     function showChoose() {
       state = 'choose';
       api.showOverlay(bowlCard('Quarter ' + quarter + ' · ' + esc(parishName), esc(downLabel()),
-        '<p class="ax-p15-mb4">' + yardsToGo() + ' yards to the end zone.</p>' +
+        '<p class="ax-p15-mb4">' + yardsToGo() + ' yards to the end zone. ' +
+        // The down label is shorthand; the goal is said in plain words too (Dec 15).
+        (seriesStart <= 10 ? 'Score on this set of downs.' : 'Gain ' + Math.max(1, 10 - seriesGain) + ' more yards for a fresh set of downs.') + '</p>' +
         '<p class="ax-p14-mb4">Coach: ' + esc(coachLine) + '</p>' +
         (drivePlays > 0 ? '<p class="ax-drive-line">Drive: ' + drivePlays + (drivePlays === 1 ? ' play' : ' plays') + ' · +' + driveYards + ' yards</p>' : '<p class="ax-p14-mb16">&nbsp;</p>'),
         bowlBtn('bowl-run', 'Run' + keyChip('R')) + bowlBtn('bowl-pass', 'Pass' + keyChip('T')) +
@@ -1808,10 +1833,17 @@
       // Direct touch: while a finger is on the field, the player runs
       // toward it. Arrow keys and the pad feed the same vector, so every
       // input works together and none is removed.
+      var inputScale = 1;
       if (touchTarget) {
         var tdx = touchTarget.x - px, tdy = touchTarget.y - py;
         var tl = Math.hypot(tdx, tdy);
-        if (tl > 10) { dx += tdx / tl; dy += tdy / tl; }
+        if (tl > 10) {
+          // Analog touch (Dec 15): a finger close to Father asks for a
+          // short step, not a full sprint that overshoots and orbits the
+          // fingertip. Keys and the pad keep their full pace.
+          if (dx === 0 && dy === 0) inputScale = clamp((tl - 10) / 54, 0.22, 1);
+          dx += tdx / tl; dy += tdy / tl;
+        }
       }
       var len = Math.hypot(dx, dy);
       if (len > 0) { dx /= len; dy /= len; }
@@ -1828,7 +1860,7 @@
       // A pure run play is a step slower (182 vs 208); a caught pass still
       // runs at full pace. The hold-up already slows a pass, so the run
       // slowdown only applies to a run play before the catch.
-      var speed = ((state === 'run' && !caught) ? 182 : 208) * (impeded ? (adjMode === 'pass' ? 0.32 : BOWL_IMPEDE_SLOW) : 1); // Same pace with or without the ball: a caught pass
+      var speed = inputScale * ((state === 'run' && !caught) ? 182 : 208) * (impeded ? (adjMode === 'pass' ? 0.32 : BOWL_IMPEDE_SLOW) : 1); // Same pace with or without the ball: a caught pass
       // gives no speed edge. The catch buys field position, not a faster run.
       px = clamp(px + dx * speed * dt, 16, GAME_W - 16);
       // The goal line is the floor: reaching it scores. The start line is
@@ -2182,6 +2214,16 @@
         ctx.textAlign = 'left';
       }
       ctx.fillStyle = 'rgba(255,255,255,0.62)';
+      // Sidelines and hash marks (Dec 15): the edges of the world read
+      // as boundaries, and the hashes give the scroll a measure.
+      ctx.fillStyle = 'rgba(247,236,212,0.75)';
+      ctx.fillRect(12, 0, 2, GAME_H); ctx.fillRect(GAME_W - 14, 0, 2, GAME_H);
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      for (var hy = 0; hy <= 80; hy += 5) {
+        var hyy = screenY(RUNGUN_END_Y + hy * PX_PER_YARD);
+        if (hyy < -4 || hyy > GAME_H + 4) continue;
+        ctx.fillRect(GAME_W / 2 - 52, hyy, 9, 2); ctx.fillRect(GAME_W / 2 + 43, hyy, 9, 2);
+      }
       // First-down line: gold, dashed, so the target is visible on the field.
       var lineToGain = seriesStart - 10;
       if (lineToGain > 0 && lineToGain < 80) {
@@ -2590,6 +2632,13 @@
       while (keep.length < ROWS) keep.unshift(new Array(COLS).fill(null));
       grid = keep;
       clearingRows = null;
+      // An emptied window is the glazier's party trick (Dec 15): rare,
+      // named, and paid like it matters.
+      if (grid.every(function (row) { return row.every(function (v) { return !v; }); })) {
+        score += 500 * level;
+        api.showBanner('The whole window, clear as morning! +' + (500 * level), 1800);
+        updateHud();
+      }
       spawn();
     }
     function ghostY() { var y = cur.y; while (!collides(cur.shape, cur.x, y + 1)) y++; return y; }
@@ -2616,6 +2665,7 @@
     }
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Lines: ' + lines + '</span><span>Level: ' + level + '</span>' +
+        '<span>Next level in ' + (linesPerLevel - (lines % linesPerLevel)) + ' lines</span>' +
         (combo > 1 ? '<span>Combo x' + combo + '</span>' : '') + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function drawCell(x, y, color, ghost) {
@@ -2638,8 +2688,12 @@
         api.ctx.lineTo(px + CELL - 5, py + 11); api.ctx.lineTo(px + 11, py + CELL - 5);
         api.ctx.closePath(); api.ctx.fill();
       }
-      api.ctx.strokeStyle = 'rgba(56,41,26,0.6)';
+      // The ghost gets a firm lead outline (Dec 15): at 25% fill on a
+      // pale well it used to vanish in bright light.
+      api.ctx.strokeStyle = ghost ? 'rgba(51,38,26,0.85)' : 'rgba(56,41,26,0.6)';
+      api.ctx.lineWidth = ghost ? 1.6 : 1;
       api.ctx.strokeRect(px + 1, py + 1, CELL - 2, CELL - 2);
+      api.ctx.lineWidth = 1;
     }
     var stackBg = null;
     var stackWell = null;
@@ -2787,10 +2841,14 @@
       // now (0.05) and the lock delay also tightens past level 10
       // (see lockDelayNow), so strong players get a real endgame.
       var interval = Math.max(0.05, dropBase - (level - 1) * dropStep);
-      if (dropT >= interval) {
+      // Catch up every whole interval a long frame contains (Dec 15):
+      // one step per frame made the pane fall in slow motion exactly
+      // when the phone hitched. The grounded check keeps lock delay king.
+      while (dropT >= interval && !collides(cur.shape, cur.x, cur.y + 1)) {
         dropT -= interval;
         cur.y++;
       }
+      if (collides(cur.shape, cur.x, cur.y + 1)) dropT = 0;
     }
     function loop(t) {
       if (destroyed) return;
@@ -2852,12 +2910,14 @@
         return;
       }
       if (state !== 'playing' || paused) return;
-      if (k === 'arrowleft') moveLeft();
-      else if (k === 'arrowright') moveRight();
-      else if (k === 'arrowdown') softDrop();
-      else if (k === 'arrowup') rotateCur();
-      else if (k === 'c') holdCur();
-      else if (k === ' ' && !kbdOnButton(e)) { e.preventDefault(); slam(); }
+      // WASD beside the arrows (Dec 15), and held-key repeats never
+      // spin, hold or slam a second pane the player has not seen yet.
+      if (k === 'arrowleft' || k === 'a') moveLeft();
+      else if (k === 'arrowright' || k === 'd') moveRight();
+      else if (k === 'arrowdown' || k === 's') softDrop();
+      else if ((k === 'arrowup' || k === 'w') && !e.repeat) rotateCur();
+      else if (k === 'c' && !e.repeat) holdCur();
+      else if (k === ' ' && !e.repeat && !kbdOnButton(e)) { e.preventDefault(); slam(); }
     }
     // Direct touch on the window: drag sideways to slide the pane to the
     // column under your finger, tap to turn it, swipe down to drop it.
@@ -2934,7 +2994,7 @@
       windNext = (Math.random() - 0.5) * windMag;
     }
     var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
-    var camOff = 0; // the view scrolls down as the tower grows, so the top stays in reach and the wind (stone fifteen) is reachable at all
+    var camOff = 0, camTarget = 0; // the view scrolls down as the tower grows, so the top stays in reach and the wind (stone fifteen) is reachable at all
     var perfectT = 0; // seconds left to show the Perfect flash after a clean drop
     var perfectStreak = 0; // consecutive perfect drops; the bonus grows with it
     var lastPerfectBonus = 0; // points the last perfect drop paid, for the flash text
@@ -2987,7 +3047,7 @@
     function startGame() {
       applySteepleDiff();
       parishSubmitted['steeple'] = false;
-      tower = []; score = 0; wind = 0; windNext = (Math.random() - 0.5) * windMag; camOff = 0; state = 'playing';
+      tower = []; score = 0; wind = 0; windNext = (Math.random() - 0.5) * windMag; camOff = 0; camTarget = 0; state = 'playing';
       perfectStreak = 0; perfectT = 0; lastPerfectBonus = 0; // a fresh run starts with no streak carried over
       missesUsed = 0;
       steepleButtressUsed = false; debris = [];
@@ -3032,7 +3092,7 @@
           tower.push(fstone);
           score += 1;
           perfectStreak = 0;
-          camOff = Math.max(0, 18 * tower.length - 160);
+          camTarget = Math.max(0, 18 * tower.length - 160);
           if (tower.length >= windFrom) rollWind();
           api.showBanner('The buttress holds — one narrow stone', 1600);
           updateHud();
@@ -3059,7 +3119,7 @@
       // Scroll the view: keep the tower top near the same place on screen,
       // so a tall tower never runs into the moving stone and the game can
       // go past the dozen stones the fixed view used to allow.
-      camOff = Math.max(0, 18 * tower.length - 160);
+      camTarget = Math.max(0, 18 * tower.length - 160);
       // Height milestones: every fifth stone pays a bonus and says so, so
       // steady building is rewarded, not only perfect drops. Every tenth
       // pays a further 100, named in the same banner so the score never
@@ -3093,9 +3153,12 @@
     }
     function gameOver() {
       state = 'over';
+      var oldTall = parseInt(storeGet('rmf-steeple-tallest') || '0', 10) || 0;
+      var tallest = Math.max(oldTall, tower.length);
+      storeSet('rmf-steeple-tallest', String(tallest));
       var fb = writeBest('steeple', score); best = fb;
       submitParishScore('steeple', score);
-      api.showOverlay('<h3>The steeple toppled</h3><p>Height: ' + tower.length + (tower.length === 1 ? ' stone' : ' stones') + ' &middot; Score: ' + score + '<br>Best: ' + fb + '</p>' + parishNoteSlot('steeple') +
+      api.showOverlay('<h3>The steeple toppled</h3><p>Height: ' + tower.length + (tower.length === 1 ? ' stone' : ' stones') + ' &middot; Score: ' + score + '<br>' + (tower.length > oldTall && oldTall > 0 ? 'Your tallest steeple yet. ' : 'Tallest yet: ' + tallest + ' stones. ') + 'Best: ' + fb + '</p>' + parishNoteSlot('steeple') +
         '<button type="button" class="big-btn press" id="steeple-again">Build again</button>' +
         kbdHint('Keyboard: Space or Enter builds again.') +
         '<button type="button" class="linklike" id="steeple-back">Back to arcade</button>');
@@ -3108,6 +3171,7 @@
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Stones: ' + tower.length + '</span>' +
         (perfectStreak > 1 ? '<span>Perfect x' + perfectStreak + '</span>' : '') +
+        '<span>Free misses: ' + Math.max(0, graceTopple - missesUsed) + (STEEPLE_FEATURE_BUTTRESS && !steepleButtressUsed ? ' · buttress ready' : '') + '</span>' +
         '<span>' + (tower.length >= windFrom ? 'Wind: ' + (wind >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(wind)) + ' · next ' + (windNext >= 0 ? '→' : '←') + ' ' + Math.abs(Math.round(windNext)) : 'Calm air') + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     var steepleBg = null;
@@ -3173,6 +3237,13 @@
         ctx.globalAlpha = 1;
       });
       if (moving && state === 'playing') {
+        // The crane that carries it (Dec 15): rope, spreader and hook,
+        // so the stone is being lowered by somebody.
+        ctx.strokeStyle = '#6f6259'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(moving.x + moving.w / 2, 0); ctx.lineTo(moving.x + moving.w / 2, 18);
+        ctx.moveTo(moving.x + moving.w / 2, 18); ctx.lineTo(moving.x + 6, 30);
+        ctx.moveTo(moving.x + moving.w / 2, 18); ctx.lineTo(moving.x + moving.w - 6, 30); ctx.stroke();
+        ctx.fillStyle = '#33261a'; ctx.beginPath(); ctx.arc(moving.x + moving.w / 2, 18, 3.5, 0, Math.PI * 2); ctx.fill();
         drawStone(ctx, moving.x, 30, moving.w, '#b28a2e');
         // Landing guide: a faint dashed outline of the stone projected onto
         // the tower top, with a thin line joining it to the moving stone,
@@ -3228,7 +3299,12 @@
       }
     }
     function tick(dt) {
-      if (paused || destroyed || state !== 'playing' || !moving) return;
+      if (destroyed) return;
+      // The camera glides to the new tower top (Dec 15) instead of
+      // jumping a whole stone in the frame the drop lands.
+      camOff += (camTarget - camOff) * Math.min(1, dt * 7);
+      if (Math.abs(camTarget - camOff) < 0.2) camOff = camTarget;
+      if (paused || state !== 'playing' || !moving) return;
       if (perfectT > 0) perfectT = Math.max(0, perfectT - dt);
       if (debris.length) {
         debris.forEach(function (d) { d.vy += 500 * dt; d.y += d.vy * dt; d.life -= dt; });
@@ -3251,7 +3327,7 @@
     // Keyboard play for the whole loop: Space or Enter starts and builds
     // again, Space drops the stone.
     function onKey(e) {
-      if (kbdTyping(e)) return;
+      if (kbdTyping(e) || e.repeat) return; // a held Space drops one stone, not the next unseen one too
       var k = e.key.toLowerCase();
       var go = (k === ' ' || k === 'enter');
       if ((state === 'ready' || state === 'over') && go && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
@@ -3291,11 +3367,12 @@
     var DOOR_X = [48, 144, 240, 336, 432];
     var px = GAME_W / 2, py = GAME_H - 18, lives = 3, score = 0, level = 1, best = readBest('cross'), bestPy = GAME_H - 18;
     var cars = [], floats = [], mothDoor = 0, bellT = 45;
-    var candle = null, bellWarned = false, doorWarned = false; // golden candle, low-bell warning, door-lineup warning
+    var candle = null, bellWarned = false, doorWarned = false, doorStreak = 0; // golden candle, low-bell warning, door-lineup warning
     var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
     var keys = makeKeys();
     var dpadVec = { x: 0, y: 0 };
     var moveCd = 0;
+    var crossBuffered = { x: 0, y: 0, t: 0 }; // a tap during the step cooldown, kept briefly
     var diff = readDiff('cross'); // Easy / Medium / Hard; Medium is the tuned default
     var carMult = 1, floatMult = 1, livesStart = 3, bellStart = 45, carBase = 3;
     function applyCrossDiff() {
@@ -3358,7 +3435,7 @@
     function startGame() {
       applyCrossDiff();
       parishSubmitted['cross'] = false;
-      px = GAME_W / 2; py = GAME_H - 18; lives = livesStart; score = 0; level = 1; bellT = bellStart;
+      px = GAME_W / 2; py = GAME_H - 18; lives = livesStart; score = 0; level = 1; bellT = bellStart; doorStreak = 0;
       bestPy = GAME_H - 18; riverT = 0; moveCd = 0; // bestPy gates the +10 forward-progress score; it must reset every game
       // Easter egg, rolled once per run before anything else draws on
       // the random stream: roughly one run in twelve, a quiet figure
@@ -3403,9 +3480,14 @@
       // so a quick, confident crossing is worth more than a slow one.
       var timeBonus = Math.ceil(bellT) * 5;
       if (i === mothDoor) {
-        var gained = 250 + level * 50 + timeBonus;
+        // Right doors in a row pay a small streak (Dec 15): settling for
+        // a neighbour stays wise, but following the moth repeatedly is
+        // now a run worth protecting.
+        doorStreak += 1;
+        var streakBonus = Math.min(75, Math.max(0, doorStreak - 1) * 25);
+        var gained = 250 + level * 50 + timeBonus + streakBonus;
         score += gained;
-        api.showBanner('Through the right door! +' + gained + (timeBonus > 0 ? ' (incl. +' + timeBonus + ' for beating the bell)' : ''), 1600);
+        api.showBanner('Through the right door! +' + gained + (streakBonus ? ' (incl. +' + streakBonus + ' moth streak x' + doorStreak + ')' : timeBonus > 0 ? ' (incl. +' + timeBonus + ' for beating the bell)' : ''), 1600);
       } else {
         // A neighbour's door (Dec 2026): shelter, but not home. It used
         // to cost a life; now it banks half the door's worth, without
@@ -3413,6 +3495,7 @@
         // river is a real choice now — settle for half at the door you
         // can reach, or ride on for the moth's door and the full worth —
         // instead of a death for stepping one door wide.
+        doorStreak = 0;
         var half = Math.round((250 + level * 50) / 2);
         score += half;
         api.showBanner('A neighbour\u2019s door: +' + half + ' — shelter, but not home', 1600);
@@ -3421,7 +3504,7 @@
     }
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span><span>Lives: ' + '♥'.repeat(Math.max(0, lives)) + '</span>' +
-        '<span>Level: ' + level + '</span><span>Bell: ' + Math.ceil(bellT) + 's</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Level: ' + level + '</span><span>Bell: ' + Math.ceil(bellT) + 's</span>' + (candle ? '<span>Candle on the road</span>' : '') + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function draw() {
       var ctx = api.ctx;
@@ -3554,10 +3637,18 @@
         ctx.fillStyle = '#6e1a26'; ctx.font = 'bold 9px Georgia'; ctx.textAlign = 'center';
         ctx.fillText('C', candle.x, candle.y + 3); ctx.textAlign = 'left';
       }
-      // Player
+      // Safe ground has a gold edge (Dec 15): the banks read as rest,
+      // the road and river as the places that cost you.
+      ctx.fillStyle = 'rgba(217,180,90,0.85)';
+      ctx.fillRect(0, RIVER_BOT, GAME_W, 2); ctx.fillRect(0, LANE_Y[0] + 14, GAME_W, 2);
+      // Player, grounded by a shadow and ringed in parchment so he is
+      // never lost against a burgundy car or the church band.
+      ctx.fillStyle = 'rgba(20,12,8,0.30)';
+      ctx.beginPath(); ctx.ellipse(px, py + 10, 10, 3.5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = '#6e1a26';
       ctx.beginPath(); ctx.arc(px, py, 11, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 2; ctx.stroke();
+      ctx.strokeStyle = '#f7ecd4'; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.strokeStyle = '#b28a2e'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(px, py, 13, 0, Math.PI * 2); ctx.stroke();
       ctx.fillStyle = '#fff'; ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center';
       ctx.fillText('F', px, py + 4); ctx.textAlign = 'left';
       // In the water with no log underfoot: a splash ring grows as the
@@ -3581,7 +3672,8 @@
       if (!bellWarned && bellT <= 10 && bellT > 0) { bellWarned = true; api.showBanner('Hurry, the bell is nearly rung!', 1400); }
       if (moveCd > 0) moveCd -= dt;
       var ax = keys.axis();
-      var dx = ax.x + dpadVec.x, dy = ax.y + dpadVec.y;
+      // Clamped (Dec 15): keys plus pad used to add up to a double step.
+      var dx = clamp(ax.x + dpadVec.x, -1, 1), dy = clamp(ax.y + dpadVec.y, -1, 1);
       // Direct touch: step toward the finger while it is held on the field.
       if (crossTouch && dx === 0 && dy === 0) {
         if (crossTouch.x - px > 12) dx = 1;
@@ -3589,7 +3681,12 @@
         if (crossTouch.y - py > 12) dy = 1;
         else if (crossTouch.y - py < -12) dy = -1;
       }
+      // Buffer the newest direction for a beat (Dec 15), so a quick tap
+      // released during the 0.16s step cooldown still steps.
+      if (dx !== 0 || dy !== 0) crossBuffered = { x: dx, y: dy, t: 0.18 };
+      else if (crossBuffered.t > 0) { crossBuffered.t -= dt; dx = crossBuffered.x; dy = crossBuffered.y; }
       if (moveCd <= 0 && (dx !== 0 || dy !== 0)) {
+        crossBuffered.t = 0;
         // A diagonal step covers ~34px in the time a straight step
         // covers 24, so its cooldown stretches by the same factor —
         // diagonal-only play no longer outruns the traffic model
@@ -4174,6 +4271,7 @@
       standing.forEach(function (s) { f += s.f || 0; c += s.c || 0; });
       return { f: Math.max(-60, Math.min(60, f)), c: Math.max(-2, Math.min(2, c)) };
     }
+    var choiceLockUntil = 0, storiesMet = 0; // one deliberate choice per beat: no held key or double tap plays unseen weeks
     var overdraftWarned = false; // the ledger warns once each time the funds slip below $0
     var halfwayNoted = false; // the halfway ledger entry is written once, even after a take-back
     // The week's event: Holy Week is fixed at the halfway point (week 8),
@@ -4249,6 +4347,7 @@
         // The season score, live, so the player can see the number
         // they are playing for as it moves.
         '<span>Score: <b>' + pastorScore() + '</b></span>' +
+        '<span>' + (pastorScore() >= 620 ? 'Flourishing pace' : 'Aim: ' + (pastorScore() >= 480 ? '620, a flourishing parish' : pastorScore() >= 340 ? '480, a steady parish' : '340, a parish holding on')) + '</span>' +
         '<span>' + parishMood() + '</span>' +
         (warns.length ? '<span class="ax-neg-b">' + esc(warns.join('. ')) + '.</span>' : '') +
         (diff !== 'medium' ? '<span>Difficulty: ' + DIFF_LABEL[diff] + '</span>' : '') +
@@ -4272,6 +4371,9 @@
         '<line x1="0" y1="52" x2="300" y2="52" stroke="#d8cdb8" stroke-width="1"/>' +
         '<polyline points="' + pts(histCong, 250) + '" fill="none" stroke="#6e1a26" stroke-width="2"/>' +
         '<polyline points="' + pts(histHappy, 100) + '" fill="none" stroke="#b28a2e" stroke-width="2"/>' +
+        // This week, dotted at the end of each line (Dec 15).
+        '<circle cx="280" cy="' + (52 - (Math.max(0, Math.min(250, cong)) / 250) * 48).toFixed(1) + '" r="3.5" fill="#6e1a26"/>' +
+        '<circle cx="280" cy="' + (52 - (Math.max(0, Math.min(100, happy)) / 100) * 48).toFixed(1) + '" r="3.5" fill="#b28a2e"/>' +
         '</svg><p class="small ax-mt2">Congregation in burgundy, happiness in gold, week by week.</p>';
     }
     function ledgerEntry(html) {
@@ -4295,7 +4397,7 @@
         'A parish in need — the next season will ask more of you.';
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
         '<p>Final congregation: ' + cong + ' &middot; Funds: ' + money(funds) + ' &middot; Happiness: ' + happy + '<br>' +
-        'Season score: <b>' + score + '</b> &middot; Best: ' + fb + '<br>' + esc(verdict) + '</p>' + parishNoteSlot('pastor') +
+        'Season score: <b>' + score + '</b> &middot; Best: ' + fb + '<br>Parish stories met: ' + storiesMet + ' of ' + (PASTOR_DECK.length + 1) + '<br>' + esc(verdict) + '</p>' + parishNoteSlot('pastor') +
         '<button type="button" class="big-btn press" id="pastor-again">New season</button> ' +
         kbdHint('Keyboard: Space or Enter starts a new season.') +
         '<button type="button" class="linklike" id="pastor-back2">Back to arcade</button>';
@@ -4310,6 +4412,7 @@
       // season has an arc instead of sixteen identical weeks.
       if (week === 8 && !halfwayNoted) { halfwayNoted = true; ledgerEntry('<b>Halfway through the season.</b> Eight weeks shepherded, eight to go — congregation ' + cong + ', funds ' + money(funds) + ', happiness ' + happy + '.'); }
       var ev = currentEvent();
+      storiesMet = rememberInCollection('rmf-pastor-stories', ev[0]).length;
       // Deck entries are [title, text, choice, choice, choice]: the choices
       // are ev[2..4], not ev[2] itself. (An earlier build iterated ev[2],
       // which is the first choice array, and rendered five garbage buttons
@@ -4343,7 +4446,8 @@
       renderStats();
     }
     function choose(i) {
-      if (over) return;
+      if (over || performance.now() < choiceLockUntil) return;
+      choiceLockUntil = performance.now() + 260;
       var ev = currentEvent();
       var ch = ev[2 + i];
       // Snapshot before the choice, so the season's one take-back can
@@ -4648,9 +4752,11 @@
     }
     function gameOver() {
       state = 'over';
+      var deepest = Math.max(level, parseInt(storeGet('rmf-maze-deepest') || '0', 10) || 0);
+      storeSet('rmf-maze-deepest', String(deepest));
       var fb = writeBest('maze', score); best = fb;
       submitParishScore('maze', score);
-      api.showOverlay('<h3>The candles go dark</h3><p>Grace: ' + score + ' &middot; Vigil reached: ' + level + '<br>Best: ' + fb + '</p>' + parishNoteSlot('maze') +
+      api.showOverlay('<h3>The candles go dark</h3><p>Grace: ' + score + ' &middot; Vigil reached: ' + level + ' &middot; Deepest vigil yet: ' + deepest + '<br>Best: ' + fb + '</p>' + parishNoteSlot('maze') +
         '<button type="button" class="big-btn press" id="maze-again">Light the candles again</button>' +
         kbdHint('Keyboard: Space or Enter lights the candles again · R restarts too.') +
         '<button type="button" class="linklike" id="maze-back">Back to arcade</button>');
@@ -4665,7 +4771,7 @@
       // candles lit out of the 110 that complete a vigil.
       api.setHud('<span class="score">Grace: ' + score + '</span><span>Vigil: ' + level + '</span>' +
         '<span>Hearts: ' + '♥'.repeat(Math.max(0, lives)) + '</span>' +
-        '<span>Candles: ' + candlesEaten + '/' + vigilTarget + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Candles: ' + candlesEaten + '/' + vigilTarget + '</span><span>' + (shieldUp ? 'Grace shield ready' : 'Grace shield spent') + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function addScore(n) {
       score += n;
@@ -4680,16 +4786,25 @@
       m.dx = -m.dx; m.dy = -m.dy; m.tc = m.c; m.tr = m.r;
     }
     function stepMover(m, dt) {
-      if (!m.dx && !m.dy) return;
-      var tx = tileX(m.tc), ty = tileY(m.tr);
-      var ddx = tx - m.x, ddy = ty - m.y;
-      var dist = Math.hypot(ddx, ddy);
-      var step = m.speed * dt;
-      if (dist <= step) {
-        m.x = tx; m.y = ty; m.c = m.tc; m.r = m.tr;
-        onArrive(m);
-      } else {
-        m.x += (ddx / dist) * step; m.y += (ddy / dist) * step;
+      // Carry the leftover step through a tile centre (Dec 15). It used
+      // to be thrown away at every corner, so pace depended on frame
+      // rate and turns hitched; now the same speed travels the same
+      // distance at 30, 60 or 120Hz.
+      var left = dt, guard = 0;
+      while (left > 0 && (m.dx || m.dy) && guard++ < 4) {
+        var tx = tileX(m.tc), ty = tileY(m.tr);
+        var ddx = tx - m.x, ddy = ty - m.y;
+        var dist = Math.hypot(ddx, ddy);
+        var step = m.speed * left;
+        if (dist <= step) {
+          left -= m.speed ? dist / m.speed : left;
+          m.x = tx; m.y = ty; m.c = m.tc; m.r = m.tr;
+          onArrive(m);
+          if (m === player && state !== 'playing') return;
+        } else {
+          m.x += (ddx / dist) * step; m.y += (ddy / dist) * step;
+          left = 0;
+        }
       }
     }
     function onArrive(m) {
@@ -4983,6 +5098,12 @@
           ctx.closePath(); ctx.fill();
         }
       }
+      // The queued turn, shown before the corner (Dec 15): a hollow gold
+      // ring where Father will go next, so an early input reads as heard.
+      if (player && (queued.dx || queued.dy) && (queued.dx !== player.dx || queued.dy !== player.dy)) {
+        ctx.strokeStyle = 'rgba(217,180,90,0.9)'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(player.x + queued.dx * 17, player.y + queued.dy * 17, 4, 0, Math.PI * 2); ctx.stroke();
+      }
       // Fright timer bar
       if (frightT > 0) {
         ctx.fillStyle = '#33261a'; ctx.fillRect(MAZE_OX, GAME_H - 10, MAZE_COLS * MAZE_CELL, 6);
@@ -5078,7 +5199,7 @@
             // mean the vigil really was flawless.
             if (MAZE_GRACE_SHIELD && shieldUp) {
               shieldUp = false; mercyT = 1.6; flawless = false;
-              api.showBanner('Grace shields you!', 1400);
+              api.showBanner('Grace shields you!', 1400); updateHud();
               return;
             }
             die(s.name); return;
@@ -5422,6 +5543,14 @@
       return L;
     }
     var layout = makeDashLayout();
+    // One shared course a day (Dec 15): the Eastern date is the seed, so
+    // every player who picks it runs the identical nave and can compare
+    // depths honestly. The ordinary run stays fresh every time.
+    function todaySeed() {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
+      var o = {}; parts.forEach(function (q) { o[q.type] = q.value; });
+      return (Number(o.year) * 10000 + Number(o.month) * 100 + Number(o.day)) * 7919 % 1000000000;
+    }
     var practice = false, practiceDeaths = 0;
     var dist = 0, y = DASH_FLOOR - DASH_CUBE / 2, vy = 0, grounded = true;
     var gateIdx = -1, gateMult = 1, gateTarget = 1, bonus = 0, chain = 0;
@@ -5648,6 +5777,13 @@
       // floor, instead of the old flat burgundy band (cosmetics pass).
       ctx.fillStyle = '#33261a'; ctx.fillRect(0, 0, GAME_W, 14);
       ctx.fillStyle = '#b28a2e'; ctx.fillRect(0, 14, GAME_W, 2);
+      // The whole nave in one ribbon (Dec 15): burgundy travelled, gold
+      // ticks where the rules change, the sanctuary at the end.
+      ctx.fillStyle = 'rgba(51,38,26,0.22)'; ctx.fillRect(70, 21, 340, 4);
+      ctx.fillStyle = '#6e1a26'; ctx.fillRect(70, 21, 340 * clamp(dist / DASH_COURSE, 0, 1), 4);
+      ctx.fillStyle = '#b28a2e';
+      [2100, 3950, 5650].forEach(function (mx) { ctx.fillRect(70 + 340 * mx / DASH_COURSE - 1, 18, 2, 10); });
+      ctx.beginPath(); ctx.arc(70 + 340 * clamp(dist / DASH_COURSE, 0, 1), 23, 4, 0, Math.PI * 2); ctx.fill();
       // Best-depth gold line
       if (!practice && bestDepth > 0) {
         var bx = screenX((bestDepth / 100) * DASH_COURSE);
@@ -5995,7 +6131,9 @@
       dist = saveD; y = saveY; rot = saveR;
       raf = requestAnimationFrame(loop);
     }
-    function doPause() { if (state === 'playing') { paused = true; holding = false; api.pauseBtn.textContent = 'Resume'; } }
+    var heldKeys = {}, pointerHeld = false;
+    function syncHolding() { holding = pointerHeld || Object.keys(heldKeys).length > 0; }
+    function doPause() { if (state === 'playing') { paused = true; holding = false; heldKeys = {}; pointerHeld = false; api.pauseBtn.textContent = 'Resume'; } }
     function doResume() { paused = false; api.pauseBtn.textContent = 'Pause'; }
     var cleanupPause = wirePause(api, function () { return paused; }, doPause, doResume);
     document.addEventListener('keydown', onKey);
@@ -6012,22 +6150,26 @@
       if (state === 'over' && go && !kbdOnButton(e)) { e.preventDefault(); startRun(seed); return; }
       if ((k === ' ' || k === 'arrowup' || k === 'w') && state === 'playing' && !paused && !kbdOnButton(e)) {
         e.preventDefault();
-        if (!holding) { holding = true; doJump(); }
+        // Track each key (Dec 15): releasing Space while W is still held
+        // used to drop the dove as if nothing were pressed.
+        var wasHolding = holding; heldKeys[k] = true; syncHolding();
+        if (!wasHolding) doJump();
       }
     }
     document.addEventListener('keyup', onKeyUp);
     function onKeyUp(e) {
       var k = e.key.toLowerCase();
-      if (k === ' ' || k === 'arrowup' || k === 'w') holding = false;
+      if (k === ' ' || k === 'arrowup' || k === 'w') { delete heldKeys[k]; syncHolding(); }
     }
     api.canvas.addEventListener('pointerdown', function (e) {
       e.preventDefault();
       if (state !== 'playing' || paused) return;
-      holding = true; doJump();
+      pointerHeld = true; syncHolding();
+      try { api.canvas.setPointerCapture(e.pointerId); } catch (err) {} // a finger sliding off the edge keeps its hold
+      doJump();
     });
-    api.canvas.addEventListener('pointerup', function () { holding = false; });
-    api.canvas.addEventListener('pointerleave', function () { holding = false; });
-    api.canvas.addEventListener('pointercancel', function () { holding = false; });
+    api.canvas.addEventListener('pointerup', function () { pointerHeld = false; syncHolding(); });
+    api.canvas.addEventListener('pointercancel', function () { pointerHeld = false; syncHolding(); });
     api.actions.appendChild(el('p', 'game-note', gameNote('Space, Up, W, click or tap to jump — one press, one jump; a press a moment before landing still counts. In dove stretches hold to rise and release to fall. Space or Enter retries this course, R runs a new one.', 'Tap to jump — one tap, one jump; a tap a moment before landing still counts. In dove stretches hold to rise and release to fall.')));
     var practiceWrap = el('label', 'game-note', '');
     var practiceBox = document.createElement('input');
@@ -6040,13 +6182,16 @@
     practiceWrap.appendChild(practiceBox);
     practiceWrap.appendChild(document.createTextNode(' Practice mode (candle checkpoints, no bests)'));
     api.actions.appendChild(practiceWrap);
-    api.showOverlay('<h3>Sanctuary Dash</h3><p>The golden cube never stops. Jump the thorns, ride the pews, run under the swinging censers — never jump into one — and reach the sanctuary 9,200px down the nave. ' + (DASH_GRACE_FEATURE ? 'Once per run, grace forgives a fall. ' : '') + gameMark('dash') + '</p>' +
+    api.showOverlay('<h3>Sanctuary Dash</h3><p>The golden cube never stops. Jump the thorns, ride the pews, run under the swinging censers — never jump into one — and reach the sanctuary 9,200px down the nave. Gold arches change the rules: as a dove, hold to rise and release to fall; in the heavenward stretch the ceiling is your floor. ' + (DASH_GRACE_FEATURE ? 'Once per run, grace forgives a fall. ' : '') + gameMark('dash') + '</p>' +
       diffPickerHtml('dash', diff) +
       '<button type="button" class="big-btn press" id="dash-start">Start the run</button>' +
+      '<button type="button" class="linklike" id="dash-today">Today\u2019s course — the same nave for everyone</button>' +
       kbdHint('Keyboard: Space or Enter starts the run.'));
     wireDiffButtons(api.overlay, 'dash', function () { return diff; }, function (d) { diff = d; writeDiff('dash', d); applyDashDiff(); });
     var s = document.getElementById('dash-start');
     if (s) s.addEventListener('click', function () { startRun(seed); });
+    var tdBtn = document.getElementById('dash-today');
+    if (tdBtn) tdBtn.addEventListener('click', function () { startRun(todaySeed()); });
     updateHud();
     last = performance.now(); raf = requestAnimationFrame(loop);
     return function cleanup() {
@@ -6138,6 +6283,7 @@
     var coins = 0, lives = 0, wave = 0, wavesDone = 0, earned = 0, popScore = 0, popped = 0, leaked = 0;
     var towers = [], sins = [], projs = [], rings = [], queue = [], spawnT = 0;
     var phase = 'build'; // build (between waves) | wave
+    var gameSpeed = 1; // 1x / 2x: a settled wave need not be watched at walking pace
     var pending = 'bell'; // tower type the next plot tap places
     var selected = -1; // index into towers, or -1
     var best = readBest('defence');
@@ -6148,7 +6294,7 @@
     var leakPenalty = 0; // each sin that reaches the door costs 10
     // score as well as a life (arcade overhaul): leaks used to be
     // nearly free, so a leaky defence scored like a sound one.
-    var blessingsBought = 0;
+    var blessingsBought = 0, leaksAtWaveStart = 0;
     var nextComp = null; // the coming wave's composition, rolled once
     // and shown honestly in the preview (see below).
     function score() { return Math.max(0, popScore + 50 * wavesDone - leakPenalty); }
@@ -6174,9 +6320,12 @@
       return out;
     }
     function previewOf(comp, w) {
-      var seen = {}, names = [], hint = '';
+      var seen = {}, names = [], hint = '', counts = {};
+      comp.forEach(function (t) { counts[t] = (counts[t] || 0) + 1; });
       comp.forEach(function (t) {
-        if (!seen[t]) { seen[t] = true; names.push(DEF_SINS[t].name); }
+        // Counts, not just names (Dec 15): two Envy and nine Envy are
+        // different defences, and the preview already knows which.
+        if (!seen[t]) { seen[t] = true; names.push(DEF_SINS[t].name + ' x' + counts[t]); }
         if (!hint && DEF_TRAIT_HINT[DEF_SINS[t].trait] && t !== 'sloth') hint = DEF_TRAIT_HINT[DEF_SINS[t].trait];
       });
       if (!hint) hint = DEF_TRAIT_HINT.Hearty;
@@ -6213,7 +6362,7 @@
       coins = startCoins; lives = startLives; wave = 0; wavesDone = 0; earned = 0; popScore = 0; popped = 0; leaked = 0;
       leakPenalty = 0; blessingsBought = 0; nextComp = null;
       towers = []; sins = []; projs = []; rings = []; queue = [];
-      phase = 'build'; pending = 'bell'; selected = -1; state = 'playing'; paused = false;
+      phase = 'build'; pending = 'bell'; selected = -1; state = 'playing'; paused = false; gameSpeed = 1;
       api.pauseBtn.textContent = 'Pause';
       api.hideOverlay(); updateHud(); renderPanel();
     }
@@ -6236,7 +6385,7 @@
       wave += 1;
       queue = nextComp || compFor(wave);
       nextComp = null;
-      spawnT = 0; phase = 'wave';
+      spawnT = 0; phase = 'wave'; leaksAtWaveStart = leaked;
       api.showBanner(previewOf(queue, wave), 2200);
       updateHud(); renderPanel();
     }
@@ -6308,6 +6457,11 @@
         row.appendChild(btn);
       });
       api.actions.appendChild(row);
+      var spBtn = el('button', 'press touch-btn', 'Speed: ' + gameSpeed + 'x');
+      spBtn.type = 'button'; spBtn.id = 'defence-speed';
+      spBtn.setAttribute('aria-pressed', gameSpeed === 2 ? 'true' : 'false');
+      spBtn.addEventListener('click', function () { gameSpeed = gameSpeed === 2 ? 1 : 2; renderPanel(); });
+      api.actions.appendChild(spBtn);
       api.actions.appendChild(el('p', 'game-note', DEF_TOWERS[pending].name + ': ' + DEF_TOWERS[pending].blurb + ' Tap a grass plot to place it.'));
       if (phase === 'build') {
         api.actions.appendChild(el('p', 'game-note', previewFor(wave + 1)));
@@ -6447,8 +6601,11 @@
       rings = rings.filter(function (r) { return r.life > 0; });
       // Wave cleared?
       if (phase === 'wave' && !queue.length && !sins.length) {
-        phase = 'build'; wavesDone = wave; coins += 10;
-        api.showBanner('Wave ' + wave + ' turned back. +50 score, +10 coins', 1700);
+        phase = 'build'; wavesDone = wave;
+        // A wave with nobody through pays for the clean sheet (Dec 15).
+        var cleanWave = leaked === leaksAtWaveStart;
+        coins += cleanWave ? 25 : 10;
+        api.showBanner('Wave ' + wave + ' turned back. +50 score, +' + (cleanWave ? 25 : 10) + ' coins' + (cleanWave ? ' — nobody through' : ''), 1700);
         renderPanel();
       }
       updateHud();
@@ -6552,8 +6709,13 @@
         ctx.fillStyle = '#b28a2e'; ctx.fillRect(p.x - r, p.y - r - 8, r * 2 * clamp(s.hp / s.maxHp, 0, 1), 4);
       });
       // Projectiles and splash rings (both capped)
-      ctx.fillStyle = '#f7ecd4';
-      projs.forEach(function (pr) { ctx.beginPath(); ctx.arc(pr.x, pr.y, 3, 0, Math.PI * 2); ctx.fill(); });
+      // Each tower throws its own colour (Dec 15), with a parchment heart:
+      // a dense wave still says who is doing the work.
+      projs.forEach(function (pr) {
+        ctx.fillStyle = { bell: '#a02c3c', candle: '#e8b64c', font: '#3a6ea5', choir: '#7a5aa0' }[pr.kind] || '#f7ecd4';
+        ctx.beginPath(); ctx.arc(pr.x, pr.y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#f7ecd4'; ctx.beginPath(); ctx.arc(pr.x, pr.y, 1.6, 0, Math.PI * 2); ctx.fill();
+      });
       rings.forEach(function (r) {
         ctx.globalAlpha = Math.max(0, r.life / 0.35);
         ctx.strokeStyle = '#3a6ea5'; ctx.lineWidth = 2;
@@ -6569,7 +6731,9 @@
     function loop(t) {
       if (destroyed) return;
       var dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
-      if (!paused && state === 'playing') tick(dt);
+      // 2x is two honest steps, never one double-length step that could
+      // tunnel a projectile past its sin.
+      if (!paused && state === 'playing') { tick(dt); if (gameSpeed === 2 && state === 'playing') tick(dt); }
       draw();
       raf = requestAnimationFrame(loop);
     }
@@ -6584,6 +6748,7 @@
       if ((state === 'ready' || state === 'over') && go && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
       if (state === 'playing' && !paused && !kbdOnButton(e)) {
         if (k === 'b') { e.preventDefault(); startWave(); }
+        if (k === 'f') { gameSpeed = gameSpeed === 2 ? 1 : 2; renderPanel(); }
         var n = parseInt(k, 10);
         if (n >= 1 && n <= 4) { pending = DEF_ORDER[n - 1]; selected = -1; renderPanel(); }
       }
@@ -6753,6 +6918,8 @@
     // intro card reads sensibly before the road is begun; startRun
     // resets every one of them for the walk itself.
     var day = 1, leagues = 0, energy = maxEnergy, food = startFood, coins = startCoins, faith = 5, health = 10, alms = 0;
+    var actionLockUntil = 0;
+    function takeActionLock() { var n = performance.now(); if (n < actionLockUntil) return false; actionLockUntil = n + 220; return true; }
     var boughtToday = false; // one market visit per day (see buyItem)
     var flags = {}, firedOnce = {}, lastEventDay = {}, stageSeen = { 0: true };
     var over = false, started = false, note = '', pendingEvent = null, pendingVisible = [];
@@ -6794,6 +6961,11 @@
       var x0 = 26, x1 = W - 34;
       function xAt(f) { return x0 + (x1 - x0) * f; }
       var s = '<svg viewBox="0 0 ' + W + ' 96" width="100%" class="ax-pilgrim-svg" role="img" aria-label="The road: ' + PILGRIM_STAGES[stage()] + ', ' + leagues + ' of ' + totalLeagues + ' leagues walked">';
+      // The country behind the road (Dec 15): river reeds, forest, and
+      // the pass itself, so the stations sit in a landscape.
+      s += '<path d="M' + xAt(0.60) + ' ' + y + ' L' + xAt(0.68) + ' ' + (y - 30) + ' L' + xAt(0.74) + ' ' + (y - 12) + ' L' + xAt(0.80) + ' ' + (y - 34) + ' L' + xAt(0.87) + ' ' + y + ' Z" fill="rgba(51,38,26,0.16)"/>';
+      [0.42, 0.47, 0.52, 0.56].forEach(function (f) { s += '<path d="M' + xAt(f) + ' ' + y + ' l5 -18 l5 18 Z" fill="rgba(46,94,78,0.45)"/>'; });
+      s += '<path d="M' + xAt(0.24) + ' ' + (y + 7) + ' q6 -5 12 0 q6 5 12 0" fill="none" stroke="rgba(58,110,165,0.7)" stroke-width="2"/>';
       s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + x1 + '" y2="' + y + '" stroke="#d8cbae" stroke-width="5" stroke-linecap="round"/>';
       s += '<line x1="' + x0 + '" y1="' + y + '" x2="' + xAt(Math.min(1, leagues / totalLeagues)) + '" y2="' + y + '" stroke="#6e1a26" stroke-width="5" stroke-linecap="round"/>';
       var labels = ['Village', 'River', 'Forest', 'Pass', 'Shrine'];
@@ -6823,6 +6995,7 @@
         '<span>' + feastNote + '</span>' +
         '<span>Stage: <b>' + PILGRIM_STAGES[stage()] + '</b></span>' +
         '<span>Road: <b>' + leagues + '/' + totalLeagues + '</b> leagues</span>' +
+        '<span>' + (leagues >= totalLeagues ? 'Arrived' : day <= feastDay ? 'To the feast: about ' + Math.ceil((totalLeagues - leagues) / (feastDay - day + 1)) + ' leagues a day' : 'Grace days: keep walking') + '</span>' +
         '<span>Energy: <b>' + energy + '/' + maxEnergy + '</b></span>' +
         '<span>Food: <b>' + food + '</b></span>' +
         '<span>Coins: <b>' + coins + '</b></span>' +
@@ -6880,12 +7053,13 @@
       // sprint past every decision the road offered.
       var score = scoreNow() + (arrived ? 240 + (day <= feastDay ? (feastDay - day) * 6 : 0) + openHandBonus() : 0);
       if (arrived && openHandBonus()) g.lines.push('He arrived with an open hand \u2014 faith ' + faith + ', and ' + alms + ' gifts given on the road: +60.');
+      var endingsMet = rememberInCollection('rmf-pilgrim-endings', g.title);
       var fb = writeBest('pilgrim', score); best = fb;
       submitParishScore('pilgrim', score);
       card.innerHTML = '<h3>' + esc(reason) + '</h3>' +
         '<p class="pilgrim-grade ax-pilgrim-grade">' + esc(g.title) + '</p>' +
         '<p>' + g.lines.map(esc).join('<br>') + '<br>' +
-        'Score: <b>' + score + '</b> &middot; Best: ' + fb + '</p>' + parishNoteSlot('pilgrim') +
+        'Score: <b>' + score + '</b> &middot; Best: ' + fb + '<br>Endings reached: ' + endingsMet.length + ' of 8</p>' + parishNoteSlot('pilgrim') +
         '<button type="button" class="big-btn press" id="pilgrim-again">Walk the road again</button> ' +
         kbdHint('Keyboard: Space or Enter walks the road again.') +
         '<button type="button" class="linklike" id="pilgrim-back2">Back to arcade</button>';
@@ -6989,7 +7163,7 @@
       showDay();
     }
     function doAction(i) {
-      if (over || !started || pendingEvent) return;
+      if (over || !started || pendingEvent || !takeActionLock()) return;
       var a = actions()[i];
       if (!a || energy < a.cost) return;
       energy -= a.cost;
@@ -7036,7 +7210,7 @@
       return null;
     }
     function chooseEvent(i) {
-      if (over || !started || !pendingEvent) return;
+      if (over || !started || !pendingEvent || !takeActionLock()) return;
       var ev = pendingEvent;
       var o = ev.options[i];
       if (!o) return;
@@ -7096,7 +7270,7 @@
       return pool[randInt(0, pool.length - 1)];
     }
     function restDay(kind) {
-      if (over || !started || pendingEvent) return;
+      if (over || !started || pendingEvent || !takeActionLock()) return;
       var innNote = '';
       if (kind === 'inn') {
         if (coins < 4 || !PILGRIM_MARKETS[stage()]) return;
@@ -7201,7 +7375,7 @@
     applyDiff();
     var state = 'ready', paused = false, raf = 0, last = 0, destroyed = false;
     var best = readBest('procession');
-    var line = [], dir = { x: 1, y: 0 }, queued = [], acc = 0, curStep = stepMs;
+    var line = [], prevLine = [], dir = { x: 1, y: 0 }, queued = [], acc = 0, curStep = stepMs;
     var candle = null, golden = null, goldenT = 0, sinceGolden = 0;
     // The golden interval jitters per cycle (goldenEvery +/- 2, rolled
     // each time a golden resolves) so a strong player cannot
@@ -7239,6 +7413,7 @@
       // far half of the nave, so the first route already crosses open
       // floor instead of opening with twenty seconds of formality.
       line = [{ x: 10, y: 8 }, { x: 9, y: 8 }, { x: 8, y: 8 }, { x: 7, y: 8 }, { x: 6, y: 8 }];
+      prevLine = line.map(function (q) { return { x: q.x, y: q.y }; });
       dir = { x: 1, y: 0 }; queued = []; acc = 0; curStep = stepMs;
       candle = freeCell();
       var guard = 0;
@@ -7255,6 +7430,7 @@
       if (queued.length < 3) queued.push({ x: dx, y: dy });
     }
     function step() {
+      prevLine = line.map(function (q) { return { x: q.x, y: q.y }; });
       if (queued.length) dir = queued.shift();
       var head = { x: line[0].x + dir.x, y: line[0].y + dir.y };
       var hitWall = head.x < 0 || head.y < 0 || head.x >= PROC_COLS || head.y >= PROC_ROWS;
@@ -7274,6 +7450,7 @@
       } else if (candle && head.x === candle.x && head.y === candle.y) {
         score += 10; lit++; sinceGolden++;
         popups.push({ x: head.x, y: head.y, text: '+10', color: '#f7ecd4', t: 0.7 });
+        if (lit % 10 === 0) { score += 25; api.showBanner(lit + ' candles lit — the nave brightens. +25', 1400); }
         candle = freeCell();
         if (sinceGolden >= nextGoldenAt && !golden) { golden = freeCell(); goldenT = 7; }
         // The pace quickens a touch with every five candles.
@@ -7307,7 +7484,7 @@
       // late-run pressure: stated as steps per second, it turns a
       // death at speed into a readable one.
       api.setHud('<span class="score">Score: ' + score + '</span>' +
-        '<span>Candles: ' + lit + '</span><span>Line: ' + (line.length || 5) + '</span><span>Pace: ' + (1000 / curStep).toFixed(1) + '/s</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Candles: ' + lit + '</span><span>Line: ' + (line.length || 5) + '</span><span>Pace: ' + (1000 / curStep).toFixed(1) + '/s</span>' + (golden ? '<span>Golden: ' + Math.max(0, goldenT).toFixed(1) + 's</span>' : '') + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function drawCandle(ctx, x, y, gold, t) {
       var cx = x * PROC_CELL + PROC_CELL / 2, cy = y * PROC_CELL + PROC_CELL / 2;
@@ -7346,13 +7523,30 @@
       // followers in burgundy, each a touch smaller down the line.
       // The bearer's candle throws a pool of light around him, and
       // every follower carries a flame of his own (cosmetics pass).
+      // Drawn between grid steps (Dec 15): the rules stay on the grid,
+      // but the line glides cell to cell instead of teleporting eight
+      // times a second. Reduced motion keeps the plain grid.
+      var procAlpha = (state === 'playing' && !paused && !reducedMotion()) ? clamp(acc / curStep, 0, 1) : 1;
+      var procPts = line.map(function (q, i) {
+        var q0 = prevLine[Math.min(i, prevLine.length - 1)] || q;
+        if (Math.abs(q.x - q0.x) > 1 || Math.abs(q.y - q0.y) > 1) q0 = q;
+        return { x: (q0.x + (q.x - q0.x) * procAlpha) * PROC_CELL + PROC_CELL / 2, y: (q0.y + (q.y - q0.y) * procAlpha) * PROC_CELL + PROC_CELL / 2 };
+      });
       if (line.length) {
-        var hx = line[0].x * PROC_CELL + PROC_CELL / 2, hy = line[0].y * PROC_CELL + PROC_CELL / 2;
+        var hx = procPts[0].x, hy = procPts[0].y;
         ctx.beginPath(); ctx.arc(hx, hy, 17 + Math.sin(flick * 5) * 1.5, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(255,184,77,0.10)'; ctx.fill();
       }
+      // One procession, not loose beads (Dec 15): a burgundy ribbon runs
+      // through the interpolated line beneath the followers.
+      if (procPts.length > 1) {
+        ctx.strokeStyle = 'rgba(125,34,48,0.85)'; ctx.lineWidth = 9; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        procPts.forEach(function (q, i) { if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); });
+        ctx.stroke(); ctx.lineCap = 'butt';
+      }
       for (var i = line.length - 1; i >= 0; i--) {
-        var s = line[i], cx = s.x * PROC_CELL + PROC_CELL / 2, cy = s.y * PROC_CELL + PROC_CELL / 2;
+        var s = line[i], cx = procPts[i].x, cy = procPts[i].y;
         var r = i === 0 ? 8.5 : Math.max(4.5, 8 - i * 0.18);
         ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
         ctx.fillStyle = i === 0 ? '#d9b45a' : i % 2 ? '#7d2230' : '#6e1a26'; ctx.fill();
@@ -7412,10 +7606,18 @@
       else if (k === 'arrowright' || k === 'd') { e.preventDefault(); steer(1, 0); }
     }
     // Swipe on the field steers; a tap toward a side steers that way too.
-    var touchStart = null;
-    api.canvas.addEventListener('pointerdown', function (e) { touchStart = canvasPoint(api.canvas, e); });
+    var touchStart = null, touchMoved = false;
+    api.canvas.addEventListener('pointerdown', function (e) { touchStart = canvasPoint(api.canvas, e); touchMoved = false; });
+    // Steer as the swipe happens (Dec 15), not only when the finger lifts.
+    api.canvas.addEventListener('pointermove', function (e) {
+      if (!touchStart || state !== 'playing' || paused) return;
+      var pt = canvasPoint(api.canvas, e), dx = pt.x - touchStart.x, dy = pt.y - touchStart.y;
+      if (Math.hypot(dx, dy) < 18) return;
+      if (Math.abs(dx) > Math.abs(dy)) steer(dx > 0 ? 1 : -1, 0); else steer(0, dy > 0 ? 1 : -1);
+      touchStart = pt; touchMoved = true;
+    });
     api.canvas.addEventListener('pointerup', function (e) {
-      if (!touchStart || state !== 'playing' || paused) { touchStart = null; return; }
+      if (!touchStart || touchMoved || state !== 'playing' || paused) { touchStart = null; return; }
       var pt = canvasPoint(api.canvas, e);
       var dx = pt.x - touchStart.x, dy = pt.y - touchStart.y;
       if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
@@ -7470,7 +7672,7 @@
     var paddle = { x: GAME_W / 2, w: 84, wideT: 0 };
     var ball = { x: 0, y: 0, vx: 0, vy: 0, stuck: true, slowT: 0 };
     var panes = [], gifts = [], popups = [];
-    var score = 0, lives = 3, level = 1, cleared = 0, keys = null;
+    var score = 0, lives = 3, level = 1, cleared = 0, keys = null, paddleVel = 0, volley = 0;
     function buildWindow() {
       panes = [];
       // The window is round in spirit: the middle rows run the full
@@ -7487,7 +7689,9 @@
           panes.push({ x: x0 + c * ROSE_PANE_W, y: ROSE_Y0 + r * (ROSE_PANE_H + 3), w: ROSE_PANE_W - 3, h: ROSE_PANE_H, row: r, hp: (diff === 'hard' && r < 2) || (level >= 3 && r === 0) ? 2 : 1, dead: false });
         }
       }
+      panes.forEach(function (q) { q.maxHp = q.hp; });
     }
+    // (maxHp is stamped in buildWindow so a struck two-hit pane can show its crack)
     function ballSpeed() {
       var s = baseSpeed + (level - 1) * 22;
       return ball.slowT > 0 ? s * 0.68 : s;
@@ -7498,7 +7702,7 @@
     // decision, not a dice roll. A stuck ball looses itself after ten
     // seconds, so a run can no longer be frozen forever on the serve.
     function serve() {
-      ball.stuck = true; ball.x = paddle.x; ball.y = GAME_H - 34;
+      ball.stuck = true; volley = 0; ball.x = paddle.x; ball.y = GAME_H - 34;
       ball.vx = 0; ball.vy = 0;
       serveT = 0; aimRel = 0;
     }
@@ -7555,7 +7759,9 @@
     }
     function updateHud() {
       api.setHud('<span class="score">Score: ' + score + '</span>' +
-        '<span>Window: ' + level + '</span><span>Lights: ' + Math.max(0, lives) + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+        '<span>Window: ' + level + '</span><span>Panes left: ' + panes.filter(function (q) { return !q.dead; }).length + '</span><span>Lights: ' + Math.max(0, lives) + '</span>' +
+        (paddle.wideT > 0 ? '<span>Wide ledge ' + Math.ceil(paddle.wideT) + 's</span>' : '') +
+        (ball.slowT > 0 ? '<span>Gentle ball ' + Math.ceil(ball.slowT) + 's</span>' : '') + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function dropGift(x, y) {
       var kinds = ['wide', 'slow', 'life'];
@@ -7593,7 +7799,7 @@
         var ang = rel * 1.05; // up to about 60 degrees off vertical
         var s2 = ballSpeed();
         ball.vx = Math.sin(ang) * s2; ball.vy = -Math.cos(ang) * s2;
-        ball.y = py - R;
+        ball.y = py - R; volley = 0;
       }
       // Panes.
       for (var i = 0; i < panes.length; i++) {
@@ -7606,6 +7812,10 @@
             var pts = ROSE_ROW_PTS[p.row];
             score += pts;
             popups.push({ x: p.x + p.w / 2, y: p.y + 8, text: '+' + pts, color: '#f7ecd4', t: 0.6 });
+            // Panes in one volley (Dec 15): every fifth pane before the
+            // ball comes back to the ledge pays for the angle that did it.
+            volley += 1;
+            if (volley % 5 === 0) { score += 25; popups.push({ x: p.x + p.w / 2, y: p.y - 6, text: 'Volley +' + 25, color: '#e9c44a', t: 0.9 }); }
             // Gift rate trimmed (arcade overhaul): 9% of panes paid
             // ~4.3 gifts a window and mid-window stretches went slack
             // with wide + slow overlapping; 6% keeps them events.
@@ -7629,11 +7839,19 @@
       popups = popups.filter(function (p) { return p.t > 0; });
       if (paused || state !== 'playing') return;
       var ax = keys ? keys.axis().x : 0;
-      if (ax) { paddle.x = clamp(paddle.x + ax * 380 * dt, paddle.w / 2, GAME_W - paddle.w / 2); paddleTarget = null; }
+      // Keyboard hands with weight (Dec 15): the ledge accelerates to a
+      // pace that can actually cross the window and settles without a
+      // dead stop, instead of one flat speed slower than every ball.
+      if (ax) { paddleVel = clamp(paddleVel + ax * 2600 * dt, -560, 560); paddleTarget = null; }
+      else paddleVel -= clamp(paddleVel, -3200 * dt, 3200 * dt);
+      if (paddleVel) {
+        paddle.x = clamp(paddle.x + paddleVel * dt, paddle.w / 2, GAME_W - paddle.w / 2);
+        if (paddle.x <= paddle.w / 2 || paddle.x >= GAME_W - paddle.w / 2) paddleVel = 0;
+      }
       // Pointer steering: travel toward the pointer at 900px/s —
       // quick enough to feel direct, no longer an instant teleport
       // that made keyboard play the strictly worse input.
-      if (paddleTarget !== null) {
+      if (paddleTarget !== null) { paddleVel = 0;
         var pd = paddleTarget - paddle.x, pMax = 900 * dt;
         paddle.x += clamp(pd, -pMax, pMax);
         if (Math.abs(pd) <= pMax) paddleTarget = null;
@@ -7652,6 +7870,7 @@
           gifts.splice(i, 1); updateHud();
         } else if (g.y > GAME_H + 6) gifts.splice(i, 1);
       }
+      updateHud(); // gift clocks tick in the HUD; setHud writes only on a real change
     }
     var roseBg = null;
     function draw() {
@@ -7682,6 +7901,13 @@
         ctx.fillStyle = 'rgba(10,6,4,0.20)'; ctx.fillRect(p.x + 2, p.y + p.h - 5, p.w - 4, 3);
         ctx.strokeStyle = 'rgba(10,8,6,0.8)'; ctx.lineWidth = 1.6; ctx.strokeRect(p.x, p.y, p.w, p.h);
         if (p.hp === 2) { ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(p.x + 3, p.y + 3, p.w - 6, 4); }
+        if (p.maxHp === 2 && p.hp === 1) {
+          // Struck once, still standing (Dec 15): the crack says so.
+          ctx.strokeStyle = 'rgba(255,253,247,0.9)'; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(p.x + 6, p.y + 2); ctx.lineTo(p.x + p.w * 0.42, p.y + 8);
+          ctx.lineTo(p.x + p.w * 0.30, p.y + p.h - 2); ctx.moveTo(p.x + p.w * 0.42, p.y + 8);
+          ctx.lineTo(p.x + p.w - 7, p.y + 4); ctx.stroke();
+        }
       });
       gifts.forEach(function (g) {
         ctx.beginPath(); ctx.arc(g.x, g.y, 8, 0, Math.PI * 2);
@@ -7809,7 +8035,7 @@
     var state = 'ready', paused = false, destroyed = false, raf = 0, last = 0;
     var score = 0, wave = 0, quenched = 0;
     var embers = [], clouds = [], streams = [], debris = [];
-    var toLaunch = 0, launchT = 0;
+    var toLaunch = 0, launchT = 0, lostThisWave = false;
     var emberSpeed = 55, launchEvery = 1.5, waveSize = 10, splitChance = 0;
     var EMBER_FONTS = [70, 240, 410];
     // Five buildings stand between and beside the three fonts; the
@@ -7830,6 +8056,7 @@
         { x: 362, w: 36, h: 26, alive: true, church: false },
       ];
     }
+    var aim = { x: 240, y: 140 }, aimShown = false, emberKeys = makeKeys();
     var fonts = [];
     // The fonts are not interchangeable (arcade overhaul, Dec 6, 2026):
     // the middle font holds more water (10) but blooms smaller (30px);
@@ -7845,7 +8072,7 @@
     function startWave() {
       wave++;
       toLaunch = waveSize + (wave - 1) * 3;
-      launchT = 0.5;
+      launchT = 0.5; lostThisWave = false;
       fonts.forEach(function (f) { if (f.alive) f.ammo = f.ammoMax; });
       api.showBanner('Wave ' + wave + ' — embers over the rooftops', 1500);
       updateHud();
@@ -7877,7 +8104,7 @@
     }
     function updateHud() {
       var ammo = fonts.map(function (f) { return f.alive ? f.ammo : '—'; }).join(' · ');
-      api.setHud('<span class="score">Score: ' + score + '</span><span>Wave: ' + wave + '</span><span>Roofs: ' + homesAlive() + '/5</span><span>Font water: ' + ammo + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
+      api.setHud('<span class="score">Score: ' + score + '</span><span>Wave: ' + wave + '</span><span>Roofs: ' + homesAlive() + '/5</span><span>Embers left: ' + (toLaunch + embers.length) + '</span><span>Font water: ' + ammo + '</span>' + diffTag(diff) + '<span>Best: ' + best + '</span>');
     }
     function fire(tx, ty) {
       if (state !== 'playing' || paused) return;
@@ -7952,6 +8179,9 @@
         ctx.fillStyle = '#5d5348';
         ctx.beginPath(); ctx.moveTo(f.x - 11, 272); ctx.lineTo(f.x + 11, 272); ctx.lineTo(f.x + 7, 288); ctx.lineTo(f.x - 7, 288); ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#3a6ea5'; ctx.fillRect(f.x - 11, 269, 22, 4);
+        // The water left, as water (Dec 15), not only as a number.
+        ctx.fillStyle = 'rgba(140,180,230,0.9)';
+        ctx.fillRect(f.x - 8, 286 - 10 * (f.ammo / f.ammoMax), 16, 10 * (f.ammo / f.ammoMax));
         ctx.fillStyle = '#f7ecd4'; ctx.font = 'bold 10px Georgia'; ctx.textAlign = 'center';
         ctx.fillText(String(f.ammo), f.x, 264);
         ctx.textAlign = 'left';
@@ -7972,6 +8202,8 @@
         ctx.fillStyle = 'rgba(170,205,245,' + (0.34 * a).toFixed(2) + ')';
         ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = 'rgba(220,238,255,' + (0.5 * a).toFixed(2) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = 'rgba(220,238,255,' + (0.75 * a).toFixed(2) + ')';
+        for (var dr = 0; dr < 8; dr++) { var da = dr * Math.PI / 4 + c.x * 0.01; ctx.beginPath(); ctx.arc(c.x + Math.cos(da) * c.r * 0.82, c.y + Math.sin(da) * c.r * 0.82 + c.t * 14, 1.8, 0, Math.PI * 2); ctx.fill(); }
       });
       // Landing markers: a small chevron on the ground line where
       // each ember will come down — burgundy when it threatens a roof
@@ -8008,6 +8240,16 @@
         ctx.beginPath(); ctx.arc(d.x, d.y, 6 + (0.7 - d.t) * 22, 0, Math.PI * 2); ctx.fill();
         ctx.globalAlpha = 1;
       });
+      if (aimShown && state === 'playing') {
+        // The keyboard guard's reticle, with the answering font's true
+        // bloom ring around it: aim and consequence in one glance.
+        var nearF = null, nearD = 1e9;
+        fonts.forEach(function (f) { if (f.alive && f.ammo > 0 && Math.abs(f.x - aim.x) < nearD) { nearD = Math.abs(f.x - aim.x); nearF = f; } });
+        if (nearF) { ctx.strokeStyle = 'rgba(170,205,245,0.55)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]); ctx.beginPath(); ctx.arc(aim.x, aim.y, nearF.bloom, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]); }
+        ctx.strokeStyle = '#f7ecd4'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(aim.x - 9, aim.y); ctx.lineTo(aim.x - 3, aim.y); ctx.moveTo(aim.x + 3, aim.y); ctx.lineTo(aim.x + 9, aim.y);
+        ctx.moveTo(aim.x, aim.y - 9); ctx.lineTo(aim.x, aim.y - 3); ctx.moveTo(aim.x, aim.y + 3); ctx.lineTo(aim.x, aim.y + 9); ctx.stroke();
+      }
       if (paused) {
         ctx.fillStyle = 'rgba(20,12,8,0.6)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
         ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
@@ -8030,9 +8272,11 @@
     }
     function tick(dt) {
       if (paused || destroyed || state !== 'playing') return;
+      var aimAx = emberKeys.axis();
+      if (aimAx.x || aimAx.y) { aimShown = true; aim.x = clamp(aim.x + aimAx.x * 330 * dt, 8, GAME_W - 8); aim.y = clamp(aim.y + aimAx.y * 330 * dt, 12, 280); }
       streams.forEach(function (s) { s.t += dt; });
       streams = streams.filter(function (s) { return s.t < s.dur; });
-      clouds.forEach(function (c) { c.t += dt; if (c.t >= 0 && c.t < c.grow) c.r = c.max * (c.t / c.grow); });
+      clouds.forEach(function (c) { c.t += dt; if (c.t >= 0) c.r = c.max * clamp(c.t / c.grow, 0, 1); }); // a long frame still blooms full size
       clouds = clouds.filter(function (c) { return c.t < c.life; });
       debris.forEach(function (d) { d.t -= dt; d.y -= 12 * dt; });
       debris = debris.filter(function (d) { return d.t > 0; });
@@ -8081,11 +8325,11 @@
           var hit = null;
           homes.forEach(function (h) { if (h.alive && Math.abs(e.x - h.x) < h.w / 2 + 4) hit = h; });
           if (hit) {
-            hit.alive = false;
+            hit.alive = false; lostThisWave = true;
             debris.push({ x: hit.x, y: 272, t: 0.7 });
             api.showBanner(hit.church ? 'The church roof is lost!' : 'A roof is lost!', 1400);
           } else {
-            fonts.forEach(function (f) { if (f.alive && Math.abs(e.x - f.x) < 14) { f.alive = false; debris.push({ x: f.x, y: 272, t: 0.7 }); api.showBanner('A font is smashed!', 1400); } });
+            fonts.forEach(function (f) { if (f.alive && Math.abs(e.x - f.x) < 14) { f.alive = false; lostThisWave = true; debris.push({ x: f.x, y: 272, t: 0.7 }); api.showBanner('A font is smashed!', 1400); } });
           }
           updateHud();
         }
@@ -8093,9 +8337,9 @@
       embers = embers.filter(function (e) { return !e.dead; });
       if (homesAlive() === 0) { gameOver(); return; }
       if (toLaunch === 0 && embers.length === 0 && state === 'playing') {
-        var bonus = homesAlive() * 50;
+        var bonus = homesAlive() * 50 + (lostThisWave ? 0 : 50);
         score += bonus;
-        api.showBanner('The village stands! +' + bonus, 1600);
+        api.showBanner('The village stands! +' + bonus + (lostThisWave ? '' : ' — a clean watch'), 1600);
         startWave();
       }
       updateHud();
@@ -8112,7 +8356,8 @@
     function onKey(e) {
       if (kbdTyping(e)) return;
       var k = e.key.toLowerCase();
-      if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); }
+      if ((state === 'ready' || state === 'over') && (k === ' ' || k === 'enter') && !kbdOnButton(e)) { e.preventDefault(); startGame(); return; }
+      if (state === 'playing' && k === ' ' && !e.repeat && !kbdOnButton(e)) { e.preventDefault(); aimShown = true; fire(aim.x, aim.y); }
     }
     document.addEventListener('keydown', onKey);
     api.canvas.addEventListener('pointerdown', function (e) {
@@ -8123,7 +8368,7 @@
     api.showOverlay('<h3>Ember Guard</h3><p>A dry wind is carrying embers over the parish rooftops. Stand guard with the holy water fonts: tap where an ember will be, and the nearest font throws its water in an arc that blooms where it lands. Anything falling through the bloom is quenched — and quenched embers bloom smaller in their turn, so one good shot can chain through a cluster. The water takes a moment to arrive, longer for a longer throw, so lead a far ember. A chevron on the ground line marks where each ember will land: burgundy means a roof or a font is in danger, grey means bare ground and no harm done. Five roofs, three fonts: the middle font holds ten measures and blooms small, the edge fonts hold seven and bloom wide. ' + gameMark('ember') + '</p>' +
       diffPickerHtml('ember', diff) +
       '<button type="button" class="big-btn press" id="ember-start">Stand guard</button>' +
-      kbdHint('Keyboard: Space or Enter starts · click to throw water.'));
+      kbdHint('Keyboard: Space or Enter starts · arrows or WASD aim · Space throws water.'));
     wireDiffButtons(api.overlay, 'ember', function () { return diff; }, function (d) { diff = d; writeDiff('ember', d); applyDiff(); });
     var s = document.getElementById('ember-start');
     if (s) s.addEventListener('click', startGame);
@@ -8133,7 +8378,7 @@
     return function cleanup() {
       destroyed = true; cancelAnimationFrame(raf);
       document.removeEventListener('keydown', onKey);
-      cleanupPause();
+      cleanupPause(); emberKeys.cleanup();
     };
   }
 

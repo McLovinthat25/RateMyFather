@@ -50,7 +50,7 @@ function grab(src, marker) {
   throw new Error(`unbalanced: ${marker}`);
 }
 function evalIn(code, context) {
-  const ctx = vm.createContext({ console, ...context });
+  const ctx = vm.createContext({ console, URL, ...require('../lib/site-rules'), ...context });
   vm.runInContext(code, ctx);
   return ctx;
 }
@@ -397,22 +397,25 @@ async function main() {
     const page2 = await get('/browse?region=Northeast&page=2');
     check('pagination page suffix + self canonical',
       page2.text.includes('Catholic priests in the Northeast \u2014 Page 2')
-      && page2.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse?region=Northeast&page=2">'),
+      && page2.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse?region=Northeast&amp;page=2">'),
       page2.text.slice(0, 400));
     const page2Sort = await get('/browse?page=2&sort=top');
-    check('pagination canonical strips sort refinement',
-      page2Sort.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse?page=2">'));
+    // Dec 15, 2026: refined combinations are noindex and canonical
+    // to the base view, never page N refined -> page N plain.
+    check('pagination sort refinement noindex + base canonical',
+      page2Sort.text.includes('<meta name="robots" content="noindex, follow">')
+      && page2Sort.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse">'));
 
     const report = await get('/report');
     check('report noindex + self canonical + og match',
       report.text.includes('<meta name="robots" content="noindex, follow">')
       && report.text.includes('<link rel="canonical" href="https://ratemyfather.com/report">')
       && report.text.includes('<meta property="og:url" content="https://ratemyfather.com/report">'));
+    // Dec 15, 2026: correction GET verifies an approved priest, so
+    // with the dead test DB it must not render a form for id 123.
     const correct = await get('/priest/123/correct');
-    check('correct noindex + self canonical + og match',
-      correct.text.includes('<meta name="robots" content="noindex, follow">')
-      && correct.text.includes('<link rel="canonical" href="https://ratemyfather.com/priest/123/correct">')
-      && correct.text.includes('<meta property="og:url" content="https://ratemyfather.com/priest/123/correct">'));
+    check('correct verifies priest before rendering form',
+      !correct.text.includes('name="details"') || correct.status >= 400);
 
     const about = await get('/about');
     check('about query failure falls back number-free, no table',
