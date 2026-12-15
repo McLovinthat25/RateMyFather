@@ -14,7 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD } = require('./lib/screening');
-const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl } = require('./lib/site-rules');
+const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
@@ -416,6 +416,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
       res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
     }
     if (name.endsWith('.webmanifest')) res.setHeader('Content-Type', 'application/manifest+json');
+    if (name.endsWith('.avif')) res.setHeader('Content-Type', 'image/avif'); // bundled mime table lacks avif; nosniff makes octet-stream a real risk
   },
 }));
 // Owner routes must never be cached: the queue renders user-specific
@@ -1233,10 +1234,14 @@ function profilePersonLd(p) {
 // Parish CatholicChurch structured data, built only from parish
 // entity fields (never from priest listings): name, and address,
 // telephone, and URL only where the entity itself carries them.
-function parishChurchLd(ent) {
+function parishChurchLd(ent, canonicalPath) {
   if (!ent || !ent.name) return null;
   const ld = { '@context': 'https://schema.org', '@type': 'CatholicChurch', name: ent.name };
-  if (ent.website_url) ld.url = ent.website_url;
+  // url is this page's canonical, never the parish's own site; the
+  // parish site, where it is a safe http(s) URL, is sameAs.
+  if (canonicalPath) ld.url = `${SITE_URL}${canonicalPath}`;
+  const parishSite = safeHttpUrl(ent.website_url);
+  if (parishSite) ld.sameAs = parishSite;
   if (ent.phone) ld.telephone = ent.phone;
   if (ent.address_line || ent.city || ent.state || ent.zip) {
     ld.address = { '@type': 'PostalAddress' };
@@ -2397,7 +2402,7 @@ app.get('/', async (req, res) => {
     <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
     </div>
     <div class="discover-grid">
-    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, ${erieSchedulePhrase}, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/e">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
+    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, ${erieSchedulePhrase}, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/erie">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
     <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
     <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Verified current assignments</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
     </div>
@@ -2581,7 +2586,14 @@ const STATE_NAME_EXTRA = { Italy: 'Italy', Canada: 'Canada', Ghana: 'Ghana', 'ou
 // with one working page (/state/outside-us), never ten picker
 // entries linking to pages that do not exist.
 const OUTSIDE_US = 'outside-us';
-const NON_US_STATES = ['Canada', 'Ghana', 'IR', 'IT', 'Italy', 'NS', 'ON', 'WE', 'ZM'];
+// Plus the ISO country codes actually present in the live directory
+// on Dec 15, 2026 (AT, AU, BE, CD, CL, CR, EC, FM, GR, HU, JP, KE,
+// MX, PE, PH, PS, TR, TT: 26 priests the old list left as raw picker
+// codes outside the outside-US page). Only codes present in the data
+// are listed; a new stored country code needs adding here, because
+// treating every unknown state value as outside the United States
+// would also swallow typos and invented query values.
+const NON_US_STATES = ['Canada', 'Ghana', 'IR', 'IT', 'Italy', 'NS', 'ON', 'WE', 'ZM', 'AT', 'AU', 'BE', 'CD', 'CL', 'CR', 'EC', 'FM', 'GR', 'HU', 'JP', 'KE', 'MX', 'PE', 'PH', 'PS', 'TR', 'TT'];
 function isNonUsState(v) {
   return NON_US_STATES.some((x) => x.toUpperCase() === String(v || '').toUpperCase());
 }
@@ -3624,8 +3636,8 @@ app.get('/browse', async (req, res) => {
       const parishM = `${searchNormField('parish')} ILIKE ${ph}`;
       const nameM = `${searchNormField('name')} ILIKE ${ph}`;
       if (shortSurname) {
-        params.push(`${searchLikeEscape(w)},%`, `% ${searchLikeEscape(w)}`);
-        const sm = `(name ILIKE $${params.length - 1} OR name ILIKE $${params.length})`;
+        // Derived from ph, no extra parameters: see browseSurnameSql.
+        const sm = browseSurnameSql(ph);
         matchParts.push(sm); relParts.push(`(CASE WHEN ${sm} THEN 8 ELSE 0 END)`);
       } else {
         matchParts.push(`(${cityM} OR ${parishM} OR ${nameM})`);
@@ -3634,8 +3646,9 @@ app.get('/browse', async (req, res) => {
         // man before Fort Smith). Single-word only, so multi-word
         // parish/place queries keep their field weighting.
         if (words.length === 1) {
-          params.push(`${searchLikeEscape(w)},%`, `% ${searchLikeEscape(w)}`);
-          relParts.push(`(CASE WHEN (name ILIKE $${params.length - 1} OR name ILIKE $${params.length}) THEN 8 ELSE 0 END)`);
+          // Relevance only, so it must reuse the WHERE parameter:
+          // its own parameters broke count and name/top sorts.
+          relParts.push(`(CASE WHEN ${browseSurnameSql(ph)} THEN 8 ELSE 0 END)`);
         }
       }
     }
@@ -5949,7 +5962,8 @@ app.get('/diocese/:code', async (req, res) => {
     return res.redirect(301, dioceseLandingPath(code));
   }
   if (!code || SECTION_CODE_LABELS[code] || (!DIOCESE_NAMES[code] && !EPARCHY_NAMES[code])) {
-    return res.status(404).send(page('Not found', '<h1>Not found</h1><p>That code is a directory section, not a diocese. <a href="/browse">Browse the directory</a> instead.</p>'));
+    const why = SECTION_CODE_LABELS[code] ? 'That code is a directory section, not a diocese.' : 'We do not have a diocese by that code.';
+    return res.status(404).send(page('Not found', `<h1>Not found</h1><p>${why} <a href="/browse">Browse the directory</a> instead.</p>`));
   }
   const count = (await pool.query(
     `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1`, [code])).rows[0].n;
@@ -6212,7 +6226,7 @@ async function locationPage(req, res) {
   const typedKind = LOCATION_TYPES.includes(groupType) ? groupType : (groupType === 'conflict' ? null : locationTypeOf(parish));
   const placeWord = kind === 'parish' ? 'parish' : typedKind ? LOCATION_TYPE_LABELS[typedKind].toLowerCase() : 'location';
   const orgLd = kind === 'parish'
-    ? (parishChurchLd(ent) ? [parishChurchLd(ent)] : [])
+    ? (parishChurchLd(ent, canonicalPath) ? [parishChurchLd(ent, canonicalPath)] : [])
     : [{ '@context': 'https://schema.org', '@type': 'Organization', name: displayParish, url: `${SITE_URL}${canonicalPath}` }];
   const parishLd = [
     breadcrumbLd(parishCrumbs, canonicalPath),
@@ -6296,13 +6310,15 @@ function xmlDate(v) {
   return isNaN(d.getTime()) ? '2017-01-01' : d.toISOString().slice(0, 10);
 }
 function urlsetXml(entries) {
-  const lines = entries.map((e) => `  <url><loc>${SITE_URL}${e.path}</loc><lastmod>${xmlDate(e.lastmod)}</lastmod></url>`);
+  const lines = entries.map((e) => `  <url><loc>${SITE_URL}${e.path}</loc>${e.lastmod ? `<lastmod>${xmlDate(e.lastmod)}</lastmod>` : ''}</url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
 }
 async function buildSitemaps() {
   const files = new Map();
   const staticPaths = ['/', '/browse', '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/legal', '/contact', '/accessibility', '/add-priest'];
-  files.set('sitemap-static.xml', urlsetXml(staticPaths.map((path) => ({ path, lastmod: '2026-12-08' }))));
+  // No per-page change date exists for the static pages, so no
+  // lastmod is claimed for them: a hardcoded date went stale.
+  files.set('sitemap-static.xml', urlsetXml(staticPaths.map((path) => ({ path }))));
   const landing = await landingPaths();
   files.set('sitemap-states.xml', urlsetXml(landing.states.map((r) => ({ path: stateLandingPath(r.state), lastmod: r.lastmod }))));
   files.set('sitemap-dioceses.xml', urlsetXml(landing.dioceses.map((r) => ({ path: dioceseLandingPath(r.diocese_code), lastmod: r.lastmod }))));

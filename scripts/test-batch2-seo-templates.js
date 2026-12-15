@@ -264,10 +264,11 @@ async function main() {
   const church = ldCtx.out.parishChurchLd({
     name: 'St. Patrick', address_line: '1 Main St', city: 'Erie', state: 'PA', zip: '16501',
     website_url: 'https://example.org', phone: '555-0100',
-  });
-  check('parish CatholicChurch from entity fields',
+  }, '/parish/pa/erie/st-patrick');
+  check('parish CatholicChurch from entity fields, canonical url, parish site sameAs',
     church['@type'] === 'CatholicChurch' && church.address.streetAddress === '1 Main St'
-    && church.telephone === '555-0100' && church.url === 'https://example.org');
+    && church.telephone === '555-0100' && church.url === 'https://ratemyfather.com/parish/pa/erie/st-patrick'
+    && church.sameAs === 'https://example.org/');
   check('no parish entity, no CatholicChurch', ldCtx.out.parishChurchLd(null) === null);
   check('no AggregateRating emitted', !/'@type':\s*'AggregateRating'|aggregateRating\s*:/.test(serverSrc));
 
@@ -364,7 +365,7 @@ async function main() {
     };
     const home = await get('/');
     check('home meta <=155', home.status === 200 && metaOf(home.text).length <= 155, metaOf(home.text));
-    check('home Erie block untouched', home.text.includes('href="/diocese/e"'));
+    check('home Erie block links canonical slug, no 301', home.text.includes('href="/diocese/erie"') && !home.text.includes('href="/diocese/e"'));
     const how = await get('/how');
     check('how meta <=155', metaOf(how.text).length <= 155, metaOf(how.text));
 

@@ -322,6 +322,7 @@
     function toggle() { if (isPaused()) doResume(); else doPause(); }
     api.pauseBtn.addEventListener('click', toggle);
     function onKey(e) {
+      if (kbdTyping(e)) return; // typing a Bowl name: p and Escape belong to the field
       if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') { e.preventDefault(); toggle(); }
     }
     document.addEventListener('keydown', onKey);
@@ -2601,17 +2602,18 @@
         var b2bBonus = (isFullWindow && b2b) ? Math.round(linePts * 0.5) : 0;
         if (isFullWindow) b2b = true; else b2b = false;
         score += linePts + b2bBonus;
-        if (combo > 1) score += (combo - 1) * 50 * level;
+        var comboPts = combo > 1 ? (combo - 1) * 50 * level : 0;
+        score += comboPts;
         lines += cleared;
         level = 1 + Math.floor(lines / linesPerLevel);
         // Say what happened: a clear used to vanish silently. The banner
         // names the clear and its points, and a level rise gets its own
         // callout so the quickening pace is never a surprise.
         var clearName = ['', 'Single', 'Double', 'Triple', 'Full window'][cleared];
-        // The banner must quote the same level the score code used:
-        // it used to price the combo at oldLevel while the score
-        // credited the new one, under-reporting on a level-up clear.
-        api.showBanner(clearName + '! +' + (linePts + b2bBonus + (combo > 1 ? (combo - 1) * 50 * level : 0)) + (b2bBonus ? ' \u00b7 Back-to-back!' : (isFullWindow ? ' \u00b7 Back-to-back armed' : '')) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
+        // The banner quotes comboPts itself, credited above at the
+        // old level before level rose; repricing it here at the new
+        // level overstated a level-up combo.
+        api.showBanner(clearName + '! +' + (linePts + b2bBonus + comboPts) + (b2bBonus ? ' \u00b7 Back-to-back!' : (isFullWindow ? ' \u00b7 Back-to-back armed' : '')) + (combo > 1 ? ' \u00b7 Combo x' + combo : ''), 1300);
         if (level > oldLevel) { var runAtClear = stackRun; setTimeout(function () { if (runAtClear === stackRun && state === 'playing') api.showBanner('Level ' + level + ' — the panes fall faster', 1500); }, 1300); }
         updateHud();
         // The cleared rows flash amber-gold for a beat before they
@@ -5544,7 +5546,7 @@
     }
     var layout = makeDashLayout();
     // One shared course a day (Dec 15): the Eastern date is the seed, so
-    // every player who picks it runs the identical nave and can compare
+    // every player at the same difficulty runs the identical nave and can compare
     // depths honestly. The ordinary run stays fresh every time.
     function todaySeed() {
       var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(new Date());
@@ -6185,7 +6187,7 @@
     api.showOverlay('<h3>Sanctuary Dash</h3><p>The golden cube never stops. Jump the thorns, ride the pews, run under the swinging censers — never jump into one — and reach the sanctuary 9,200px down the nave. Gold arches change the rules: as a dove, hold to rise and release to fall; in the heavenward stretch the ceiling is your floor. ' + (DASH_GRACE_FEATURE ? 'Once per run, grace forgives a fall. ' : '') + gameMark('dash') + '</p>' +
       diffPickerHtml('dash', diff) +
       '<button type="button" class="big-btn press" id="dash-start">Start the run</button>' +
-      '<button type="button" class="linklike" id="dash-today">Today\u2019s course — the same nave for everyone</button>' +
+      '<button type="button" class="linklike" id="dash-today">Today\u2019s course — the same nave for everyone at this difficulty</button>' +
       kbdHint('Keyboard: Space or Enter starts the run.'));
     wireDiffButtons(api.overlay, 'dash', function () { return diff; }, function (d) { diff = d; writeDiff('dash', d); applyDashDiff(); });
     var s = document.getElementById('dash-start');
@@ -8037,7 +8039,11 @@
     var embers = [], clouds = [], streams = [], debris = [];
     var toLaunch = 0, launchT = 0, lostThisWave = false;
     var emberSpeed = 55, launchEvery = 1.5, waveSize = 10, splitChance = 0;
-    var EMBER_FONTS = [70, 240, 410];
+    // The middle font stands at 204, in the gap between the house at
+    // 176 and the church at 240: at 240 it shared the church's exact
+    // x, so that spot was targeted twice as often and the church
+    // (checked first) shielded the font until the church fell.
+    var EMBER_FONTS = [70, 204, 410];
     // Five buildings stand between and beside the three fonts; the
     // church (taller, with its cross) holds the middle of the row.
     var homes = [];
