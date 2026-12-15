@@ -181,10 +181,24 @@
         requestArcadeSession(gameId);
         return null;
       }
-      return fetch('/api/leaderboard/score', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ game: gameId, parish: hp.parish, city: hp.city || '', state: hp.state || '', score: Math.round(score), session: sessionToken }),
-      }).then(function (r) { return r.json(); }).then(function (data) {
+      // One retry on a rate limit (Dec 15, 2026): the server leaves
+      // the session unconsumed and says how long to wait, so a second
+      // quick game is sent when the window opens instead of lost.
+      // Same token, same score, at most one retry; a closed tab
+      // still loses it, and the note says it is waiting.
+      function attempt(retried) {
+        return fetch('/api/leaderboard/score', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ game: gameId, parish: hp.parish, city: hp.city || '', state: hp.state || '', score: Math.round(score), session: sessionToken }),
+        }).then(function (r) { return r.json(); }).then(function (data) {
+          if (!retried && data && data.error === 'too fast' && Number(data.retryAfterMs) > 0) {
+            setParishNote(gameId, esc('That finished quickly after your last game, so this score will be sent in a moment \u2014 keep this page open.') + honourLine);
+            return new Promise(function (resolve) { setTimeout(resolve, Math.min(Number(data.retryAfterMs) + 500, 65000)); }).then(function () { return attempt(true); });
+          }
+          return data;
+        });
+      }
+      return attempt(false).then(function (data) {
         // The session is single-use; mint the next game's now, so a
         // play-again round in the same mount has its own token aged
         // from before it starts.
@@ -614,7 +628,7 @@
     var panel = el('div', 'game-card');
     panel.style.marginTop = '14px';
     panel.appendChild(el('h3', '', 'Parish leaderboard'));
-    panel.appendChild(el('p', 'blurb', 'Top parishes across the country, by game. Set a home parish above and your scores count toward it. These are parish totals — your own best scores stay on the game cards above, and only yours.'));
+    panel.appendChild(el('p', 'blurb', 'Top parishes across the country, by game. Set a home parish above and your scores count toward it. These are parish totals — your own best scores stay on the game cards above, and only yours. Easy, Medium and Hard share one board and one daily limit, so totals are parish bragging rights, not a difficulty ranking.'));
     var chips = el('div', 'chip-row');
     chips.style.marginTop = '4px';
     var list = el('div', 'board-list');
@@ -3093,10 +3107,16 @@
           var fstone = { x: clamp(top.x + (top.w - fw) / 2, 0, GAME_W - fw), w: fw, y: top.y - 18 };
           tower.push(fstone);
           score += 1;
+          // A rescued stone is still a stone (Dec 15, 2026): it pays
+          // the same every-5 / every-10 height milestones as a normal
+          // landing, named in the banner, instead of silently paying
+          // up to 125 less. No perfect bonus: it was a clean miss.
+          var buttressMilestone = tower.length % 5 === 0 ? 25 + (tower.length % 10 === 0 ? 100 : 0) : 0;
+          score += buttressMilestone;
           perfectStreak = 0;
           camTarget = Math.max(0, 18 * tower.length - 160);
           if (tower.length >= windFrom) rollWind();
-          api.showBanner('The buttress holds — one narrow stone', 1600);
+          api.showBanner('The buttress holds \u2014 one narrow stone' + (buttressMilestone ? ' \u00b7 ' + tower.length + ' stones +' + buttressMilestone : ''), 1600);
           updateHud();
           newStone();
           return;

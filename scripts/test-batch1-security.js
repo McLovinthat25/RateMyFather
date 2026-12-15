@@ -218,7 +218,13 @@ async function main() {
     const aged = await req('POST', '/api/leaderboard/score', { body: { game: 'dash', parish: 'St. Test', city: 'Erie', state: 'PA', score: 100, session: sess2.json.token } });
     check('aged arcade session passes guards (fails only at dead DB)', aged.status !== 400, String(aged.status));
     const agedReplay = await req('POST', '/api/leaderboard/score', { body: { game: 'dash', parish: 'St. Test', city: 'Erie', state: 'PA', score: 100, session: sess2.json.token } });
-    check('arcade session replay -> 400', agedReplay.status === 400 && agedReplay.json.error === 'invalid session', JSON.stringify(agedReplay.json));
+    // Dec 15, 2026 (games audit bug 7): a submission that never
+    // saved (here: dead DB at the parish check; live: a rate limit)
+    // does not consume the session, so the honest score can be
+    // retried. Consumption still happens once, after the parish and
+    // rate checks and before any score write, which a dead-DB test
+    // cannot reach; test-autonomous-dec15 guards that order.
+    check('unsaved arcade session stays retryable (not a replay)', agedReplay.status === aged.status && agedReplay.json.error !== 'invalid session', JSON.stringify(agedReplay.json));
     const forgedSession = await req('POST', '/api/leaderboard/score', { body: { game: 'dash', parish: 'St. Test', city: 'Erie', state: 'PA', score: 100, session: 'aaa.bbb.ccc' } });
     check('forged arcade session -> 400', forgedSession.status === 400, String(forgedSession.status));
   } finally {

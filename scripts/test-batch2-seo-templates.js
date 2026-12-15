@@ -216,7 +216,7 @@ async function main() {
   });
   check('about buckets sum to total', rows.reduce((a, b) => a + b.count, 0) === 40 && rows.length === 5);
   check('about query buckets are mutually exclusive priority cases',
-    serverSrc.includes('bucket_verified_current') && serverSrc.includes('NOT ${vcSql}'));
+    serverSrc.includes('bucket_verified_current') && serverSrc.includes('checked AND NOT vc') && serverSrc.includes('${vcSql} AS vc')); // predicates once in a MATERIALIZED CTE, Dec 15
   check('about fallback is number-free copy with no table by default',
     serverSrc.includes("let statsTable = '';"));
 

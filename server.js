@@ -14,7 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD } = require('./lib/screening');
-const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql } = require('./lib/site-rules');
+const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
@@ -392,12 +392,21 @@ function assetUrl(name) {
 // (P4-2): style.css is served through this route, which rewrites the
 // three mural references to their versioned forms. The stylesheet's
 // own ?v= hash is computed from the file on disk, unchanged.
+// Read and rewritten once (Dec 15, 2026): the file and the asset
+// hashes only change on deploy, which restarts the process, so a
+// per-request disk read of ~105 KB bought nothing. A failed first
+// read is not cached, so a transient error still recovers.
+let styleCssCache = null;
 app.get('/style.css', (req, res) => {
   try {
-    let css = fs.readFileSync(path.join(__dirname, 'public', 'style.css'), 'utf8');
-    for (const name of ['mural.avif', 'mural.webp', 'mural.jpg']) {
-      css = css.split(`/${name}`).join(assetUrl(name));
+    if (styleCssCache == null) {
+      let css = fs.readFileSync(path.join(__dirname, 'public', 'style.css'), 'utf8');
+      for (const name of ['mural.avif', 'mural.webp', 'mural.jpg']) {
+        css = css.split(`/${name}`).join(assetUrl(name));
+      }
+      styleCssCache = css;
     }
+    const css = styleCssCache;
     const q = req.query || {};
     res.setHeader('Cache-Control', ASSET_HASHES['style.css'] && q.v === ASSET_HASHES['style.css']
       ? 'public, max-age=31536000, immutable' : 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=604800');
@@ -2704,6 +2713,7 @@ function massTimesHtml(p, opts) {
 // browse COUNTs cache 60 seconds per exact SQL+params. No personal
 // data, no HTML caching, CSP nonce unaffected.
 const placeRowsCache = new Map();
+let directoryLinksCache = null; // { key, at, rows } browse hub aggregates, see below
 const browseCountCache = new Map();
 async function cachedBrowseCount(sql, params) {
   const key = sql + '|' + JSON.stringify(params);
@@ -2895,8 +2905,16 @@ const ARCADE_GAME_IDS = ['rungun', 'stack', 'maze', 'steeple', 'dash', 'cross', 
 // daily allowance for a parish in games whose real ceiling is a few
 // hundred points. The endless games keep the daily cap as their binding
 // control; their maximums here are outer sanity bounds.
+// Raised Dec 15, 2026 (games audit bug 5): the old Steeple 1,000 was
+// under 20 consecutive perfect stones (~1,080 by the game's own
+// math, ~1,650 at 30) and Bowl 3,000 left almost no headroom over
+// the 2,458 already submitted, so the best honest run was the one
+// rejected whole. Steeple 2,500 covers about 42 perfect stones;
+// Bowl 5,000 is the daily parish cap itself, so one forged POST
+// still cannot bank more than a day's allowance. Scores are never
+// clamped: a clamped "best" would be a score nobody got.
 const ARCADE_GAME_MAX = {
-  rungun: 3000, stack: 50000, maze: 60000, steeple: 1000, dash: 2000,
+  rungun: 5000, stack: 50000, maze: 60000, steeple: 2500, dash: 2000,
   cross: 10000, pastor: 2500, defence: 10000, pilgrim: 2500,
   procession: 8000, rose: 15000, ember: 15000,
 };
@@ -2933,27 +2951,32 @@ function parishKey(parish, city, state) {
 // Note a check-then-write race remains: two submissions from the same
 // token arriving at the same instant can both pass. The 30 s window
 // and the daily cap behind it bound what that buys an attacker.
-async function scoreRateOk(token, game, score) {
-  const now = Date.now();
+async function scoreRateCheck(token, game, score) {
   try {
     const { rows } = await pool.query(
       'SELECT last_submit, last_score FROM score_rate_limits WHERE token_hash=$1 AND game=$2',
       [token, game]);
-    if (rows.length) {
-      const prevMs = new Date(rows[0].last_submit).getTime();
-      if (now - prevMs < 30000) return false;
-      if (rows[0].last_score === score && now - prevMs < 60000) return false;
-    }
+    if (!rows.length) return { ok: true, retryAfterMs: 0 };
+    return scoreRateDecision(new Date(rows[0].last_submit).getTime(), rows[0].last_score, score, Date.now());
+  } catch (e) {
+    console.error('score rate limit check failed', e.message);
+    return { ok: true, retryAfterMs: 0 };
+  }
+}
+async function scoreRateRecord(token, game, score) {
+  try {
     await pool.query(
       `INSERT INTO score_rate_limits (token_hash, game, last_submit, last_score)
        VALUES ($1, $2, NOW(), $3)
        ON CONFLICT (token_hash, game) DO UPDATE SET last_submit=EXCLUDED.last_submit, last_score=EXCLUDED.last_score`,
       [token, game, score]);
-    return true;
-  } catch (e) {
-    console.error('score rate limit check failed', e.message);
-    return true;
-  }
+  } catch (e) { console.error('score rate limit record failed', e.message); }
+}
+async function scoreRateOk(token, game, score) {
+  const d = await scoreRateCheck(token, game, score);
+  if (!d.ok) return false;
+  await scoreRateRecord(token, game, score);
+  return true;
 }
 // Search distinct parishes by name or city, for picking a home parish.
 // Only parishes with an actively-listed priest appear.
@@ -3091,14 +3114,20 @@ app.post('/api/leaderboard/score', publicCsrf, async (req, res) => {
     return res.status(400).json({ error: 'bad submission' });
   }
   // R2-3 session validation: signed token for this game, aged past
-  // the minimum plausible play time, single-use. Consumed here,
-  // before any database work, so a replayed token is refused even if
-  // the first submission then fails downstream.
+  // the minimum plausible play time, single-use. The nonce is NOT
+  // consumed yet (Dec 15, 2026, games audit bug 7): consuming it
+  // before the parish and rate checks meant a rate-limited honest
+  // score (two quick games inside 30 s) could never be retried and
+  // was simply lost. An already-consumed nonce is still refused
+  // here; consumption happens below, once, after those checks pass
+  // and before any score write, so concurrent replays still race
+  // for one consume and only one can win.
   const session = verifyToken(req.body.session, 'arcade-session');
   if (!session || session.game !== game
     || !Number.isFinite(session.iat)
     || Date.now() - session.iat < (ARCADE_GAME_MIN_MS[game] || 3000)
-    || !consumeNonce(session.nonce, session.exp)) {
+    || typeof session.nonce !== 'string' || !session.nonce
+    || consumedNonces.has(session.nonce)) {
     return res.status(400).json({ error: 'invalid session' });
   }
   // F-11 (Iteration 2): the parish must exist in the directory — exact
@@ -3124,7 +3153,10 @@ app.post('/api/leaderboard/score', publicCsrf, async (req, res) => {
       [normPart(parish), normPart(city), normPart(state)]);
     if (!parishRows.length) return res.status(400).json({ error: 'unknown parish' });
   } catch (e) { return res.status(500).json({ error: 'save failed' }); }
-  if (!(await scoreRateOk(sourceTokenHash(req), game, score))) return res.status(429).json({ error: 'too fast' });
+  const rate = await scoreRateCheck(sourceTokenHash(req), game, score);
+  if (!rate.ok) return res.status(429).json({ error: 'too fast', retryAfterMs: rate.retryAfterMs });
+  if (!consumeNonce(session.nonce, session.exp)) return res.status(400).json({ error: 'invalid session' });
+  await scoreRateRecord(sourceTokenHash(req), game, score);
   const key = parishKey(parish, city, state);
   const day = easternDateStr();
   const token = sourceTokenHash(req);
@@ -3141,16 +3173,18 @@ app.post('/api/leaderboard/score', publicCsrf, async (req, res) => {
          contributed = LEAST(parish_daily_contrib.contributed + EXCLUDED.contributed, $5),
          updated_at = NOW()`,
       [day, token, game, added, DAILY_PARISH_CAP]);
-    if (added > 0) {
-      await pool.query(
-        `INSERT INTO parish_scores (game, parish_key, parish, city, state, total_score, games_played, best_score)
-         VALUES ($1,$2,$3,$4,$5,$6::bigint,1,$6::integer)
-         ON CONFLICT (game, parish_key) DO UPDATE SET
-           total_score = parish_scores.total_score + EXCLUDED.total_score,
-           games_played = parish_scores.games_played + 1,
-           best_score = GREATEST(parish_scores.best_score, EXCLUDED.best_score),
-           updated_at = NOW()`, [game, key, parish, city, state, added]);
-    }
+    // Dec 15, 2026 (games audit bug 6): the daily cap bounds only
+    // the credited total. best_score is the score the player
+    // actually got, not the credited amount, and a fully capped
+    // play still counts as a game played; both used to read low.
+    await pool.query(
+      `INSERT INTO parish_scores (game, parish_key, parish, city, state, total_score, games_played, best_score)
+       VALUES ($1,$2,$3,$4,$5,$6::bigint,1,$7::integer)
+       ON CONFLICT (game, parish_key) DO UPDATE SET
+         total_score = parish_scores.total_score + EXCLUDED.total_score,
+         games_played = parish_scores.games_played + 1,
+         best_score = GREATEST(parish_scores.best_score, EXCLUDED.best_score),
+         updated_at = NOW()`, [game, key, parish, city, state, added, score]);
     res.json({ ok: true, added, capped: added < score, dailyTotal: before + added, dailyCap: DAILY_PARISH_CAP });
   } catch (e) { res.status(500).json({ error: 'save failed' }); }
 });
@@ -4141,11 +4175,19 @@ app.get('/browse', async (req, res) => {
     try {
       // Three independent directory aggregates: fetch together
       // (search improvement pass, Dec 1, 2026). Results unchanged.
-      const [topCities, topDiosRaw, stateRows] = await Promise.all([
+      // Cached 10 minutes (Dec 15, 2026), bishop toggle in the key,
+      // like place options: these rows print NO counts, only which
+      // landing pages are linked and in what order, so a few minutes
+      // of staleness cannot print a wrong number. The listing and
+      // its count above stay live (count 60 s, as before).
+      const hubKey = String(bishopBrowseInclude);
+      const hubHit = directoryLinksCache && directoryLinksCache.key === hubKey && Date.now() - directoryLinksCache.at < 10 * 60 * 1000;
+      const [topCities, topDiosRaw, stateRows] = hubHit ? directoryLinksCache.rows : await Promise.all([
         pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`).then((r) => r.rows),
         pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`).then((r) => r.rows),
         pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`).then((r) => r.rows),
       ]);
+      if (!hubHit) directoryLinksCache = { key: hubKey, at: Date.now(), rows: [topCities, topDiosRaw, stateRows] };
       const topDios = topDiosRaw.filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
       directoryLinks = `<div class="directory-links">
       <p class="region-links"><span class="filter-chips-label">Largest cities</span> ${topCities.map((c) => `<a class="chip" href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a>`).join(' ')}</p>
@@ -6473,21 +6515,33 @@ app.get('/about', async (req, res) => {
     // isVerifiedCurrent() and the Browse "Verified current" filter,
     // so About and Browse can never print different counts.
     const vcSql = verifiedCurrentSqlFor('');
-    const r = (await pool.query(`SELECT
+    // Dec 15, 2026: predicates computed once per row in a
+    // MATERIALIZED CTE instead of repeating the regex-heavy
+    // verified-current predicate in five FILTERs and ACTIVE_WHERE
+    // in four. Same predicates, same buckets, still live at render
+    // time: deliberately NOT cached, because this page prints the
+    // counts as current and verification writes land in waves.
+    const r = (await pool.query(`WITH flags AS MATERIALIZED (
+        SELECT life_status, user_added, state,
+          (${ACTIVE_WHERE}) AS active,
+          ${checkedSql} AS checked,
+          ${vcSql} AS vc
+        FROM priests WHERE status='approved')
+      SELECT
       COUNT(*)::int AS total,
-      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
-      COUNT(*) FILTER (WHERE ${vcSql})::int AS bucket_verified_current,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT ${vcSql} AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
-      COUNT(*) FILTER (WHERE ${checkedSql} AND NOT ${vcSql} AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
-      COUNT(*) FILTER (WHERE NOT ${checkedSql} AND ${ACTIVE_WHERE})::int AS bucket_unchecked_browse,
-      COUNT(*) FILTER (WHERE NOT ${checkedSql} AND (${ACTIVE_WHERE}) IS NOT TRUE)::int AS bucket_unchecked_not_browse,
+      COUNT(*) FILTER (WHERE active)::int AS browse,
+      COUNT(*) FILTER (WHERE vc)::int AS bucket_verified_current,
+      COUNT(*) FILTER (WHERE checked AND NOT vc AND life_status IS NOT NULL AND life_status <> 'active')::int AS bucket_resolved,
+      COUNT(*) FILTER (WHERE checked AND NOT vc AND (life_status IS NULL OR life_status = 'active'))::int AS bucket_checked_other,
+      COUNT(*) FILTER (WHERE NOT checked AND active)::int AS bucket_unchecked_browse,
+      COUNT(*) FILTER (WHERE NOT checked AND active IS NOT TRUE)::int AS bucket_unchecked_not_browse,
       COUNT(*) FILTER (WHERE user_added)::int AS user_added_count,
-      COUNT(*) FILTER (WHERE ${ACTIVE_WHERE} AND ${checkedSql} AND NOT ${vcSql} AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved_in_browse,
+      COUNT(*) FILTER (WHERE active AND checked AND NOT vc AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved_in_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
       (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count,
       COUNT(*) FILTER (WHERE state IS NULL OR btrim(state) = '')::int AS no_state,
-      COUNT(*) FILTER (WHERE state IS NOT NULL AND btrim(state) <> '' AND state NOT IN (${Object.keys({}).length ? '' : ''}'AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','PR','GU','VI','AS','MP'))::int AS other_state
-      FROM priests WHERE status='approved'`)).rows[0];
+      COUNT(*) FILTER (WHERE state IS NOT NULL AND btrim(state) <> '' AND state NOT IN ('AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','PR','GU','VI','AS','MP'))::int AS other_state
+      FROM flags`)).rows[0];
     const buckets = aboutBucketRows(r);
     const checked = buckets[0].count + buckets[1].count + buckets[2].count;
     const fmt = (n) => n.toLocaleString();
@@ -7791,20 +7845,19 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         return res.json({ text, cards: toCards(found) });
       }
     }
-    const words = lower.replace(/[^a-z\s'-]/g, ' ').split(/\s+/).filter((w) => w.length >= 3);
     // Bishop title words are not name words (round two, Dec 6,
     // 2026): without them, "Who is Bishop Barber?" searched the
     // name for "bishop" and found no one, even though the bishop
     // is listed. The title is read separately, below, as
     // bishopTitle.
     const stop = new Set(['who', 'what', 'where', 'about', 'priest', 'father', 'rated', 'rating', 'ratings', 'tell', 'show', 'find', 'search', 'for', 'the', 'and', 'any', 'dead', 'deceased', 'alive', 'died', 'still', 'living', 'bishop', 'archbishop', 'eparch']);
-    const terms = [...new Set(words.filter((w) => !stop.has(w)))].slice(0, 5);
+    const terms = chatNameTerms(lower, stop); // two-letter surnames kept, see lib/site-rules
     if (terms.length) {
       const like = terms.map((t) => `%${t}%`);
       // ALL terms must match the name. OR let one stray term (e.g. "such"
       // in "Zzqx No Such Priest") return an unrelated priest such as
       // "Bandsuch", instead of the no-match path with the add link.
-      const cond = terms.map((_, i) => `name ILIKE $${i + 1}`).join(' AND ');
+      const cond = terms.map((t, i) => nameTermSql(t, `$${i + 1}`)).join(' AND ');
       let { rows } = await pool.query(`SELECT * FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cond}) ORDER BY name LIMIT 10`, like);
       nameMatchTotal = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cond})`, like)).rows[0].n;
       let historical = false;
@@ -7850,7 +7903,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
       const bishopTitle = /\b(bishop|archbishop|eparch)\b/.test(lower);
       let bishopRows = [];
       if (terms.length) {
-        const bcond = terms.map((_, i) => `name ILIKE $${i + 1}`).join(' AND ');
+        const bcond = cond; // same terms, same exact short-surname rule
         bishopRows = (await pool.query(
           `SELECT * FROM priests WHERE status='approved' AND life_status='bishop' AND (${bcond}) ORDER BY name LIMIT 10`,
           like)).rows;
