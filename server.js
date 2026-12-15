@@ -24,6 +24,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
+const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
 const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
@@ -2119,6 +2120,12 @@ async function requireOwner(req, res, next) {
 }
 async function audit(action, targetType, targetId, detail) {
   try { await pool.query('INSERT INTO moderation_audit (action, target_type, target_id, detail) VALUES ($1,$2,$3,$4)', [action, targetType, targetId, detail || null]); } catch (e) { console.error('audit failed', e.message); }
+}
+// Visible result of the last owner button (lib/owner-feedback.js):
+// saved, refused with the plain reason, or failed. Never silent.
+function ownerBanner(req) {
+  const r = ownerResultText(req.query || {});
+  return r ? `<p class="notice owner-result owner-result-${r.kind}" role="status">${esc(r.text)}</p>` : '';
 }
 
 
@@ -8672,6 +8679,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   res.send(page('Owner dashboard', `<div class="od">
     <div class="od-head"><h1>Owner dashboard</h1>
     <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
+    ${ownerBanner(req)}
     ${dioceseDatalist}
     <section class="od-overview od-${overviewState}" aria-label="Owner overview">
       <div class="od-overview-main"><p class="od-eyebrow">Owner overview</p>
@@ -8957,6 +8965,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
   }
   const topLine = top ? `<a href="/priest/${top.id}">${esc(top.name)}</a> (${top.score})` : 'none';
   res.send(page('Data-quality queue', `<h1>Data-quality queue</h1>
+    ${ownerBanner(req)}
     <p><a href="/owner">Back to queue</a> &middot; <a href="/owner/integrity">Directory integrity</a></p>
     <p class="small">Internal triage only. The misleading-risk score is computed live from the directory on every view; it is never shown on any public page, never presented as verified status, and never changes public rendering. Resolve a record by verifying it, correcting it through the correction flow, or dismissing it with a note (reversible).</p>
     <h2>Summary, live</h2>
@@ -8991,13 +9000,13 @@ app.post('/owner/data-quality/dismiss/:id', ownerCsrf, requireOwner, async (req,
     ON CONFLICT (priest_id) DO UPDATE SET note = EXCLUDED.note, dismissed_at = NOW()`, [req.params.id, note]);
   await audit('dq_dismissed', 'priest', Number(req.params.id), note || 'owner');
   const back = String(req.body.return_to || '');
-  res.redirect(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality');
+  res.redirect(ownerResultUrl(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality', { ok: true }));
 });
 app.post('/owner/data-quality/restore/:id', ownerCsrf, requireOwner, async (req, res) => {
   await pool.query(`DELETE FROM data_quality_dismissals WHERE priest_id = $1`, [req.params.id]);
   await audit('dq_restored', 'priest', Number(req.params.id), 'owner');
   const back = String(req.body.return_to || '');
-  res.redirect(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality');
+  res.redirect(ownerResultUrl(back.startsWith('/owner/data-quality') && !back.includes('://') ? back : '/owner/data-quality', { ok: true }));
 });
 // ONE guarded write path for owner actions. Legacy endpoint names
 // are aliases into lib/owner-actions.js, never bare UPDATEs, so no
@@ -9016,12 +9025,13 @@ ownerQ.withTransaction = async (fn) => {
   } catch (e) { try { await client.query('ROLLBACK'); } catch (_) {} throw e; }
   finally { client.release(); }
 };
-async function legacyOwner(req, res, fn) {
+async function legacyOwner(req, res, fn, back) {
+  let r = null; let failed = false;
   try {
-    const r = await fn();
+    r = await fn();
     if (r && r.ok === false) console.log('owner action refused', req.path, req.params.id || '', r.reason);
-  } catch (e) { console.error('owner action failed', req.path, e.message); }
-  res.redirect('/owner');
+  } catch (e) { failed = true; console.error('owner action failed', req.path, e.message); }
+  res.redirect(ownerResultUrl(back || '/owner', r, failed));
 }
 app.post('/owner/review-approve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'approve')));
 app.post('/owner/review-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'reject')));
@@ -9038,80 +9048,40 @@ app.post('/owner/priest-delete/:id', ownerCsrf, requireOwner, (req, res) => lega
 // is logged with its before-state and is undoable from the
 // auto-verification log like any owner apply. Auth and moderation
 // are unchanged.
-app.post('/owner/priest-verify/:id', ownerCsrf, requireOwner, async (req, res) => {
-  try {
-    const r = await ownerVerify.applyOwnerVerify((t, p) => pool.query(t, p), Number(req.params.id), req.body || {});
-    if (!r.ok) console.log('owner verify refused', req.params.id, r.reason);
-  } catch (e) { console.error('owner verify failed', e.message); }
-  res.redirect('/owner');
-});
+app.post('/owner/priest-verify/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerVerify.applyOwnerVerify((t, p) => pool.query(t, p), Number(req.params.id), req.body || {})));
 app.post('/owner/report-resolve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reportDecision(ownerQ, Number(req.params.id), 'keep')));
 // Auto-verification controls (Dec 6, 2026): run one pass now, undo
 // an auto-applied action from its stored before-state, and the
 // owner pause toggle (app_settings 'auto_verify_paused' = '1').
-app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, async (req, res) => {
-  const mode = effectiveAutoVerifyMode() === 'apply' ? 'apply' : 'research';
-  try { await autoVerify.processQueue((t, p) => pool.query(t, p), { mode, dioceseName }); }
-  catch (e) { console.error('auto-verify manual run failed', e.message); }
-  res.redirect('/owner');
-});
-app.post('/owner/auto-verify/undo/:id', ownerCsrf, requireOwner, async (req, res) => {
-  try { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id)); }
-  catch (e) { console.error('auto-verify undo failed', e.message); }
-  res.redirect('/owner');
-});
+app.post('/owner/auto-verify/run', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { await autoVerify.processQueue((t, p) => pool.query(t, p), { mode: effectiveAutoVerifyMode() === 'apply' ? 'apply' : 'research', dioceseName }); return { ok: true }; }));
+app.post('/owner/auto-verify/undo/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { await autoVerify.undoAutoAction((t, p) => pool.query(t, p), Number(req.params.id)); return { ok: true }; }));
 // Crash recovery (Dec 6, 2026): dispose of any auto-verification
 // log rows stuck in 'applying' — a pass start does this too, but
 // the owner can trigger it directly from the Auto-verification
 // section when one is listed there.
-app.post('/owner/auto-verify/recover', ownerCsrf, requireOwner, async (req, res) => {
-  try { await autoVerify.recoverStuckApplies((t, p) => pool.query(t, p)); }
-  catch (e) { console.error('auto-verify recovery failed', e.message); }
-  res.redirect('/owner');
-});
+app.post('/owner/auto-verify/recover', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { await autoVerify.recoverStuckApplies((t, p) => pool.query(t, p)); return { ok: true }; }));
 app.post('/owner/auto-verify/toggle', ownerCsrf, requireOwner, async (req, res) => {
   const cur = (await pool.query(`SELECT value FROM app_settings WHERE key='auto_verify_paused'`)).rows[0];
   const next = cur && cur.value === '1' ? '0' : '1';
   await pool.query(`INSERT INTO app_settings (key, value) VALUES ('auto_verify_paused', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
-  res.redirect('/owner');
+  res.redirect(ownerResultUrl('/owner', { ok: true }));
 });
 // Re-verification cadence controls (Dec 6, 2026): run one batch
 // now, pause/resume, switch research/apply mode, toggle the
 // seasonal auto-run, and start a new sweep cycle. All settings live
 // in app_settings; see lib/reverify.js. A manual run in research
 // mode (the default) logs checks only and changes no fact.
-async function reverifySettingToggle(req, res, key) {
+async function reverifySettingToggle(key) {
   const cur = (await pool.query(`SELECT value FROM app_settings WHERE key=$1`, [key])).rows[0];
   const next = cur && cur.value === '1' ? '0' : '1';
   await pool.query(`INSERT INTO app_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [key, next]);
-  res.redirect('/owner');
+  return { ok: true };
 }
-app.post('/owner/reverify/run', ownerCsrf, requireOwner, async (req, res) => {
-  try { await reverify.processPass((t, p) => pool.query(t, p), { dioceseName }); }
-  catch (e) { console.error('reverify manual run failed', e.message); }
-  res.redirect('/owner');
-});
-app.post('/owner/reverify/toggle', ownerCsrf, requireOwner, async (req, res) => {
-  try { await reverifySettingToggle(req, res, 'reverify_paused'); }
-  catch (e) { console.error('reverify toggle failed', e.message); res.redirect('/owner'); }
-});
-app.post('/owner/reverify/mode', ownerCsrf, requireOwner, async (req, res) => {
-  try {
-    const cur = await reverify.getMode((t, p) => pool.query(t, p));
-    const next = cur === 'apply' ? 'research' : 'apply';
-    await pool.query(`INSERT INTO app_settings (key, value) VALUES ('reverify_mode', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [next]);
-  } catch (e) { console.error('reverify mode switch failed', e.message); }
-  res.redirect('/owner');
-});
-app.post('/owner/reverify/seasonal', ownerCsrf, requireOwner, async (req, res) => {
-  try { await reverifySettingToggle(req, res, 'reverify_seasonal'); }
-  catch (e) { console.error('reverify seasonal toggle failed', e.message); res.redirect('/owner'); }
-});
-app.post('/owner/reverify/new-cycle', ownerCsrf, requireOwner, async (req, res) => {
-  try { await reverify.resetCycle((t, p) => pool.query(t, p)); }
-  catch (e) { console.error('reverify new cycle failed', e.message); }
-  res.redirect('/owner');
-});
+app.post('/owner/reverify/run', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { await reverify.processPass((t, p) => pool.query(t, p), { dioceseName }); return { ok: true }; }));
+app.post('/owner/reverify/toggle', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => reverifySettingToggle('reverify_paused')));
+app.post('/owner/reverify/mode', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { const cur = await reverify.getMode((t, p) => pool.query(t, p)); await pool.query(`INSERT INTO app_settings (key, value) VALUES ('reverify_mode', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [cur === 'apply' ? 'research' : 'apply']); return { ok: true }; }));
+app.post('/owner/reverify/seasonal', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => reverifySettingToggle('reverify_seasonal')));
+app.post('/owner/reverify/new-cycle', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, async () => { await reverify.resetCycle((t, p) => pool.query(t, p)); return { ok: true }; }));
 app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.correctionClose(ownerQ, Number(req.params.id), 'close')));
 // Owner apply (Dec 7, 2026): the "Apply this change" button on a
 // correction or an add. Applies the change the checker verified,
@@ -9121,20 +9091,8 @@ app.post('/owner/correction-resolve/:id', ownerCsrf, requireOwner, (req, res) =>
 // twice, and the owner simply lands back on the queue. Auth,
 // moderation policy, and AUTO_VERIFY are untouched: this runs only
 // on the owner's click, never on a schedule.
-app.post('/owner/correction-apply/:id', ownerCsrf, requireOwner, async (req, res) => {
-  try {
-    const r = await autoVerify.applyOwnerCorrection((t, p) => pool.query(t, p), Number(req.params.id));
-    if (!r.ok) console.log('owner correction apply refused', req.params.id, r.reason);
-  } catch (e) { console.error('owner correction apply failed', e.message); }
-  res.redirect('/owner#owner-corrections');
-});
-app.post('/owner/priest-apply/:id', ownerCsrf, requireOwner, async (req, res) => {
-  try {
-    const r = await autoVerify.applyOwnerAdd((t, p) => pool.query(t, p), Number(req.params.id));
-    if (!r.ok) console.log('owner priest apply refused', req.params.id, r.reason);
-  } catch (e) { console.error('owner priest apply failed', e.message); }
-  res.redirect('/owner#owner-adds');
-});
+app.post('/owner/correction-apply/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => autoVerify.applyOwnerCorrection((t, p) => pool.query(t, p), Number(req.params.id)), '/owner#owner-corrections'));
+app.post('/owner/priest-apply/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => autoVerify.applyOwnerAdd((t, p) => pool.query(t, p), Number(req.params.id)), '/owner#owner-adds'));
 // Publish a right-of-reply as a priest response (audit item 14): the
 // ONLY path into priest_responses. Copies the reply text onto the
 // profile in the labelled response block and resolves the correction.
@@ -9146,15 +9104,17 @@ app.post('/owner/legal-resolve/:id', ownerCsrf, requireOwner, (req, res) => lega
 // here. All writes go through lib/owner-actions.js (before-state
 // backup, audit row, undo). Auth and CSRF are the same gates as
 // every other owner route; nothing here runs without the owner's
-// click. A refused action (already settled, bad fields) simply
-// returns to the queue, where the card shows the current state.
+// click. Every result is visible: saved, refused with the plain
+// reason, or failed (lib/owner-feedback.js). Silent no-ops were
+// the Dec 15, 2026 owner-page bug.
 function ownerActionRoute(path, fn, back) {
   app.post(path, ownerCsrf, requireOwner, async (req, res) => {
+    let r = null; let failed = false;
     try {
-      const r = await fn(req);
+      r = await fn(req);
       if (r && r.ok === false) console.log('owner action refused', path, req.params.id || '', r.reason, r.message || '');
-    } catch (e) { console.error('owner action failed', path, e.message); }
-    res.redirect(back || '/owner');
+    } catch (e) { failed = true; console.error('owner action failed', path, e.message); }
+    res.redirect(ownerResultUrl(back || '/owner', r, failed));
   });
 }
 ownerActionRoute('/owner/correction-apply-owner/:id', (req) => ownerActions.correctionApplyOwner(ownerQ, Number(req.params.id), req.body || {}));
