@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
-const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD } = require('./lib/screening');
+const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
 const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
@@ -4984,7 +4984,9 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     await audit('review_refused', 'priest', pid, screen.reason);
     const msg = screen.reason === 'profanity'
       ? 'Reviews with bad language are not accepted. Please reword your review without the bad language. Nothing was published and nothing is held.'
-      : 'Reviews containing private contact details such as phone numbers or email addresses are not accepted. Nothing was published and nothing is held.';
+      : screen.reason === 'spam_link'
+        ? 'Reviews containing links or advertising are not accepted. Please reword your review without them. Nothing was published and nothing is held.'
+        : 'Reviews containing private contact details such as phone numbers or email addresses are not accepted. Nothing was published and nothing is held.';
     return fail(400, [{ field: 'body', message: msg }], 'Review refused');
   }
   // Duplicate check: same priest, same source token (any non-rejected review).
@@ -5004,7 +5006,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   let flagReason = screen.outcome === 'hold' ? screen.reason : null;
   // Spike check: SPIKE_THRESHOLD+ reviews of this priest in 24h force-holds this one.
   const spike = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND created_at > NOW() - INTERVAL '24 hours'`, [pid]);
-  if (spike.rows[0].n >= SPIKE_THRESHOLD) { status = 'pending'; if (!abuseFlag) flagReason = 'spike'; }
+  if (spike.rows[0].n >= SPIKE_THRESHOLD) { status = 'pending'; flagReason = flagReason ? `${flagReason}+spike` : 'spike'; }
   const ins = await pool.query(
     `INSERT INTO reviews (priest_id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, status, source_token_hash, abuse_flag, flag_reason, browser_token_hash)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
@@ -6626,8 +6628,8 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <ul class="how-list">
     <li>Star-only and clearly clean reviews may auto-approve.</li>
     <li>Borderline reviews wait in the moderation queue.</li>
-    <li>Possible unverified factual allegations (misconduct, crimes, improper behavior) are force-held with an abuse flag and never auto-approved.</li>
-    <li>Reviews containing phone numbers or email addresses are refused outright.</li>
+    <li>Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Sensitive or factual wording that is not a clear claim waits for a human read.</li>
+    <li>Reviews containing phone numbers, email addresses, links, or advertising are refused outright.</li>
     <li>Reviews containing bad language are refused outright.</li>
     <li>A repeat review of the same priest from the same source is refused.</li>
     <li>After 5 reviews in an hour from one source, further reviews are refused.</li>
@@ -6728,7 +6730,7 @@ app.get('/moderation', async (req, res) => {
   </ul>`;
   } catch (e) { console.error('moderation counts failed', e.message); }
   res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
-  <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations are force-held with an abuse flag and never auto-approved. Reviews with private contact details are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
+  <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Reviews with private contact details, links, or advertising are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted through moderation.</p>
   <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>
   <h2>Prohibited content</h2>
@@ -8296,8 +8298,13 @@ app.get('/owner', requireOwner, async (req, res) => {
        ORDER BY sr.day_of_week, sr.start_time`, [site.id])).rows;
     scheduleLines.set(Number(r.id), ownerActions.formatScheduleLines(rules));
   }
-  const abuseFlagged = pendingReviews.filter((r) => r.abuse_flag && !parked(`review:${r.id}`));
-  const regularReviews = pendingReviews.filter((r) => !r.abuse_flag && !parked(`review:${r.id}`));
+  // Group by a live re-screen, not only the flag stored at submission:
+  // a row held under older rules must land in the blocked section if
+  // current screening finds an allegation, severe attack, threat,
+  // private data, or refused content in it.
+  const reviewBlocked = (r) => !!r.abuse_flag || screenReview(r.body || '', r.mass_context || '').blocked;
+  const abuseFlagged = pendingReviews.filter((r) => reviewBlocked(r) && !parked(`review:${r.id}`));
+  const regularReviews = pendingReviews.filter((r) => !reviewBlocked(r) && !parked(`review:${r.id}`));
   const avFindingLine = (status, findings) => {
     const f = findings || {};
     const note = f.notes && f.notes.length ? ` ${esc(f.notes[f.notes.length - 1])}` : '';
@@ -8329,21 +8336,31 @@ app.get('/owner', requireOwner, async (req, res) => {
     const p = priestById(r.priest_id);
     const screen = screenReview(r.body || '', r.mass_context || '');
     const isAllegation = !!r.abuse_flag || screen.abuseFlag;
+    const isBlocked = !!r.abuse_flag || screen.blocked;
     const bodyText = r.body ? esc(r.body) : 'Star-only review (no written text).';
     const meta = `${r.mass_context ? `Mass context: ${esc(r.mass_context)} &middot; ` : ''}${r.attendance_duration ? `Attendance: ${esc(r.attendance_duration)} &middot; ` : ''}${submittedLine(r)}`;
+    // Every current signal, plus the stored spike if there was one.
+    // "Only" is said only when one signal is truly all there is.
+    const signalCodes = [...(screen.signalCodes || [])];
+    if (String(r.flag_reason || '').split('+').includes('spike') && !signalCodes.includes('spike')) signalCodes.push('spike');
+    if (r.abuse_flag && !screen.abuseFlag) signalCodes.unshift('allegation_unspecified');
+    const signalText = signalCodes.map((c) => c === 'length'
+      ? `${SIGNAL_LABELS[c]} (${(r.body || '').trim().length} characters)` : SIGNAL_LABELS[c] || c).join('; ');
     let why = '';
     let verdict = '';
-    if (isAllegation) {
-      why = 'This review was held because its text contains an unverified allegation — words suggesting misconduct, a crime, or improper behavior. Allegations are never auto-approved and are never published without proof.';
-      verdict = '<strong>Recommendation: Reject.</strong> Publishing this would put an unproven allegation on a public profile. There is no approve path for an allegation review. Steps: reject it here; the writer was already shown the reporting routes (911, law enforcement, Childhelp, diocesan victim assistance); if it names an immediate danger, contact law enforcement yourself; keep no copy outside this queue.';
-    } else if (r.flag_reason === 'spike' && screen.outcome === 'approve') {
+    if (isBlocked) {
+      why = `Screening found: ${signalText || 'a stored abuse flag'}. A signal is about the wording, not proof that any claim is true. This text has no approve path and cannot become public.`;
+      verdict = isAllegation
+        ? '<strong>Recommendation: Reject.</strong> Publishing this would put an unproven claim, severe attack, or threat on a public profile. Steps: reject it here; the writer was already shown the reporting routes (911, law enforcement, Childhelp, diocesan victim assistance); if it names an immediate danger, contact law enforcement yourself; keep no copy outside this queue.'
+        : '<strong>Recommendation: Reject.</strong> Private or refused content cannot be approved into public text.';
+    } else if (signalCodes.length === 1 && signalCodes[0] === 'spike') {
       why = 'This review was held only because a lot of reviews of this priest arrived in one day. The text itself passed every check.';
       verdict = '<strong>Recommendation: Approve if it reads genuine.</strong>';
-    } else if ((r.body || '').trim().length > 500) {
+    } else if (signalCodes.length === 1 && signalCodes[0] === 'length') {
       why = `This review was held only because the text is long (${(r.body || '').trim().length} characters). Length alone is not a problem.`;
       verdict = '<strong>Recommendation: read it, then approve if it sounds like a genuine parishioner.</strong>';
     } else {
-      why = 'This review was held because its wording is borderline — critical or negative language that needs a human read before it goes public.';
+      why = `Screening found: ${signalText || 'borderline wording under older rules'}. It needs a human read before it goes public.`;
       verdict = '<strong>Recommendation: read it carefully, then decide.</strong> Approve only if it reads as honest opinion with no unverified claims; otherwise Reject.';
     }
     const dec = (mode, label, cls) => `<form action="/owner/review-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} review of ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
@@ -8355,7 +8372,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${meta}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
     <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${isAllegation ? dec('reject', 'Reject', 'owner-apply-btn') : dec('approve', 'Approve', 'owner-apply-btn')} ${isAllegation ? '' : dec('reject', 'Reject')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
+    <div class="owner-actions">${isBlocked ? dec('reject', 'Reject', 'owner-apply-btn') : dec('approve', 'Approve', 'owner-apply-btn')} ${isBlocked ? '' : dec('reject', 'Reject')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
     <details class="owner-more"><summary>More</summary>${dec('delete', 'Delete review entirely')}</details></div>
     </article>`;
   };

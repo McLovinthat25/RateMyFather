@@ -48,11 +48,15 @@ it exits with a clear message saying the parser output is not present yet.
 
 ## How screening works (server side, `lib/screening.js`)
 
-- Reviews containing phone numbers or email addresses (regex) are refused outright.
-- Text matching the documented allegation keyword list (misconduct, crimes,
-  improper behavior) is force-held with an abuse flag and never auto-approved.
-- Star-only and clearly clean, short written reviews may auto-approve; anything
-  borderline (long text or borderline wording) waits in the moderation queue.
+- Reviews containing contact details, links, advertising, or bad language
+  are refused outright.
+- Layered clause-level screening force-holds possible unverified allegations,
+  severe attacks, and threats with an abuse flag; they are never
+  auto-approved and re-screening blocks owner approval of the text.
+- Factual or sensitive wording with no clear person-directed claim, private
+  personal information, and long text wait in the moderation queue with every
+  signal shown. Ordinary opinion is not held for wording alone. Star-only and
+  clearly clean, short written reviews may auto-approve.
 - A repeat review of the same priest from the same source is refused outright.
   Source identity is a SHA-256 hash of IP plus user agent; only the hash is stored.
 - After 5 reviews in an hour from one source, further reviews are refused.
