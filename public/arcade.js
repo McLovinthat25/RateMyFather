@@ -583,7 +583,7 @@
     input.type = 'search';
     input.placeholder = 'Search parish name or city';
     input.setAttribute('aria-label', 'Search for your home parish');
-    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:10px 12px;border:2px solid #6e1a26;border-radius:8px;background:#fff;font-family:Georgia,serif;font-size:15px;';
+    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:10px 12px;border:2px solid #6e1a26;border-radius:8px;background:#fff;font-family:Georgia,serif;font-size:16px;';
     var results = el('div', 'parish-results');
     wrap.appendChild(input); wrap.appendChild(results);
     panel.appendChild(wrap);
@@ -686,7 +686,7 @@
       rows.forEach(function (r, i) {
         var mine = hpKey && [r.parish, r.city, r.state].map(function (s) { return String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim(); }).join('|') === hpKey;
         var row = el('p', 'board-row');
-        row.style.cssText = 'margin:0 0 6px;font-size:15px;' + (mine ? 'font-weight:700;' : '');
+        row.style.cssText = 'margin:0 0 6px;font-size:14px;' + (mine ? 'font-weight:700;' : '');
         row.innerHTML = '<strong>#' + (i + 1) + '</strong> ' + esc(r.parish) + ', ' + esc(r.city) + (r.state ? ', ' + esc(r.state) : '') +
           ' — <strong>' + Number(r.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + r.games_played + ' game' + (r.games_played === 1 ? '' : 's') + ' · best ' + Number(r.best_score).toLocaleString() + '</span>' +
           (mine ? ' <span class="small ax-your-parish">Your parish</span>' : '');
@@ -695,7 +695,7 @@
       if (data.yours && data.yours.rank > rows.length) {
         var y = data.yours;
         var yours = el('p', 'board-row');
-        yours.style.cssText = 'margin:10px 0 0;font-size:15px;font-weight:700;';
+        yours.style.cssText = 'margin:10px 0 0;font-size:14px;font-weight:700;';
         yours.innerHTML = '<strong>#' + y.rank + '</strong> ' + esc(y.parish) + ', ' + esc(y.city) + (y.state ? ', ' + esc(y.state) : '') +
           ' — <strong>' + Number(y.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + y.games_played + ' game' + (y.games_played === 1 ? '' : 's') + ' · best ' + Number(y.best_score).toLocaleString() + '</span> <span class="small ax-your-parish">Your parish</span>';
         list.appendChild(yours);
@@ -1771,7 +1771,7 @@
       if (kick) {
         // A touch smaller than the shared big button and kept to one
         // line, so the start card stays on one screen.
-        kick.style.fontSize = '15px';
+        kick.style.fontSize = '14px';
         kick.style.padding = '11px 12px';
         kick.style.maxWidth = '100%';
         kick.style.whiteSpace = 'nowrap';

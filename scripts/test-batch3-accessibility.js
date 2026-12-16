@@ -115,7 +115,7 @@ async function main() {
     grab(serverSrc, 'const ATTENDANCE_OPTIONS'),
     grab(serverSrc, 'const ANCHORS'),
     "const MASS_TIMING_NOTE = 'timing note';",
-    "const MASS_HOMILY_GUIDE_HTML = require('../lib/review-copy').MASS_HOMILY_GUIDE_HTML;",
+    "const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML } = require('../lib/review-copy');",
     "const abuseReportHtml = () => '<p>abuse guidance</p>';",
     "const statusLineHtml = () => '';",
     "const CONTACT_EMAIL = 'ratemyfather@gmail.com';",

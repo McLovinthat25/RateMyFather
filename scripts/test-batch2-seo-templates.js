@@ -163,6 +163,7 @@ async function main() {
     grab(serverSrc, 'const INTERNAL_SOURCE_MARKERS'),
     grab(serverSrc, 'function fmtVerifiedDate'),
     grab(serverSrc, 'function publicSourceLabel'),
+    grab(serverSrc, 'function assignmentCheckedDate'),
     grab(serverSrc, 'function factSourceLine'),
     grab(serverSrc, 'function plainFactClaim'),
     grab(serverSrc, 'function currentEvidenceLabel'),
@@ -177,13 +178,14 @@ async function main() {
   const fact = (over) => ({
     id: 1, fact_type: 'assignment_current', claim: 'Serves at St. Patrick, Erie, PA as of the directory review',
     source_name: 'Diocese of Erie clergy list', source_url: 'https://example.org/clergy',
-    source_date: '2026-11-01', evidence_class: 'diocesan_directory', status: 'current', ...over,
+    source_date: '2026-11-01', current_as_of: '2026-11-02', evidence_basis: 'current_listing', evidence_class: 'diocesan_directory', status: 'current', ...over,
   });
   const vcHtml = V({ verification_status: 'verified', _vc: true, verified_at: '2026-11-02' },
     [fact({}), fact({ id: 2, fact_type: 'identity', claim: 'Identity confirmed: the directory-review source refers to this priest' })]);
   check('verified-current plain sentence', vcHtml.fact.includes('checked against a current source'));
   check('same source deduped to once', ((vcHtml.badge + vcHtml.fact).match(/Diocese of Erie clergy list/g) || []).length === 1, vcHtml.badge + vcHtml.fact);
-  check('verified-on row present', vcHtml.fact.includes('Last verified'));
+  check('checked row present with exact day', vcHtml.fact.includes('<dt>Checked</dt>') && vcHtml.fact.includes('November 2, 2026'));
+  check('assignment source linked by name', vcHtml.fact.includes('<a href="https://example.org/clergy" rel="noopener">Diocese of Erie clergy list</a>'), vcHtml.fact);
   const lifeHtml = V({ verification_status: 'verified', vf_life_verified: true, vf_assignment_current: false },
     [fact({ fact_type: 'life_status', claim: "Life status recorded as 'active' by the directory review" })]);
   check('life-only plain copy, no internal shorthand',

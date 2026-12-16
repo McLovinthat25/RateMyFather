@@ -600,3 +600,32 @@ summary{min-height:44px;padding:10px 0;cursor:pointer}
    legal and owner forms cannot overflow the same way. */
 form input:not([type]),form input[type=text],form input[type=search],form input[type=url],form input[type=password],form input[type=date],form select,form textarea{max-width:100%}
 .rate-form input:not([type]):not([name=rmf_hp_field]){width:100%;max-width:480px;padding:12px 14px}
+
+/* R6-6/R6-8/R6-7/R6-9 (Dec 16, 2026 census). Score tiles are
+   content-sized so OUT OF 5 never wraps or spills at the 14px floor.
+   Phone cards wrap name, assignment and badge in full: no clamp and
+   no ellipsis, because a two-line clamp is still cut-off text; the
+   save button keeps its space on the name row only, so the assignment
+   gets the whole column back. Outlier clustered assignments make
+   taller cards until the data repair, which is reported, not hidden. */
+.score-box:not(.unrated),.score-box-lg:not(.unrated){width:max-content;min-width:64px;height:auto;padding:8px 10px;box-sizing:border-box}
+.score-box .lbl,.score-box-lg .lbl{white-space:nowrap;line-height:1.2}
+.arcade-tools .chip{font-size:16px}
+.ax-p15-mb4,.ax-p15-mb16{font-size:14px}
+.ax-name-input{font-size:16px}
+@media (max-width:639px){
+ .priest-card .priest-link{padding-right:0}
+ .priest-card .priest-main>*{max-width:100%}
+ .priest-card .priest-name,.priest-card .assign,.priest-card .badge{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+ .priest-card .priest-name{padding-right:48px;box-sizing:border-box}
+ .priest-card .score-box,.profile-head .score-box-lg{width:max-content;height:auto}
+ .tap-link{display:inline-flex;align-items:center;min-height:44px}
+ /* R6-7: intro above the stars, leave-out above the written box,
+    and the census spacing trim. Typical name measured 503.8px to
+    the first star row at 390; a two-line long name can still pass
+    520, which is the named caveat, not a reason to cut guidance. */
+ h1:has(+ .rate-section){margin-bottom:4px}
+ .rate-section .section-head p{margin:6px 0}
+ .rate-card{padding-top:10px}
+ .rate-form .star-field:first-of-type{margin-top:0;padding-top:8px}
+}

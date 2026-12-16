@@ -14,7 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
-const { MASS_HOMILY_GUIDE_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
+const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
 const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
@@ -27,7 +27,8 @@ const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
 const { findSuppressedMatch, suppressionAssessment } = require('./lib/suppression');
 const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
-const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
+const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, roleTitleAssignment, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
+const { lookupLocationRedirect } = require('./lib/location-redirects');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -1108,89 +1109,102 @@ const INTERNAL_SOURCE_MARKERS = [
   'directory name:', 'urls:', 'database', 'status-only finding',
   'visually confirmed', 'rendered page',
 ];
-// A stored source name is safe to show publicly only when it is a
-// short, single-line publication name with none of the internal
-// markers. Returns the display name, or null (caller falls back to
-// the evidence-class label).
+// R6-4 renderer containment (Dec 16, 2026 census). Of 13,928
+// verified-current profiles, 6,618 badges carried a crawler word,
+// ellipsis, empty or doubled brackets, or an internal path, because
+// raw working notes were truncated into public labels, and the
+// de-duplication then deleted the only linked assignment source on
+// all but 471. A stored source name is now shown only when the whole
+// stored string is already a short, clean publication name: no
+// stripping a URL out of a note, no truncation, no quotes, brackets,
+// semicolon lists, paths, crawler words, internal markers, or
+// headline-shaped text, and a real source or organisation term is
+// required. Everything else falls back to the stored URL's hostname
+// as the link text. Raw notes, quotes, match basis and flags stay
+// admin-only. This fixes malformed public text; it does not invent
+// the exact checked days or source addresses the census found
+// missing, and incomplete cohorts say so plainly.
 function publicSourceLabel(fact) {
   if (!fact || !fact.source_name) return null;
-  let t = String(fact.source_name).replace(/https?:\/\/\S+/g, ' ').split('\n')[0].replace(/\s+/g, ' ').trim();
-  t = t.replace(/^\d+\)\s*/, '').replace(/(\u2014|\u2013|-)\s*(\u2014|\u2013|-)\s*/g, '\u2014 ').replace(/[\s:;,\u2014\u2013-]+$/, '').trim();
-  if (!t) return null;
-  if (t.length > 140) {
-    const cut = t.slice(0, 140);
-    const sp = cut.lastIndexOf(' ');
-    t = (sp > 60 ? cut.slice(0, sp) : cut) + '\u2026';
-  }
+  const raw = String(fact.source_name);
+  if (/[\n\r\t]/.test(raw) || /https?:|www\.|[/\\|<>]|\.(?:html?|pdf|json|md|txt|csv|php|aspx)\b/i.test(raw)) return null;
+  let t = raw.replace(/\s+/g, ' ').trim().replace(/[\s:;,—–-]+$/, '').trim();
+  if (!t || t.length > 80 || t.split(' ').length > 12) return null;
+  if (/["“”‘`…()\[\]{};]|\.\.\./.test(t) || /(^|\s)'|'(\s|$)/.test(t)) return null;
+  if (/\b(fetched|crawled|accessed|retrieved|consulted|raw html|saved as|extraction|extracted|coverage|methodology|sweep|database|flag|csv|under the heading|homepage)\b/i.test(t)) return null;
   if (INTERNAL_SOURCE_MARKERS.some((m) => t.toLowerCase().includes(m))) return null;
+  // A publication name names a source or an organisation; an article
+  // headline ("Embarking on a journey that is full of hope...") does not.
+  if (!/\b(directory|directories|clergy|priests?|parish|parishes|church|cathedral|basilica|diocese|archdiocese|eparchy|ordinariate|bulletin|appointments?|assignments?|staff|roster|finder|leadership|province|seminary|school|university|college|hospital|chaplaincy|ministry|official|catholic|saint|st\.|our lady|holy|sacred|christ|report|list|profile|faculty|announcements?|jubilarian|obituary|necrology|newsroom|herald|messenger|register|courier|pilot|monitor|tablet|angelus|usccb|abbey|monastery|jesuit|dominican|franciscan|benedictine|society|congregation|missionaries|friars|oblates|vocations?)\b/i.test(t)) return null;
+  // Headline verbs in a longer string are an article title, even where
+  // it also carries a church word; the hostname is the honest label.
+  if (t.split(' ').length >= 6 && /\b(celebrates?|embarking|welcomes?|begins?|marks?|honou?rs?|shares?|reflects?|brings?|takes?|joins?|gathers?|opens?|closes?|full of|journey|new chapter|stories)\b/i.test(t)) return null;
   if (t === t.toUpperCase() && /[A-Z]/.test(t)) { const small = new Set(['of','the','and','in','on','at','de','la','for']); t = t.toLowerCase().split(' ').map((w, i) => (i > 0 && small.has(w.replace(/[^a-z]/g, ''))) ? w : w.replace(/[a-z]/, (c) => c.toUpperCase())).join(' '); }
   return t;
 }
-// One public source line for a fact: the gated publication name (or
-// the evidence-class label), the source date when recorded, and a
-// link to the source URL when one was stored.
-function factSourceLine(fact) {
-  const label = publicSourceLabel(fact) || EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Directory-review source';
-  const date = String(fact.evidence_basis || '').startsWith('current_listing') ? '' : (fact.source_date ? fmtVerifiedDate(fact.source_date) : '');
-  let link = '';
-  if (fact.source_url) {
-    const safe = safeHttpUrl(fact.source_url);
-    if (safe) link = ` <a href="${esc(safe)}">${esc(new URL(safe).hostname)} ↗</a>`;
-  }
-  return `${esc(label)}${date ? ` · ${esc(date)}` : ''}${link}`;
+// The exact day a source was checked, only where the structured
+// record proves it (R6-4 census rule): an exact current-listing
+// observation, a same-URL published staging accessed date equal to
+// the fact's verified date, or an exact dated fact whose verified
+// date is not the December 3 backfill stamp. Window and year labels
+// are never promoted, and a source or publish date is never relabelled.
+function assignmentCheckedDate(fact) {
+  if (!fact) return '';
+  if (fact.evidence_basis === 'current_listing' && !fact.current_as_of_label) return fmtVerifiedDate(fact.current_as_of);
+  if (fact.staging_accessed_date) return fmtVerifiedDate(fact.staging_accessed_date);
+  if (fact.evidence_basis === 'dated' && !fact.current_as_of_label && !fact.backfill_contaminated
+      && fact.process !== 'owner-staging-review-2026-12') return fmtVerifiedDate(fact.verified_at);
+  return '';
 }
-// Plain public wording for one verification fact (P1-8, Batch 2).
-// Stored claims are templated, but some read as internal shorthand
-// ("Life status recorded as 'active'...", "Affiliated with / listed
-// under...") and some end in a dash that doubled against the source
-// line. Life, identity, and affiliation facts get one plain sentence
-// here; assignment facts keep their place wording, cleaned of any
-// trailing or doubled dash. Source gating is untouched: sources are
-// still built only by factSourceLine/publicSourceLabel above.
+// One public source line: the clean publication name, or the stored
+// hostname, linked to the exact safe stored URL. A date is printed
+// only for dated evidence, labelled dated; a current listing's
+// legacy source_date has no reliable meaning and is not shown.
+function factSourceLine(fact) {
+  const safe = safeHttpUrl(fact && fact.source_url);
+  const label = publicSourceLabel(fact) || (safe ? new URL(safe).hostname : (EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Directory-review source'));
+  const date = (fact.evidence_basis === 'dated' && fact.source_date) ? fmtVerifiedDate(fact.source_date) : '';
+  const name = safe ? `<a href="${esc(safe)}" rel="noopener">${esc(label)}</a>` : esc(label);
+  return `${name}${date ? `, dated ${esc(date)}` : ''}`;
+}
+// Verification details are templated, never stored prose: some claims
+// embed the raw source name, so no claim text reaches a public page.
 function plainFactClaim(fact) {
   if (!fact) return '';
   if (fact.fact_type === 'life_status') return 'His life status was checked against a current source.';
   if (fact.fact_type === 'identity') return 'His identity was checked against a current source.';
   if (fact.fact_type === 'affiliation') return 'His affiliation was checked against a current source.';
-  return String(fact.claim || '')
-    .replace(/\s+/g, ' ')
-    .replace(/(\u2014|\u2013|-)\s*(\u2014|\u2013|-)\s*/g, '\u2014 ')
-    .replace(/[\s\u2014\u2013,;:.-]+$/, '')
-    .trim();
+  if (fact.fact_type === 'assignment_historical') return 'Listed in the 2017 Official Catholic Directory.';
+  if (fact.fact_type === 'assignment_current') return 'The assignment source names him at this assignment.';
+  return '';
 }
 function verificationHtml(p, facts) {
   const vs = p.verification_status || '';
   const list = (Array.isArray(facts) ? facts : []).filter((f) => f && f.status === 'current');
-  // Details order: the current assignment first, then life status,
-  // then identity, then the rest.
   const priority = { assignment_current: 0, life_status: 1, identity: 2, affiliation: 3, assignment_historical: 4 };
   const ordered = [...list].sort((a, b) => (priority[a.fact_type] ?? 5) - (priority[b.fact_type] ?? 5) || (Number(a.id) || 0) - (Number(b.id) || 0));
-  // One deduped source list (P1-8): the same label, date, and URL
-  // appears once however many facts cite it. The details block lists
-  // what was checked without repeating the source on every line.
-  const seenSources = new Set();
-  const sourceLines = [];
-  for (const f of ordered) {
-    const line = factSourceLine(f);
-    const key = line.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
-      + '|' + String(f.source_url || '');
-    if (seenSources.has(key)) continue;
-    seenSources.add(key);
-    sourceLines.push(line);
-  }
-  // P1-8: the verified badge already names its source, so the
-  // Sources row does not print the same citation a second time.
-  const _af = ordered.find((f) => f.fact_type === 'assignment_current');
-  const _vs = (vs === 'verified' && isVerifiedCurrent(p) && _af) ? (publicSourceLabel(_af) || '') : '';
-  const shownSources = _vs ? sourceLines.filter((l) => !l.includes(esc(_vs))) : sourceLines;
-  const sourcesRow = shownSources.length
-    ? `<div><dt>${shownSources.length === 1 ? 'Source' : 'Sources'}</dt><dd>${shownSources.join('<br>')}</dd></div>`
-    : '';
   const assignFact = ordered.find((f) => f.fact_type === 'assignment_current');
-  const vdate = (vs === 'verified') ? (currentEvidenceLabel(p) || fmtVerifiedDate(p.verified_at)) : '';
-  const vtext = currentEvidenceText(p);
-  const vsource = assignFact ? (publicSourceLabel(assignFact) || EVIDENCE_CLASS_LABELS[assignFact.evidence_class] || '') : '';
-  const dateRow = vdate ? `<div><dt>Last verified</dt><dd>${esc(vdate)}</dd></div>` : '';
+  const checked = assignmentCheckedDate(assignFact);
+  const vtext = checked ? `checked ${checked}` : currentEvidenceText(p);
+  const vc = vs === 'verified' && isVerifiedCurrent(p);
+  // The assignment source stands alone and linked. The 2017 listing
+  // and any owner-approved change are history, never the source for
+  // a current claim, and older identity or affiliation notes are not
+  // reprinted at all.
+  let sourcesRow = '';
+  if (assignFact) {
+    const missing = [];
+    if (vc && !checked) missing.push('the exact checked day was not recorded');
+    if (!safeHttpUrl(assignFact.source_url)) missing.push('the source address needs rechecking');
+    sourcesRow = `<div><dt>Assignment source</dt><dd>${factSourceLine(assignFact)}${missing.length ? `<span class="small"> (${missing.join('; ')})</span>` : ''}</dd></div>`;
+  }
+  const history = [];
+  if (ordered.some((f) => f.fact_type === 'assignment_historical' || f.evidence_class === 'directory_2017')) history.push('2017 Official Catholic Directory listing');
+  if (ordered.some((f) => f.evidence_class === 'owner_approved')) history.push('owner-approved listing change');
+  if (history.length) sourcesRow += `<div><dt>Listing history</dt><dd>${esc(history.join('; '))}</dd></div>`;
+  const dateRow = (checked && vs === 'verified')
+    ? `<div><dt>Checked</dt><dd>${esc(checked)}</dd></div>`
+    : (vtext && vs === 'verified' ? `<div><dt>Evidence</dt><dd>${esc(vtext[0].toUpperCase() + vtext.slice(1))}</dd></div>` : '');
   const detailParts = ordered.filter((f) => f.fact_type !== 'life_status')
     .map((f) => ({ label: FACT_TYPE_LABELS[f.fact_type] || 'Verification', claim: plainFactClaim(f) }))
     .filter((d) => d.claim)
@@ -1198,12 +1212,10 @@ function verificationHtml(p, facts) {
   const details = detailParts.length
     ? `<details class="verif-details"><summary>Verification details</summary>${detailParts.join('')}</details>`
     : '';
-  // One plain status sentence per state; empty rows are omitted
-  // rather than rendered with a label and nothing after it.
   const statusRow = (ddText, withSources = true) => `<div><dt>Listing status</dt><dd>${ddText}${withSources ? details : ''}</dd></div>${withSources ? sourcesRow : ''}${dateRow}`;
-  if (vs === 'verified' && isVerifiedCurrent(p)) {
+  if (vc) {
     return {
-      badge: `<span class="badge badge-verified">Verified current assignment${vtext ? `, ${esc(vtext)}` : ''}</span>${vsource ? ` <span class="small last-verified">(${esc(vsource)})</span>` : ''}`,
+      badge: `<span class="badge badge-verified">Verified current assignment${vtext ? `, ${esc(vtext)}` : ''}</span>`,
       fact: statusRow('The current assignment shown has been checked against a current source.'),
     };
   }
@@ -1213,12 +1225,6 @@ function verificationHtml(p, facts) {
     return { badge: staleAssignmentBadge(p), fact: statusRow('The assignment shown was checked, but the evidence does not confirm it as a current assignment.') };
   }
   if (vs === 'verified') {
-    // Where the facts model confirms life but not the assignment
-    // (life-only evidence, or a non-workplace listing), say exactly
-    // that in plain words. Active records only (Dec 13, 2026): a
-    // bishop or retired priest checked against a current source
-    // holds no current parish assignment by design, and his listing
-    // is not "from 2017".
     if (p.vf_life_verified && !p.vf_assignment_current && (!p.life_status || p.life_status === 'active')) {
       return { badge: '', fact: statusRow('We checked that this priest is living, but we could not confirm his current assignment. The assignment shown is from 2017.') };
     }
@@ -1329,7 +1335,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
-      ${isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : (!p.user_added ? (staleAssignmentBadge(p) || '<span class="badge badge-historical">Unverified 2017 listing</span>') : '')}
+      ${isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified</span>' : (!p.user_added ? (staleAssignmentBadge(p) || '<span class="badge badge-historical">Unverified 2017 listing</span>') : '')}
       ${avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -2730,7 +2736,7 @@ function massTimesHtml(p, opts) {
     <h3>${esc(heading)}</h3>
     <p class="small">Mass times are listed on MassTimes.org, a separate site. This link takes you there for ${esc(where)}. RateMyFather does not copy or store their times.</p>
     <p><a class="btn btn--ghost" href="${massTimesUrl(p)}" target="_blank" rel="noopener">Find Mass times on MassTimes.org <span aria-hidden="true">&#8599;</span></a></p>${finder}
-    <p class="small">Prefer an app? <a href="https://play.google.com/store/apps/details?id=com.itsharedservices.hdsmyc.app&amp;hl=en" target="_blank" rel="noopener">Catholic Mass Times on Google Play</a> &middot; <a href="https://apps.apple.com/us/app/catholic-mass-times/id789923520" target="_blank" rel="noopener">Catholic Mass Times on the App Store</a> (both leave this site).</p>
+    <p class="small">Prefer an app? <a class="tap-link" href="https://play.google.com/store/apps/details?id=com.itsharedservices.hdsmyc.app&amp;hl=en" target="_blank" rel="noopener">Catholic Mass Times on Google Play</a> &middot; <a class="tap-link" href="https://apps.apple.com/us/app/catholic-mass-times/id789923520" target="_blank" rel="noopener">Catholic Mass Times on the App Store</a> (both leave this site).</p>
   </section>`;
 }
 
@@ -3421,7 +3427,7 @@ app.get('/games', async (req, res) => {
   <div class="section-head">
   <h2>Find your own priest</h2>
   <p class="lede">The games are the warm-up act; the directory is the point. Every priest in it can be rated by the people in his pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
-  <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a href="/how">How ratings work</a></p>
+  <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a class="tap-link" href="/how">How ratings work</a></p>
   </div>
   </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: twelve games for the Twelve Apostles, with a leaderboard for every game.' }));
 });
@@ -4589,7 +4595,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
   return `  <section class="rate-section">
     <div class="section-head">
       <p class="lede">Your review is anonymous: no name, no email, no account.</p>
-      ${MASS_HOMILY_GUIDE_HTML}
+      ${MASS_HOMILY_INTRO_HTML}
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? ' ratings-complete' : ''}">${formGuardFields()}
       ${formErrorsHtml(errors)}
@@ -4610,6 +4616,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p><label for="f-attendance_duration">How long have you attended this parish or known this priest? (optional)</label> <select id="f-attendance_duration" name="attendance_duration"${fieldAria(errors, 'attendance_duration')}>
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}"${val('attendance_duration') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'attendance_duration')}</p>
       <p><label for="f-mass_context">Mass context (optional):</label> <input id="f-mass_context" name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass" value="${esc(val('mass_context'))}"></p>
+      ${MASS_HOMILY_LEAVE_OUT_HTML}
       <div class="small"><p>Written review rules:</p><ul>
         <li>Keep it to your own experience and opinion.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
@@ -4711,7 +4718,7 @@ app.get('/priest/:id', async (req, res) => {
     // status_note columns never reach a public page. On failure the
     // block is simply omitted; the raw columns are never the fallback.
     (async () => {
-      try { return (await pool.query(`SELECT id, fact_type, claim, source_name, source_url, source_date, current_as_of, evidence_basis, current_as_of_label, evidence_class, status FROM verification_facts WHERE priest_id=$1 AND status='current' ORDER BY id`, [p.id])).rows; }
+      try { return (await pool.query(`SELECT f.id, f.fact_type, f.source_name, f.source_url, f.source_date, f.current_as_of, f.evidence_basis, f.current_as_of_label, f.evidence_class, f.status, f.verified_at, f.process, (COALESCE(f.what_it_proves,'') LIKE '%backfill date%') AS backfill_contaminated, (SELECT s.accessed_date FROM verification_staging s WHERE s.record_id=f.priest_id AND s.published AND s.source_url=f.source_url AND s.accessed_date=f.verified_at ORDER BY s.id DESC LIMIT 1) AS staging_accessed_date FROM verification_facts f WHERE f.priest_id=$1 AND f.status='current' ORDER BY f.id`, [p.id])).rows; }
       catch (e) { console.error('verification facts failed', e.message); return null; }
     })(),
   ]);
@@ -4813,7 +4820,7 @@ app.get('/priest/:id', async (req, res) => {
   let relatedHtml = '';
   if (rel) {
     let parishLinkHtml = '';
-    if (parishInfo) parishLinkHtml = `<p class="small"><a href="${parishLandingPath(p.state, p.city, parishKey)}">See every priest listed at ${esc(cleanLocationName(parishKey))}</a> &middot; ${parishInfo.n} listed, ${parishInfo.rated} rated.</p>`;
+    if (parishInfo) parishLinkHtml = `<p class="small"><a class="tap-link" href="${parishLandingPath(p.state, p.city, parishKey)}">See every priest listed at ${esc(cleanLocationName(parishKey))}</a> &middot; ${parishInfo.n} listed, ${parishInfo.rated} rated.</p>`;
     if (rel.length) {
       // The heading may claim "at this parish" only when the parish
       // tier actually contributed someone; a block of city or diocese
@@ -5180,6 +5187,9 @@ app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   const stateRaw = strField(req.body.state).toUpperCase();
   if (stateRaw && !/^[A-Z]{2}$/.test(stateRaw)) return fail([{ field: 'state', message: 'State must be a two-letter code, or leave it blank.' }]);
   const state = stateRaw || null;
+  if (roleTitleAssignment(parish)) {
+    return fail([{ field: 'parish', message: 'Please enter the parish or place itself, not his role title.' }]);
+  }
   if (ownerActions.priestFieldProblem({ name, parish, city })) {
     return fail([{ field: 'name', message: 'Please enter only the priest and listing names, with no claims, contact details, or links.' }]);
   }
@@ -5519,6 +5529,13 @@ function cleanLocationName(name) {
 }
 function locationKind(name) {
   const n = cleanLocationName(name);
+  // R6-2: the typed classifier in lib/verification-facts.js decides
+  // first, so a tribunal, abbey, priory or foundation can never be a
+  // parish page here while typed non-parish there. The legacy rules
+  // below only refine names the typed classifier leaves as parish.
+  if (assignmentKind({ parish: n }) === 'section') return 'section';
+  const typed = locationTypeOf(n);
+  if (typed && typed !== 'parish') return typed === 'religious_house' || typed === 'monastery' || typed === 'abbey' ? 'residence' : typed;
   if (/\b(archdiocese|diocese) of\b|\bchancery\b|\bpastoral center\b|\bseminary\b|\bjesuit community\b|\bheadquarters\b/i.test(n)) return 'office';
   // Round 3 A3: non-parishes filed as parishes move to /location/.
   // Genuine parishes that merely contain a term stay: a church/parish/
@@ -5690,7 +5707,7 @@ function parishIdentityHtml(ent) {
     parts.push(esc(addr));
   }
   if (ent.website_url) {
-    parts.push(`<a href="${esc(safeHttpUrl(ent.website_url) || '#')}" target="_blank" rel="noopener">Parish website <span aria-hidden="true">&#8599;</span></a>`);
+    parts.push(`<a class="tap-link" href="${esc(safeHttpUrl(ent.website_url) || '#')}" target="_blank" rel="noopener">Parish website <span aria-hidden="true">&#8599;</span></a>`);
   }
   if (!parts.length) return '';
   return `<p class="small parish-identity">${parts.join(' &middot; ')}</p>`;
@@ -5809,9 +5826,9 @@ function scheduleBlockHtml(sched, ent) {
     <h3>Mass times at ${esc(ent.name)}</h3>
     <dl class="sched-list">${rows.map(([label, rs]) => `<div class="sched-row"><dt>${esc(label)}</dt><dd>${timesList(rs)}</dd></div>`).join('')}</dl>
     ${version.notes ? `<p class="small">${esc(version.notes)}</p>` : ''}
-    <p class="small">${badge} &middot; <a href="${esc(safeHttpUrl(version.source_url) || '#')}" target="_blank" rel="noopener">Source <span aria-hidden="true">&#8599;</span></a></p>
+    <p class="small">${badge} &middot; <a class="tap-link" href="${esc(safeHttpUrl(version.source_url) || '#')}" target="_blank" rel="noopener">Source <span aria-hidden="true">&#8599;</span></a></p>
     ${staleNote}
-    <p class="small">Wrong time? <a href="/schedule-report/${ent.id}">Report a wrong time</a> and it will be re-checked against the parish.</p>
+    <p class="small">Wrong time? <a class="tap-link" href="/schedule-report/${ent.id}">Report a wrong time</a> and it will be re-checked against the parish.</p>
   </section>`;
 }
 const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.vf_current_as_of, DATE '1900-01-01'), COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
@@ -6264,7 +6281,16 @@ async function locationPage(req, res) {
         .sort((a, b) => String(a.city).localeCompare(String(b.city)) || String(a.name).localeCompare(String(b.name)))[0];
       if (eMatch) { ent = eMatch; city = eMatch.city; parish = eMatch.name; }
     } catch (e) { console.error('parish entity route resolution failed', e.message); }
-    if (!parish) return notFound();
+    if (!parish) {
+      // R6: a renamed or merged-away group keeps its old URL working
+      // through the persistent redirect map. A group that still
+      // exists was served above, so a stale row can never shadow it,
+      // and sitemaps are derived from current groups only.
+      const moved = await lookupLocationRedirect((t, q) => pool.query(t, q), req.path);
+      if (moved && moved.status === 301) return res.redirect(301, moved.to);
+      if (moved && moved.status === 410) return res.status(410).send(page('Gone', '<h1>Gone</h1><p>That listing is no longer available.</p>', '', { noindex: true }));
+      return notFound();
+    }
   }
   const kind = groupType ? (groupType === 'parish' ? 'parish' : 'location') : locationKind(parish);
   // P1-5: a directory section heading was never a place; its old
@@ -6357,7 +6383,7 @@ async function locationPage(req, res) {
       .filter((r) => locationKind(r.parish) !== 'section').slice(0, 12);
     const dioCode = (ent && ent.diocese_code) || (priests.find((q) => q.diocese_code && (DIOCESE_NAMES[q.diocese_code] || EPARCHY_NAMES[q.diocese_code])) || {}).diocese_code;
     const dioLine = dioCode && (DIOCESE_NAMES[dioCode] || EPARCHY_NAMES[dioCode])
-      ? `<p class="small">Diocese: <a href="${dioceseLandingPath(dioCode)}">${esc(dioceseOfficialName(dioCode))}</a></p>` : '';
+      ? `<p class="small">Diocese: <a class="tap-link" href="${dioceseLandingPath(dioCode)}">${esc(dioceseOfficialName(dioCode))}</a></p>` : '';
     if (others.length || dioLine) nearbyHtml = `<section class="home-section"><div class="section-head"><h2>More in ${esc(city)}</h2></div>${dioLine}${others.length ? `<ul class="landing-list">${others.map((r) => `<li><a href="${locationLandingPath(state, city, r.parish)}">${esc(cleanLocationName(r.parish))}</a> (${r.n})</li>`).join('')}</ul>` : ''}</section>`;
   } catch (e) { console.error('same-city locations failed', e.message); }
   const topHtml = (top.length && priests.length >= 3) ? `<section class="home-section"><div class="section-head"><h2>Highest rated at ${esc(displayParish)}</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';

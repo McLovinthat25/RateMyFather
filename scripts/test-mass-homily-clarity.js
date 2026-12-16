@@ -38,7 +38,10 @@ for (const phrase of ['Mass and homily guide','pace of Mass','homily','likable',
 for (const phrase of ['Serious concern?','cannot investigate or forward complaints','immediate danger','emergency services','local law enforcement or child protection first','victim assistance coordinator','safe environment office','official channels of the parish or diocese','https://www.usccb.org/topics/catholic-safeguards/resources']) ok(copy.SERIOUS_CONCERN_HTML.includes(phrase), phrase);
 ok(!/<form|<input|<textarea|mailto:|\?priest|\?name/.test(copy.SERIOUS_CONCERN_HTML), 'signposting only, no intake or prefill');
 const server = fs.readFileSync(__dirname + '/../server.js', 'utf8');
-ok((server.match(/MASS_HOMILY_GUIDE_HTML/g) || []).length >= 3, 'guide in form and How');
+ok(copy.MASS_HOMILY_GUIDE_HTML === copy.MASS_HOMILY_INTRO_HTML + '\n' + copy.MASS_HOMILY_LEAVE_OUT_HTML, 'combined guide unchanged by R6-7 split');
+ok(server.includes('${MASS_HOMILY_INTRO_HTML}') && server.includes('${MASS_HOMILY_LEAVE_OUT_HTML}') && server.includes('${MASS_HOMILY_GUIDE_HTML}'), 'intro and leave-out in form, combined guide on How');
+ok(server.indexOf('${MASS_HOMILY_LEAVE_OUT_HTML}') < server.indexOf('id="f-body"') && server.indexOf('${MASS_HOMILY_LEAVE_OUT_HTML}') > server.indexOf('add-more'), 'leave-out above written box');
+ok(server.indexOf('abuseReportHtml(false)', server.indexOf('id="f-body"')) > server.indexOf('id="f-body"'), 'serious concern after add-more, before submit');
 ok(server.includes("page('Your review is being reviewed'"), 'held title');
 ok(!/grievance.*<form|action="\/grievance/.test(server), 'no grievance form');
 console.log(`mass-homily clarity: ${n} checks passed`);
