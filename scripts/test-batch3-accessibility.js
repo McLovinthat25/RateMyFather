@@ -108,13 +108,14 @@ async function main() {
   check('owner buttons carry context', serverSrc.includes('Approve and publish') && serverSrc.includes('Apply requested change as owner approved'));
 
   // ---- unit: review form + feed-in forms ----
-  const ctx = vm.createContext({ console, formGuardFields: () => 'GUARD' });
+  const ctx = vm.createContext({ console, require, formGuardFields: () => 'GUARD' });
   vm.runInContext([
     grab(serverSrc, 'function esc'),
     grab(serverSrc, 'const REVIEW_CTA_LABEL'),
     grab(serverSrc, 'const ATTENDANCE_OPTIONS'),
     grab(serverSrc, 'const ANCHORS'),
     "const MASS_TIMING_NOTE = 'timing note';",
+    "const MASS_HOMILY_GUIDE_HTML = require('../lib/review-copy').MASS_HOMILY_GUIDE_HTML;",
     "const abuseReportHtml = () => '<p>abuse guidance</p>';",
     "const statusLineHtml = () => '';",
     "const CONTACT_EMAIL = 'ratemyfather@gmail.com';",

@@ -14,6 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
+const { MASS_HOMILY_GUIDE_HTML, SERIOUS_CONCERN_HTML, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
 const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
@@ -4553,6 +4554,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
   return `  <section class="rate-section">
     <div class="section-head">
       <p class="lede">Your review is anonymous: no name, no email, no account.</p>
+      ${MASS_HOMILY_GUIDE_HTML}
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? ' ratings-complete' : ''}">${formGuardFields()}
       ${formErrorsHtml(errors)}
@@ -4576,7 +4578,6 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <div class="small"><p>Written review rules:</p><ul>
         <li>Keep it to your own experience and opinion.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
-        <li>Do not make unverified factual allegations about any person.</li>
       </ul><p>Reviews that break these rules may be refused, held for moderation, or removed. See the <a href="/moderation">Content &amp; Moderation Policy</a>.</p></div>
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
       </details>
@@ -4982,11 +4983,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const screen = screenReview(body, massContext); // every published field, one decision
   if (screen.outcome === 'refuse') {
     await audit('review_refused', 'priest', pid, screen.reason);
-    const msg = screen.reason === 'profanity'
-      ? 'Reviews with bad language are not accepted. Please reword your review without the bad language. Nothing was published and nothing is held.'
-      : screen.reason === 'spam_link'
-        ? 'Reviews containing links or advertising are not accepted. Please reword your review without them. Nothing was published and nothing is held.'
-        : 'Reviews containing private contact details such as phone numbers or email addresses are not accepted. Nothing was published and nothing is held.';
+    const msg = refusedReviewMessage(screen.reason);
     return fail(400, [{ field: 'body', message: msg }], 'Review refused');
   }
   // Duplicate check: same priest, same source token (any non-rejected review).
@@ -5052,9 +5049,9 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating of ${fatherName} on RateMyFather.`, title: displayName(prow) })}${parishPriestCount >= 2 ? ` <a class="btn--review" href="${parishHref}#listed-priests">Rate another priest here</a>` : ''}</p>
   </section>`;
   if (status === 'approved') {
-    res.send(page('Review published', `<h1>Thank you — your review is live</h1><p>Your review passed screening and is now public. It can still be removed later if it is reported and found to break the rules.</p><p>What happens next: your ratings now count toward his averages, shown with the review count. Nothing else is needed from you.</p>${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
+    res.send(page('Review published', `${reviewConfirmationHtml(status)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Review held for moderation', `<h1>Thank you</h1><p>Your review is held for moderation and is <strong>not public</strong>. A held review counts toward nothing: no averages, no counts, no listings. Nothing is live until it passes screening.</p><p>What happens next: the review stays held until the owner reviews it. If it passes, it appears on his profile and counts toward his averages. If it breaks the rules, it is not published.</p>${abuseReportHtml(false)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Your review is being reviewed', `${reviewConfirmationHtml(status)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 
@@ -6606,6 +6603,7 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
     <div class="how-cat-card card--ruled"><h2>Homily</h2><p><strong>Homily performance:</strong> 1 is poor, 5 is excellent.</p></div>
     <div class="how-cat-card card--ruled"><h2>Likability</h2><p><strong>Likability:</strong> 1 is not likable, 5 is very likable.</p></div>
   </div>
+  <section class="how-section"><h2>A Mass and homily guide</h2>${MASS_HOMILY_GUIDE_HTML}${SERIOUS_CONCERN_HTML}</section>
   <section class="how-section"><h2>What the stars mean</h2>
   <p>Each star has a plain description, the same one shown in the review form, so a reviewer picks from a real basis instead of guessing.</p>
   <h3>Pace of Mass</h3>
@@ -6628,6 +6626,7 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <ul class="how-list">
     <li>Star-only and clearly clean reviews may auto-approve.</li>
     <li>Borderline reviews wait in the moderation queue.</li>
+    <li>If a written review is held for any reason, the person who sent it is told plainly that it is being reviewed and is not live yet. A held review counts toward nothing, and publication is never promised.</li>
     <li>Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Sensitive or factual wording that is not a clear claim waits for a human read.</li>
     <li>Reviews containing phone numbers, email addresses, links, or advertising are refused outright.</li>
     <li>Reviews containing bad language are refused outright.</li>
