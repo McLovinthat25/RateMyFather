@@ -155,6 +155,9 @@ function makeQuery(db) {
       if (table(m[1]) instanceof Map) table(m[1]).set(row.id, row); else table(m[1]).push(row);
       return { rows: [{ id: row.id }] };
     }
+    if (has("life_status IN ('removed','opted_out')")) {
+      return { rows: [...db.priests.values()].filter((r) => ['removed', 'opted_out'].includes(r.life_status)).map((r) => ({ ...r })) };
+    }
     throw new Error(`unrecognised SQL in fake: ${t.slice(0, 140)}`);
   };
 }

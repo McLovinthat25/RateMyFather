@@ -217,6 +217,9 @@ function makeQuery(db) {
       db.priests.delete(params[0]);
       return { rows: [] };
     }
+    if (has("life_status IN ('removed','opted_out')")) {
+      return { rows: [...db.priests.values()].filter((r) => ['removed', 'opted_out'].includes(r.life_status)).map((r) => ({ ...r })) };
+    }
     throw new Error(`fake query cannot handle: ${text.slice(0, 120)}`);
   };
   return q;

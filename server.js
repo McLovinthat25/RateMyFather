@@ -24,6 +24,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
+const { findSuppressedMatch } = require('./lib/suppression');
 const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
 const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
@@ -5097,7 +5098,7 @@ function correctionFormHtml(priestId, values = {}, errors = []) {
     <input type="hidden" name="priest_id" value="${esc(priestId == null ? '' : String(priestId))}">
     <p><label for="f-type">Type:</label> <select id="f-type" name="type" required${fieldAria(errors, 'type')}><option value="correction"${type === 'correction' ? ' selected' : ''}>Correction</option><option value="reply"${type === 'reply' ? ' selected' : ''}>Right of reply</option><option value="removal"${type === 'removal' ? ' selected' : ''}>Removal request</option></select>${fieldErrorHtml(errors, 'type')}</p>
     <p><label for="f-details">Details (required):</label><br><textarea id="f-details" name="details" rows="5" maxlength="3000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
-    <p><label for="f-contact">Contact (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
+    <p><label for="f-contact">Email for confirmation (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
     <button type="submit">Submit</button></form>`;
 }
 function scheduleReportFormHtml(ent, values = {}, errors = []) {
@@ -5122,7 +5123,7 @@ function legalFormHtml(values = {}, errors = []) {
   <form action="/legal" method="post">${formGuardFields()}
     ${formErrorsHtml(errors)}
     <p><label for="f-details">Notice (required):</label><br><textarea id="f-details" name="details" rows="6" maxlength="5000" required${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
-    <p><label for="f-contact">Contact (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
+    <p><label for="f-contact">Email for confirmation (optional, never published):</label> <input id="f-contact" name="contact" maxlength="200" value="${v('contact')}"></p>
     <button type="submit">Submit notice</button></form>`;
 }
 
@@ -5139,6 +5140,12 @@ app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   const stateRaw = strField(req.body.state).toUpperCase();
   if (stateRaw && !/^[A-Z]{2}$/.test(stateRaw)) return fail([{ field: 'state', message: 'State must be a two-letter code, or leave it blank.' }]);
   const state = stateRaw || null;
+  // Voluntary opt-out / removal suppression (Dec 16, 2026): a
+  // submission recreating a removed or opted-out man is not even
+  // inserted as pending. The reply names no reason.
+  if (await findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state }, null)) {
+    return fail([{ field: 'name', message: 'We cannot add this listing.' }]);
+  }
   await pool.query(`INSERT INTO priests (name, parish, city, state, zip, source, user_added, status)
     VALUES ($1,$2,$3,$4,$5,'user_submitted',true,'pending')`,
     [name, parish, city, state, zip || null]);
@@ -8298,7 +8305,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const contra = f.contradicting && f.contradicting.url ? ` <a href="${esc(safeHttpUrl(f.contradicting.url) || '#')}" target="_blank" rel="noopener">contradicting source</a>` : '';
     return `<p class="owner-why"><strong>What the checker found:</strong> ${esc(avPlain(status))}${note}${src}${contra}</p>`;
   };
-  const LIFE_OPTS = [['', 'Unknown (not recorded)'], ['active', 'Active'], ['retired', 'Retired'], ['deceased', 'Deceased'], ['moved', 'Moved'], ['moved_out', 'Moved out'], ['on_leave', 'On leave'], ['suspended', 'Suspended'], ['removed', 'Removed from ministry'], ['laicized', 'Laicized'], ['bishop', 'Bishop']];
+  const LIFE_OPTS = [['', 'Unknown (not recorded)'], ['active', 'Active'], ['retired', 'Retired'], ['deceased', 'Deceased'], ['moved', 'Moved'], ['moved_out', 'Moved out'], ['on_leave', 'On leave'], ['suspended', 'Suspended'], ['removed', 'Removed / opted out (not published)'], ['laicized', 'Laicized'], ['bishop', 'Bishop']];
   // Contact details are collected for the owner, so the owner card
   // shows them (authenticated only, never public, never logged).
   const contactLine = (r) => r && r.contact ? `<p class="owner-meta small"><strong>Private contact (never published):</strong> ${esc(r.contact)}</p>` : '';
@@ -9017,7 +9024,7 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
         <label>State <input type="text" name="state" value="${esc(r.state || '')}" maxlength="40" size="8"></label>
         <label>Diocese code <input type="text" name="diocese_code" value="${esc(r.diocese_code || '')}" maxlength="10" size="6"></label>
         <label>Role <input type="text" name="role" maxlength="120" placeholder="e.g. Pastor"></label>
-        <label>Life status <select name="life_status">${[['','Unknown (not recorded)'],['active','Active'],['retired','Retired'],['deceased','Deceased'],['moved','Moved'],['moved_out','Moved out'],['on_leave','On leave'],['suspended','Suspended'],['removed','Removed from ministry'],['laicized','Laicized'],['bishop','Bishop']].map(([v,l]) => `<option value="${v}"${(r.life_status || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label>Life status <select name="life_status">${[['','Unknown (not recorded)'],['active','Active'],['retired','Retired'],['deceased','Deceased'],['moved','Moved'],['moved_out','Moved out'],['on_leave','On leave'],['suspended','Suspended'],['removed','Removed / opted out (not published)'],['laicized','Laicized'],['bishop','Bishop']].map(([v,l]) => `<option value="${v}"${(r.life_status || '') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
         <button type="submit" class="owner-apply-btn">Apply edit as owner approved</button>
         </form></details>
