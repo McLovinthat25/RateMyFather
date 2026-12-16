@@ -169,7 +169,7 @@ check('server healthz is bare-status and auth/moderation markers intact', () => 
   assert.ok(s.includes("app.get('/healthz'"));
   assert.ok(s.includes("req.path === '/healthz'"));
   assert.ok(s.includes("status: healthCache.ok ? 'ok' : 'degraded'"));
-  assert.ok(!/healthz[\s\S]{0,600}version/.test(s), 'healthz exposes no version');
+  assert.ok(s.includes('RENDER_GIT_COMMIT') && s.includes('commit: deployCommit()'), 'healthz carries only the validated short deploy commit');
   assert.ok(s.includes('requireOwner'), 'owner auth still present');
 });
 
@@ -191,7 +191,7 @@ async function httpChecks() {
       const r = await fetch(`http://127.0.0.1:${PORT}/healthz`);
       assert.strictEqual(r.status, 503);
       assert.strictEqual(r.headers.get('cache-control'), 'no-store');
-      assert.deepStrictEqual(await r.json(), { status: 'degraded' });
+      assert.deepStrictEqual(await r.json(), { status: 'degraded', commit: 'unknown' });
     });
     await checkAsync('O-4 healthz is not rate-limited like normal routes', async () => {
       let last = 0;

@@ -76,7 +76,7 @@ function makeQuery(db, writes) {
   const fs = require('fs');
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const auto = fs.readFileSync(path.join(__dirname, '..', 'lib', 'auto-verify.js'), 'utf8');
-  check('add-priest insert guarded', server.includes('findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state }, null)'));
+  check('add-priest insert guarded', server.includes('findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state, zip: zip || null }, null, { strongOnly: true })'));
   check('auto-verify add guarded', (auto.match(/findSuppressedMatch/g) || []).length >= 3);
   check('legal and correction forms ask email for confirmation',
     (server.match(/Email for confirmation \(optional, never published\)/g) || []).length === 2);

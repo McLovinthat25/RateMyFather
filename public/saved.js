@@ -29,7 +29,8 @@
     try { var v = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; }
   }
   function storeSeen(map) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(map)); } catch (e) {} }
-  function fmt(v) { return v == null ? null : (Math.round(Number(v) * 10) / 10).toFixed(1); }
+  // Mirrors server fmtAvg exactly: half-up with a float epsilon.
+  function fmt(v) { return v == null ? null : (Math.round((Number(v) + 1e-9) * 10) / 10).toFixed(1); }
 
   function refreshButtons() {
     document.querySelectorAll('.save-btn').forEach(function (b) {
@@ -53,12 +54,11 @@
     var avg = n ? (Number(p.homily) + Number(p.likability)) / 2 : null;
     var scoreBox = avg == null
       ? ''
-      : '<span class="score-box"><span class="num">' + avg.toFixed(1) + '</span><span class="lbl">out of 5</span></span>';
+      : '<span class="score-box"><span class="num">' + fmt(avg) + '</span><span class="lbl">out of 5</span></span>';
     var stars = '';
     if (avg != null) {
-      var filled = Math.round(avg);
-      for (var i = 1; i <= 5; i++) stars += i <= filled ? '★' : '<span class="empty">★</span>';
-      stars = '<span class="stars" role="img" aria-label="' + avg.toFixed(1) + ' out of 5"><span aria-hidden="true">' + stars + '</span></span>';
+      // Proportional fill, same markup as the server stars.
+      stars = '<span class="stars" role="img" aria-label="' + fmt(avg) + ' out of 5"><span class="stars-track" aria-hidden="true">★★★★★<span class="stars-fill w-' + Math.round(Math.min(5, Math.max(0, avg)) / 5 * 100) + '" aria-hidden="true">★★★★★</span></span></span>';
     }
     // Assignment text comes from the server (the batch API computes it
     // with the same rules as every other surface); the local fallback
@@ -72,7 +72,7 @@
       if (loc) assign.push(esc(loc));
       assignText = assign.join(' &middot; ');
     }
-    var scores = avg == null ? '' :
+    var scores = avg == null ? '<span class="unrated">Not yet rated</span>' :
       '<span class="scores">Pace ' + fmt(p.pace) + ' &middot; Homily ' + fmt(p.homily) + ' &middot; Likability ' + fmt(p.likability) +
       ' <span class="count">(' + n + ' review' + (n === 1 ? '' : 's') + ')</span></span>' +
       (n === 1 ? '<span class="caveat">Based on a single review.</span>' : '');
@@ -103,7 +103,7 @@
         '<td>' + esc([p.city, p.state].filter(Boolean).join(', ') || '—') + '</td>' +
         '<td>' + (p.ordination_year ? esc(p.ordination_year) : '—') + '</td>' +
         '<td>' + cell(p, 'pace') + '</td><td>' + cell(p, 'homily') + '</td><td>' + cell(p, 'likability') + '</td>' +
-        '<td>' + (avg == null ? 'Not yet rated' : avg.toFixed(1)) + '</td>' +
+        '<td>' + (avg == null ? 'Not yet rated' : fmt(avg)) + '</td>' +
         '<td>' + p.n + '</td>' +
         '<td>' + (p.church_n ? fmt(p.church_avg) + ' (' + p.church_n + ')' : 'Not yet rated') + '</td></tr>';
     }).join('');

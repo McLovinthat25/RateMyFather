@@ -14,7 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
-const { MASS_HOMILY_GUIDE_HTML, SERIOUS_CONCERN_HTML, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
+const { MASS_HOMILY_GUIDE_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
 const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
@@ -25,7 +25,7 @@ const autoVerify = require('./lib/auto-verify');
 const reverify = require('./lib/reverify');
 const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
-const { findSuppressedMatch } = require('./lib/suppression');
+const { findSuppressedMatch, suppressionAssessment } = require('./lib/suppression');
 const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
 const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
@@ -544,7 +544,35 @@ function nameParts(p) {
   return { honorific, plain, display: `${honorific} ${plain}` };
 }
 function displayName(p) { return nameParts(p).display; }
-function fmtAvg(v) { return v == null ? null : (Math.round(Number(v) * 10) / 10).toFixed(1); }
+// THE one-decimal formatter (edge pass 2): half-up with a float
+// epsilon, used by profile, cards, OG, meta, parish, chat and aria
+// labels (public/saved.js mirrors it). Raw toFixed(1) disagreed at
+// reachable halves (4.35 read 4.3 there and 4.4 here).
+function fmtAvg(v) { return v == null ? null : (Math.round((Number(v) + 1e-9) * 10) / 10).toFixed(1); }
+function publicLifeLabel(v) {
+  return ['suspended', 'on_leave'].includes(v) ? 'not currently serving a parish'
+    : v ? String(v).replace(/_/g, ' ') : 'not currently serving';
+}
+const GONE_LIFE_SQL = `'removed','opted_out','laicized'`;
+// A review/response is public only while its priest is: removal
+// changes life_status alone (undo stays exact), so every global
+// aggregate must carry this, never a bare approved-reviews read.
+function publicReviewSql(a = 'reviews') {
+  return `${a}.status='approved' AND EXISTS (SELECT 1 FROM priests pub_p WHERE pub_p.id=${a}.priest_id AND pub_p.status='approved' AND COALESCE(pub_p.life_status,'') NOT IN (${GONE_LIFE_SQL}))`;
+}
+function publicResponseSql(a = 'priest_responses') {
+  return `EXISTS (SELECT 1 FROM priests pub_p WHERE pub_p.id=${a}.priest_id AND pub_p.status='approved' AND COALESCE(pub_p.life_status,'') NOT IN (${GONE_LIFE_SQL}))`;
+}
+// In-process caches are cleared after every successful owner action
+// (removal and merge above all). Third-party/browser caches cannot
+// be purged from here; OG/sitemap max-ages are short for that reason.
+function invalidatePublicCaches() {
+  globalMeansCache = { ...globalMeansCache, at: 0 }; reviewTotalCache = { at: 0, n: 0 };
+  weeklyCache = { at: 0, line: '' }; placeRowsCache.clear(); browseCountCache.clear();
+  suggestCache.clear(); directoryLinksCache = null; sitemapCache = { at: 0, files: null };
+  chatCityListCache = null; chatSurnameCache = null;
+  contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
+}
 // One label set for repeated list concepts (P1-11, Batch 2): every
 // template and chatbot string uses these, so the same concept never
 // appears under two names. Review-volume labels keep their own
@@ -583,7 +611,7 @@ async function statsFor(ids) {
   const { rows } = await pool.query(
     `SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily,
             AVG(likability) AS likability FROM reviews
-     WHERE priest_id = ANY($1) AND status = 'approved' GROUP BY priest_id`, [ids]);
+     WHERE priest_id = ANY($1) AND ${publicReviewSql()} GROUP BY priest_id`, [ids]);
   for (const r of rows) out[r.priest_id] = r;
   return out;
 }
@@ -633,7 +661,7 @@ let globalMeansCache = { at: 0, pace: 3.45, homily: 3.75, likability: 3.92 };
 async function globalMeans() {
   if (globalMeansCache.at && Date.now() - globalMeansCache.at < 5 * 60 * 1000) return globalMeansCache;
   try {
-    const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE status='approved'`);
+    const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE ${publicReviewSql()}`);
     if (rows[0] && rows[0].pace != null) {
       globalMeansCache = { at: Date.now(), pace: Number(rows[0].pace), homily: Number(rows[0].homily), likability: Number(rows[0].likability) };
     }
@@ -654,7 +682,7 @@ let reviewTotalCache = { at: 0, n: 0 };
 async function approvedReviewTotal() {
   if (reviewTotalCache.at && Date.now() - reviewTotalCache.at < 5 * 60 * 1000) return reviewTotalCache.n;
   try {
-    const { rows } = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
+    const { rows } = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE ${publicReviewSql()}`);
     if (rows[0]) reviewTotalCache = { at: Date.now(), n: rows[0].n };
   } catch (e) { console.error('review total failed', e.message); }
   return reviewTotalCache.n;
@@ -670,7 +698,7 @@ async function weeklyLineHtml() {
   if (weeklyCache.at && Date.now() - weeklyCache.at < 5 * 60 * 1000) return weeklyCache.line;
   try {
     const r = (await pool.query(
-      `SELECT (SELECT COUNT(*)::int FROM reviews WHERE status='approved' AND created_at >= NOW() - INTERVAL '7 days') AS reviews,
+      `SELECT (SELECT COUNT(*)::int FROM reviews WHERE ${publicReviewSql()} AND created_at >= NOW() - INTERVAL '7 days') AS reviews,
               (SELECT COUNT(DISTINCT p.id)::int FROM verification_facts f JOIN priests p ON p.id = f.priest_id
                 WHERE f.fact_type='assignment_current' AND f.status='current'
                   AND f.verified_at >= CURRENT_DATE - INTERVAL '7 days' AND f.verified_at <= CURRENT_DATE
@@ -701,7 +729,7 @@ function starsHtml(avg) {
   if (avg == null || !(Number(avg) > 0)) return '';
   const value = Math.min(5, Math.max(0, Number(avg)));
   const pct = Math.round(value / 5 * 100);
-  return `<span class="stars" role="img" aria-label="${value.toFixed(1)} out of 5"><span class="stars-track" aria-hidden="true">★★★★★<span class="stars-fill w-${pct}" aria-hidden="true">★★★★★</span></span></span>`;
+  return `<span class="stars" role="img" aria-label="${fmtAvg(value)} out of 5"><span class="stars-track" aria-hidden="true">★★★★★<span class="stars-fill w-${pct}" aria-hidden="true">★★★★★</span></span></span>`;
 }
 // ---------- assignment types ----------
 // The 2017 directory's "parish" field is not always a parish. It can be
@@ -1292,7 +1320,7 @@ function priestCard(p, st) {
   const avg = overallAvg(st);
   const scoreBox = avg == null
     ? ''
-    : `<span class="score-box"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
+    : `<span class="score-box"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span></span>`;
   return `<div class="card card--ruled card-lift priest-card${avg == null ? ' priest-card--unrated' : ''}">
     <a class="priest-link" href="/priest/${p.id}" title="${esc(displayName(p))} — ${esc(assignmentText(p))}">
     ${scoreBox}
@@ -1302,7 +1330,7 @@ function priestCard(p, st) {
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
       ${isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified current assignment</span>' : (!p.user_added ? (staleAssignmentBadge(p) || '<span class="badge badge-historical">Unverified 2017 listing</span>') : '')}
-      ${avg == null ? '' : avgLine(st)}
+      ${avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
     </a>
@@ -2234,10 +2262,10 @@ app.get('/og/priest/:id.png', async (req, res) => {
     const p = rows[0];
     // Share images are public claims: gone profiles are gone here
     // too, and a historical listing never reads as current.
-    if (p.life_status === 'removed' || p.life_status === 'laicized') return res.status(410).type('text/plain').send('Gone');
+    if (['removed', 'opted_out', 'laicized'].includes(p.life_status)) return res.status(410).type('text/plain').send('Gone');
     const st = (await statsFor([p.id]))[p.id];
     const avg = overallAvg(st);
-    const score = avg == null ? 'Not yet rated' : `${avg.toFixed(1)} out of 5 from ${st.n} review${st.n === 1 ? '' : 's'}`;
+    const score = avg == null ? 'Not yet rated' : `${fmtAvg(avg)} out of 5 from ${st.n} review${st.n === 1 ? '' : 's'}`;
     const qualifier = p.life_status === 'deceased' ? 'Deceased - historical listing'
       : p.life_status === 'retired' ? 'Retired'
       : p.life_status === 'bishop' ? 'Bishop listing'
@@ -2246,7 +2274,7 @@ app.get('/og/priest/:id.png', async (req, res) => {
       : p.user_added ? 'User-added profile' : '2017 listing, not verified current';
     const place = [[p.parish ? cleanLocationName(p.parish) : '', [p.city, p.state].filter(Boolean).join(', ')].filter(Boolean).join(', '), qualifier].filter(Boolean).join(' - ');
     const png = ogPng([[ogAscii(displayName(p)), 66, [250,246,236], 8], [ogAscii(place), 34, [230,214,164], 6], [score, 44, [201,164,74], 6]]);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.type('image/png').send(png);
   } catch (e) { console.error('og priest failed', e.message); return res.status(500).type('text/plain').send('Error'); }
 });
@@ -2270,7 +2298,7 @@ app.get('/og/parish/:state/:city/:parish.png', async (req, res) => {
     if (!hit) return res.status(404).type('text/plain').send('Not found');
     const score = `${hit.n} priest${hit.n === 1 ? '' : 's'} listed, ${hit.reviews} review${hit.reviews === 1 ? '' : 's'}`;
     const png = ogPng([[ogAscii(cleanLocationName(hit.parish)), 66, [250,246,236], 8], [ogAscii(`${hit.city}, ${hit.state}`), 34, [230,214,164], 6], [score, 44, [201,164,74], 6]]);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     return res.type('image/png').send(png);
   } catch (e) { console.error('og parish failed', e.message); return res.status(500).type('text/plain').send('Error'); }
 });
@@ -3318,6 +3346,13 @@ app.post('/api/trivia/score', publicCsrf, async (req, res) => {
   // rejects absurd rounds without rejecting genuine slow readers.
   if (ms > 120000) return res.status(400).json({ error: 'too slow' });
   const checked = cleanTriviaName(req.body.name);
+  // Auto-published display name (edge pass 2): profanity alone was
+  // not enough -- 20 chars can name a priest plus a label. Any
+  // screening signal, a digit run, or a domain shape refuses it.
+  if (checked.ok && ((screenBody(checked.name).signalCodes || []).length
+    || /\d{7,}/.test(checked.name)
+    || /(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|me|info|biz|xyz|site|online|church|us|gov|edu)\b/i.test(checked.name)
+    || /\bwww\./i.test(checked.name))) checked.ok = false;
   if (!checked.ok) {
     // Token deliberately not consumed: the player may retry with a
     // different name, exactly as before.
@@ -3417,7 +3452,7 @@ app.get('/api/priests/batch', async (req, res) => {
               COUNT(r.id) FILTER (WHERE r.church_beauty IS NOT NULL)::int AS church_n,
               AVG(r.church_beauty) AS church_avg
        FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('deceased','removed','laicized') AND p.id = ANY($1) GROUP BY p.id ORDER BY array_position($1, p.id)`, [unique]);
+       WHERE p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND p.id = ANY($1) GROUP BY p.id ORDER BY array_position($1, p.id)`, [unique]);
     // assignment + verified are computed server-side so the saved page
     // renders exactly what the rest of the site renders (it used to
     // hardcode "Listed at" for every priest).
@@ -3441,13 +3476,13 @@ app.get('/api/priests/batch', async (req, res) => {
 // /owner. The WHERE fragments are rebuilt when the setting changes
 // and refreshed from the database once a minute.
 let bishopBrowseInclude = false;
-let INACTIVE_LIFE = `'deceased','retired','laicized','removed','suspended','on_leave','bishop'`;
+let INACTIVE_LIFE = `'deceased','retired','laicized','removed','opted_out','suspended','on_leave','bishop'`;
 let ACTIVE_WHERE = '';
 let ACTIVE_WHERE_P = '';
 function rebuildActiveWhere() {
   INACTIVE_LIFE = bishopBrowseInclude
-    ? `'deceased','retired','laicized','removed','suspended','on_leave'`
-    : `'deceased','retired','laicized','removed','suspended','on_leave','bishop'`;
+    ? `'deceased','retired','laicized','removed','opted_out','suspended','on_leave'`
+    : `'deceased','retired','laicized','removed','opted_out','suspended','on_leave','bishop'`;
   ACTIVE_WHERE = `(COALESCE(life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((parish IS DISTINCT FROM 'Retired' AND parish IS DISTINCT FROM 'Laicized' AND parish IS DISTINCT FROM 'Suspended' AND parish IS DISTINCT FROM 'Leave of Absence') OR life_status = 'active'))`;
   ACTIVE_WHERE_P = `(COALESCE(p.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p.parish IS DISTINCT FROM 'Retired' AND p.parish IS DISTINCT FROM 'Laicized' AND p.parish IS DISTINCT FROM 'Suspended' AND p.parish IS DISTINCT FROM 'Leave of Absence') OR p.life_status = 'active'))`;
 }
@@ -3471,7 +3506,7 @@ function effectiveAutoVerifyMode() {
   if (autoVerifyModeSetting === 'apply' || autoVerifyModeSetting === 'research' || autoVerifyModeSetting === 'off') return autoVerifyModeSetting;
   return process.env.AUTO_VERIFY === 'on' ? 'apply' : (process.env.AUTO_VERIFY === 'research' ? 'research' : 'off');
 }
-const INACTIVE_LIFE_SET = new Set(['deceased', 'retired', 'laicized', 'removed', 'suspended', 'on_leave', 'bishop']);
+const INACTIVE_LIFE_SET = new Set(['deceased', 'retired', 'laicized', 'removed', 'opted_out', 'suspended', 'on_leave', 'bishop']);
 // THE ratability predicate (Dec 15, 2026): profile, cards, saved,
 // meta, review GET and review POST all read this one function, so a
 // form can never be offered where the submit 404s. Retired priests
@@ -4060,7 +4095,7 @@ app.get('/browse', async (req, res) => {
     try {
       const conds = words.map((w, i) => `name ILIKE '%' || $${i + 1} || '%'`);
       const { rows: dirRows } = await pool.query(
-        `SELECT id, name, city, state, life_status FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','laicized') AND NOT (${ACTIVE_WHERE}) AND ${conds.join(' AND ')} ORDER BY name LIMIT 5`,
+        `SELECT id, name, city, state, life_status FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND NOT (${ACTIVE_WHERE}) AND ${conds.join(' AND ')} ORDER BY name LIMIT 5`,
         words.map((w) => searchLikeEscape(w)));
       if (dirRows.length) {
         const items = dirRows.map((r) => {
@@ -4611,7 +4646,7 @@ app.get('/priest/:id', async (req, res) => {
   // as if the profile did not exist. The row and its memorial note stay
   // in the database for the record; only the page stops being served.
   // Retired priests are unaffected: their profiles still load.
-  if (p.life_status === 'removed' || p.life_status === 'laicized') {
+  if (['removed', 'opted_out', 'laicized'].includes(p.life_status)) {
     return res.status(410).send(page('Gone', '<h1>Gone</h1><p>This page is no longer available.</p>', '', { noindex: true }));
   }
   // Everything after the priest row itself is independent of the
@@ -4685,7 +4720,7 @@ app.get('/priest/:id', async (req, res) => {
     const ravg = (Number(r.homily) + Number(r.likability)) / 2;
     const date = siteDate(r.created_at); // America/New_York, never UTC-shifted
     return `<article class="review card--ruled">
-    <div class="review-head"><span class="review-score">${ravg.toFixed(1)} out of 5</span>${starsHtml(ravg)}<span class="review-date">${date}${r.mass_context ? ` &middot; ${esc(r.mass_context)}` : ''}</span></div>
+    <div class="review-head"><span class="review-score">${fmtAvg(ravg)} out of 5</span>${starsHtml(ravg)}<span class="review-date">${date}${r.mass_context ? ` &middot; ${esc(r.mass_context)}` : ''}</span></div>
     <p class="review-cats">Pace of Mass <strong>${r.pace}</strong> <span class="small">${esc(anchorLabel('pace', r.pace))}</span> &middot; Homily <strong>${r.homily}</strong> <span class="small">${esc(anchorLabel('homily', r.homily))}</span> &middot; Likability <strong>${r.likability}</strong> <span class="small">${esc(anchorLabel('likability', r.likability))}</span></p>
     ${r.church_beauty ? `<p class="review-church">Church beauty: <strong>${r.church_beauty} out of 5</strong> <span class="small">${esc(anchorLabel('church_beauty', r.church_beauty))} (the building, not the priest)</span></p>` : ''}
     ${r.attendance_duration ? `<p class="review-attendance">Attending this parish / knows this priest: <strong>${esc(r.attendance_duration)}</strong></p>` : ''}
@@ -4696,7 +4731,7 @@ app.get('/priest/:id', async (req, res) => {
   const avg = overallAvg(st);
   const scoreBoxLg = avg == null
     ? `<span class="score-box-lg unrated">${UNRATED_LABEL}</span>`
-    : `<span class="score-box-lg"><span class="num">${avg.toFixed(1)}</span><span class="lbl">out of 5</span></span>`;
+    : `<span class="score-box-lg"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span></span>`;
   const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}<span class="bar-desc">${esc(anchorLabelForAvg(key, v))}</span></span><span class="bar-track"><span class="bar-fill w-${Math.round(Number(v) / 5 * 100)}"></span></span><span class="bar-value">${fmtAvg(v)}</span></div>`;
   const barsHtml = st && st.n
     ? bar('Pace of Mass', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Likability', 'likability', st.likability)
@@ -4824,8 +4859,8 @@ app.get('/priest/:id', async (req, res) => {
   const profileTitle = titleForms.find((t) => t.length <= 65) || titleForms[titleForms.length - 1];
   const profileDesc = st && st.n
     ? metaDescription(
-      `${displayName(p)} is rated ${overallAvg(st).toFixed(1)} out of 5 from ${st.n} approved review${st.n === 1 ? '' : 's'} on RateMyFather.`,
-      [`Homily ${Number(st.homily).toFixed(1)}, likability ${Number(st.likability).toFixed(1)}, pace of Mass ${Number(st.pace).toFixed(1)}.`,
+      `${displayName(p)} is rated ${fmtAvg(overallAvg(st))} out of 5 from ${st.n} approved review${st.n === 1 ? '' : 's'} on RateMyFather.`,
+      [`Homily ${fmtAvg(st.homily)}, likability ${fmtAvg(st.likability)}, pace of Mass ${fmtAvg(st.pace)}.`,
        canReview(p) ? 'Read the reviews or add your own.' : 'New ratings are closed for this priest.'])
     : metaDescription(
       `Ratings and reviews for ${displayName(p)} on RateMyFather. ${assignmentText(p)}.`,
@@ -4858,7 +4893,7 @@ app.get('/priest/:id', async (req, res) => {
   // can never be mistaken for part of the priest's score. The wording
   // no longer says "above" because the box moved.
   const churchHtml = church && church.n
-    ? `<div class="church-box card--ruled"><h3>The church building</h3><p><strong>${Number(church.avg).toFixed(1)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score.</p></div>`
+    ? `<div class="church-box card--ruled"><h3>The church building</h3><p><strong>${fmtAvg(church.avg)} out of 5</strong> for church beauty, from ${church.n} review${church.n === 1 ? '' : 's'}. This rates the building, not the priest, and it never affects the priest's score.</p></div>`
     : ''; // No empty church-beauty box when nobody has rated the building (P1-8).
   res.send(page(profileTitle, `<article class="profile-card">
     ${breadcrumbs}
@@ -4911,7 +4946,7 @@ app.get('/priest/:id/review', async (req, res) => {
   const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
   if (!rows.length) return sendErrorPage(res, 404, notFoundPage());
   const p = rows[0];
-  if (p.life_status === 'removed' || p.life_status === 'laicized') {
+  if (['removed', 'opted_out', 'laicized'].includes(p.life_status)) {
     return res.status(410).send(page('Gone', '<h1>Gone</h1><p>This page is no longer available.</p>', '', { noindex: true }));
   }
   if (!canReview(p)) {
@@ -4938,7 +4973,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const pid = Number(req.params.id);
   const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [pid]);
   if (!rows.length) return res.status(404).send(page('Not found', '<h1>Priest not found</h1>'));
-  if (rows[0].life_status === 'removed' || rows[0].life_status === 'laicized') return res.status(410).send(page('Gone', '<h1>Gone</h1><p>This page is no longer available.</p>', '', { noindex: true }));
+  if (['removed', 'opted_out', 'laicized'].includes(rows[0].life_status)) return res.status(410).send(page('Gone', '<h1>Gone</h1><p>This page is no longer available.</p>', '', { noindex: true }));
   if (!canReview(rows[0])) return res.status(403).send(page('Ratings closed', '<h1>New ratings are closed for this priest.</h1>', '', { noindex: true }));
   // A-2: validation failures re-render the form with the visitor's
   // own values preserved and an error summary; status codes and
@@ -4946,14 +4981,20 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const fail = (status, errors, title = 'Review not submitted') => res.status(status).send(page(title,
     `<p><a href="/priest/${pid}">&larr; Back to the profile</a></p><h1>Rate ${esc(displayName(rows[0]))}</h1>${reviewFormHtml({ id: pid, name: rows[0].name }, req.body, errors)}`,
     reviewFormHead(), { canonical: `/priest/${pid}/review`, noindex: true }));
-  const pace = Number(req.body.pace), homily = Number(req.body.homily), likability = Number(req.body.likability);
-  const body = strField(req.body.body, 2000);
-  const massContext = strField(req.body.mass_context, 120);
+  const ratingField = (v) => (typeof v === 'number' && Number.isInteger(v)) ? v
+    : (typeof v === 'string' && /^[1-5]$/.test(v.trim())) ? Number(v.trim()) : NaN;
+  const pace = ratingField(req.body.pace), homily = ratingField(req.body.homily), likability = ratingField(req.body.likability);
+  const body = strField(req.body.body);
+  const massContext = strField(req.body.mass_context);
+  if (body.length > 2000 || massContext.length > 120) {
+    return fail(400, [{ field: body.length > 2000 ? 'body' : 'mass_context',
+      message: body.length > 2000 ? 'A written review must be 2000 characters or fewer; nothing was truncated or submitted.' : 'Mass context must be 120 characters or fewer.' }]);
+  }
   const attendance = strField(req.body.attendance_duration);
   // Church beauty is optional and rates the BUILDING, not the priest. It is
   // stored on the review but never enters the priest's score.
   const churchRaw = String(req.body.church_beauty || '').trim();
-  const churchBeauty = churchRaw === '' ? null : Number(churchRaw);
+  const churchBeauty = churchRaw === '' ? null : (/^[1-5]$/.test(churchRaw) ? Number(churchRaw) : NaN);
   if (churchBeauty !== null && !(Number.isInteger(churchBeauty) && churchBeauty >= 1 && churchBeauty <= 5)) {
     await audit('review_validation_failed', 'priest', pid, 'church_beauty');
     return fail(400, [{ field: 'church_beauty', message: 'Church beauty, if given, must be a whole number from 1 to 5.' }]);
@@ -4974,7 +5015,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   }
   // One combined attestation (audit item 7), replacing the two separate
   // checkboxes. The Terms page already states it as one confirmation.
-  if (!req.body.attest) {
+  if (!(req.body.attest === true || ['on', 'true', '1', 'yes'].includes(String(req.body.attest || '').toLowerCase()))) {
     await audit('review_validation_failed', 'priest', pid, 'attestation');
     return fail(400, [{ field: 'attest', message: 'Please confirm you are 18 or older and that the review is your own honest opinion.' }]);
   }
@@ -5002,7 +5043,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   let abuseFlag = !!screen.abuseFlag;
   let flagReason = screen.outcome === 'hold' ? screen.reason : null;
   // Spike check: SPIKE_THRESHOLD+ reviews of this priest in 24h force-holds this one.
-  const spike = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND created_at > NOW() - INTERVAL '24 hours'`, [pid]);
+  const spike = await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND status IN ('pending','approved') AND created_at > NOW() - INTERVAL '24 hours'`, [pid]);
   if (spike.rows[0].n >= SPIKE_THRESHOLD) { status = 'pending'; flagReason = flagReason ? `${flagReason}+spike` : 'spike'; }
   const ins = await pool.query(
     `INSERT INTO reviews (priest_id, pace, homily, likability, church_beauty, mass_context, attendance_duration, body, status, source_token_hash, abuse_flag, flag_reason, browser_token_hash)
@@ -5139,10 +5180,13 @@ app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   const stateRaw = strField(req.body.state).toUpperCase();
   if (stateRaw && !/^[A-Z]{2}$/.test(stateRaw)) return fail([{ field: 'state', message: 'State must be a two-letter code, or leave it blank.' }]);
   const state = stateRaw || null;
-  // Voluntary opt-out / removal suppression (Dec 16, 2026): a
-  // submission recreating a removed or opted-out man is not even
-  // inserted as pending. The reply names no reason.
-  if (await findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state }, null)) {
+  if (ownerActions.priestFieldProblem({ name, parish, city })) {
+    return fail([{ field: 'name', message: 'Please enter only the priest and listing names, with no claims, contact details, or links.' }]);
+  }
+  // Voluntary opt-out / removal suppression: a STRONG recreation is
+  // not even inserted; a plausible hold lands unpublished in the
+  // owner queue, where every publish path refuses it. No reason named.
+  if (await findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state, zip: zip || null }, null, { strongOnly: true })) {
     return fail([{ field: 'name', message: 'We cannot add this listing.' }]);
   }
   await pool.query(`INSERT INTO priests (name, parish, city, state, zip, source, user_added, status)
@@ -5166,11 +5210,11 @@ app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res)
   const reviewId = numOrNull(req.body.review_id);
   let priestId = numOrNull(req.body.priest_id);
   if (reviewId) {
-    const rv = (await pool.query('SELECT priest_id FROM reviews WHERE id=$1', [reviewId])).rows[0];
+    const rv = (await pool.query(`SELECT priest_id FROM reviews WHERE id=$1 AND ${publicReviewSql()}`, [reviewId])).rows[0];
     if (!rv || (priestId && Number(rv.priest_id) !== priestId)) return fail([{ field: 'details', message: 'That review is not in the directory.' }]);
     priestId = Number(rv.priest_id);
   }
-  if (priestId && !(await pool.query('SELECT 1 FROM priests WHERE id=$1', [priestId])).rows.length) {
+  if (priestId && !(await pool.query(`SELECT 1 FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [priestId])).rows.length) {
     return fail([{ field: 'details', message: 'That priest is not in the directory.' }]);
   }
   await pool.query(`INSERT INTO reports (review_id, priest_id, reason, details) VALUES ($1,$2,$3,$4)`,
@@ -5180,7 +5224,7 @@ app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res)
 });
 
 app.get('/priest/:id/correct', async (req, res) => {
-  const hit = (await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved'`, [req.params.id])).rows[0];
+  const hit = (await pool.query(`SELECT id FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [req.params.id])).rows[0];
   if (!hit) return sendErrorPage(res, 404, notFoundPage());
   return res.send(page('Correction or removal request',
     correctionFormHtml(req.params.id), '', { canonical: `/priest/${esc(req.params.id)}/correct`, noindex: true, description: 'Correction, right of reply, or removal request for a RateMyFather priest profile.' }));
@@ -5194,7 +5238,7 @@ app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   if (details.length > 3000) return fail([{ field: 'details', message: 'Details must be 3000 characters or fewer.' }]);
   if (!['correction', 'reply', 'removal'].includes(req.body.type)) return fail([{ field: 'type', message: 'Please choose a type.' }]);
   const type = req.body.type;
-  if (!(await pool.query(`SELECT 1 FROM priests WHERE id=$1 AND status='approved'`, [priestId])).rows.length) {
+  if (!(await pool.query(`SELECT 1 FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [priestId])).rows.length) {
     return fail([{ field: 'details', message: 'That priest is not in the directory.' }]);
   }
   const contact = strField(req.body.contact, 200) || null;
@@ -5264,14 +5308,9 @@ function operatorLineHtml() {
 function statusLineHtml() {
   return `<p class="small">Last updated: December 8, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
-const ABUSE_REPORT_TEXT = "RateMyFather cannot investigate abuse, and a review is not a report. If anyone is in immediate danger, call 911. To report suspected abuse of a child, contact local law enforcement or your state's child protective services. The Childhelp National Child Abuse Hotline takes calls and texts at 1-800-422-4453. Each diocese also has a victim assistance coordinator, listed by the United States Conference of Catholic Bishops at https://www.usccb.org/offices/child-and-youth-protection/victim-assistance. A review that makes an allegation is held for moderation and is not a way to report it.";
-function abuseReportHtml(heading) {
-  const title = heading
-    ? '<h2>To report abuse</h2>'
-    : '<p><strong>To report abuse</strong></p>';
-  return `${title}
-  <p>RateMyFather cannot investigate abuse, and a review is not a report. If anyone is in immediate danger, call 911. To report suspected abuse of a child, contact local law enforcement or your state's child protective services. The Childhelp National Child Abuse Hotline takes calls and texts at 1-800-422-4453. Each diocese also has a victim assistance coordinator, listed by the United States Conference of Catholic Bishops at <a href="https://www.usccb.org/offices/child-and-youth-protection/victim-assistance">https://www.usccb.org/offices/child-and-youth-protection/victim-assistance</a>. A review that makes an allegation is held for moderation and is not a way to report it.</p>`;
-}
+// One serious-concern source (lib/review-copy.js) for form, report,
+// contact, moderation, How, held copy and chat.
+function abuseReportHtml() { return SERIOUS_CONCERN_HTML; }
 function infoPage(title, inner, opts = {}) { return page(title, `<div class="prose"><h1>${esc(title)}</h1>${opts.statusLine ? statusLineHtml() : ''}${inner}</div>`, '', opts); }
 // ---------- place & diocese landing pages (audit items 10, 11) ----------
 // Path-based landing pages exist only where the directory has real
@@ -5854,7 +5893,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
   const rows = (await pool.query(
     `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.vf_current_as_of, p.vf_evidence_basis, p.vf_current_label, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
      WHERE p.status='approved' AND p.state=$1 AND UPPER(LEFT(p.name, 1))=$2
-       AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
+       AND COALESCE(p.life_status,'') NOT IN ('removed','opted_out','laicized')
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
      ORDER BY p.name LIMIT 5000`, [state, letter])).rows;
   const crumbs = [{ label: 'Home', href: '/' }, { label: stateName(state), href: stateLandingPath(state) }, { label: `Priests: ${letter}` }];
@@ -6258,7 +6297,7 @@ async function locationPage(req, res) {
     // Growth #4 (Dec 11): priests side by side, every score with its
     // count, pace labelled speed, no winner styling at any count.
     const scores = avg != null
-      ? `<span class="parish-scores"><strong>Overall ${avg.toFixed(1)} of 5</strong> &middot; ${q.n} review${q.n === 1 ? '' : 's'}<span class="small">Homily ${Number(q.homily).toFixed(1)} &middot; Likability ${Number(q.likability).toFixed(1)} &middot; Pace (speed only) ${Number(q.pace).toFixed(1)}</span></span>`
+      ? `<span class="parish-scores"><strong>Overall ${fmtAvg(avg)} of 5</strong> &middot; ${q.n} review${q.n === 1 ? '' : 's'}<span class="small">Homily ${fmtAvg(q.homily)} &middot; Likability ${fmtAvg(q.likability)} &middot; Pace (speed only) ${fmtAvg(q.pace)}</span></span>`
       : `<span class="parish-scores"><span class="unrated">${UNRATED_LABEL}</span></span>`;
     return `<li class="parish-priest"><span class="parish-priest-main"><a href="/priest/${q.id}">${esc(displayName(q))}</a> ${tag}</span>${scores}${canReview(q) ? `<a class="btn--review parish-rate" href="/priest/${q.id}/review">Rate</a>` : ''}</li>`;
   };
@@ -6374,7 +6413,7 @@ async function buildSitemaps() {
   files.set('sitemap-locations.xml', urlsetXml(landing.parishes.map((g) => ({ path: locationLandingPath(g.state, g.city, g.parish, g.location_type), lastmod: g.lastmod }))));
   const { rows } = await pool.query(
     `SELECT p.id, ${PROFILE_LASTMOD_SQL} AS lastmod FROM priests p
-     WHERE p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('removed','laicized')
+     WHERE p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('removed','opted_out','laicized')
        AND ${INDEXABLE_PROFILE_SQL} ORDER BY p.id`);
   for (let i = 0; i < rows.length; i += 10000) {
     files.set(`sitemap-profiles-${Math.floor(i / 10000) + 1}.xml`,
@@ -6396,7 +6435,7 @@ app.get('/sitemap.xml', async (req, res) => {
   // so a 1h shared cache adds no staleness beyond the existing cache.
   try {
     const xml = await sitemapFile('sitemap.xml');
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300');
     res.type('application/xml').send(xml);
   }
   catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
@@ -6405,7 +6444,7 @@ app.get('/sitemap-:part.xml', async (req, res) => {
   try {
     const xml = await sitemapFile(`sitemap-${req.params.part}.xml`);
     if (!xml) return res.status(404).type('text/plain').send('Not found');
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300');
     res.type('application/xml').send(xml);
   } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
 });
@@ -6417,6 +6456,12 @@ app.get('/sitemap-:part.xml', async (req, res) => {
 // Render's deploy health check is unchanged; uptime alerting on
 // this endpoint is an owner/account step (docs/RUNBOOK.md).
 let healthCache = { at: 0, ok: false };
+// Deploy marker only: Render's commit SHA, hex-validated and cut to
+// 12 chars. No branch, repo, counts, configuration, or environment.
+function deployCommit() {
+  const v = String(process.env.RENDER_GIT_COMMIT || '').trim().toLowerCase();
+  return /^[0-9a-f]{12,64}$/.test(v) ? v.slice(0, 12) : 'unknown';
+}
 app.get('/healthz', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (Date.now() - healthCache.at > 30000) {
@@ -6430,7 +6475,7 @@ app.get('/healthz', async (req, res) => {
     } catch (e) { ok = false; }
     healthCache = { at: Date.now(), ok };
   }
-  res.status(healthCache.ok ? 200 : 503).json({ status: healthCache.ok ? 'ok' : 'degraded' });
+  res.status(healthCache.ok ? 200 : 503).json({ status: healthCache.ok ? 'ok' : 'degraded', commit: deployCommit() });
 });
 // R2-9 (Batch 1, Dec 8, 2026): RFC 9116 security contact. The
 // contact is the existing site mailbox (already sent as the
@@ -6442,7 +6487,7 @@ app.get('/.well-known/security.txt', (req, res) => { res.setHeader('Cache-Contro
   + 'Expires: 2027-12-08T00:00:00Z\n'
   + 'Canonical: https://ratemyfather.com/.well-known/security.txt\n'
   + 'Preferred-Languages: en\n'); });
-app.get('/robots.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=3600, stale-while-revalidate=3600'); return res.type('text/plain').send(
+app.get('/robots.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300'); return res.type('text/plain').send(
   `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
 // Search Console verification (audit item 6): the meta-tag method is
 // wired into layout() via the GOOGLE_SITE_VERIFICATION env var, and the
@@ -6532,7 +6577,7 @@ app.get('/about', async (req, res) => {
           (${ACTIVE_WHERE}) AS active,
           ${checkedSql} AS checked,
           ${vcSql} AS vc
-        FROM priests WHERE status='approved')
+        FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL}))
       SELECT
       COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE active)::int AS browse,
@@ -6544,7 +6589,7 @@ app.get('/about', async (req, res) => {
       COUNT(*) FILTER (WHERE user_added)::int AS user_added_count,
       COUNT(*) FILTER (WHERE active AND checked AND NOT vc AND life_status IS NOT NULL AND life_status <> 'active')::int AS resolved_in_browse,
       (SELECT COUNT(*)::int FROM parishes) AS parish_count,
-      (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS review_count,
+      (SELECT COUNT(*)::int FROM reviews WHERE ${publicReviewSql()}) AS review_count,
       COUNT(*) FILTER (WHERE state IS NULL OR btrim(state) = '')::int AS no_state,
       COUNT(*) FILTER (WHERE state IS NOT NULL AND btrim(state) <> '' AND state NOT IN ('AL','AK','AZ','AR','CA','CO','CT','DE','DC','FL','GA','HI','ID','IL','IN','IA','KS','KY','LA','ME','MD','MA','MI','MN','MS','MO','MT','NE','NV','NH','NJ','NM','NY','NC','ND','OH','OK','OR','PA','RI','SC','SD','TN','TX','UT','VT','VA','WA','WV','WI','WY','PR','GU','VI','AS','MP'))::int AS other_state
       FROM flags`)).rows[0];
@@ -6696,12 +6741,12 @@ app.get('/moderation', async (req, res) => {
   var responseTimesHtml = '';
   try {
     const r = (await pool.query(`SELECT
-      (SELECT COUNT(*) FROM reviews WHERE status='approved')::int AS published,
+      (SELECT COUNT(*) FROM reviews WHERE ${publicReviewSql()})::int AS published,
       (SELECT COUNT(*) FROM reviews WHERE status='pending')::int AS held,
       (SELECT COUNT(*) FROM reviews WHERE status='rejected')::int AS rejected,
       (SELECT COUNT(*) FROM corrections)::int AS corr_received,
       (SELECT COUNT(*) FROM corrections WHERE status='resolved')::int AS corr_resolved,
-      (SELECT COUNT(*) FROM priest_responses)::int AS responses`)).rows[0];
+      (SELECT COUNT(*) FROM priest_responses WHERE ${publicResponseSql()})::int AS responses`)).rows[0];
     const med = (await pool.query(`SELECT
       (SELECT COUNT(*)::int FROM reports rp JOIN moderation_audit a ON a.action='report_resolved' AND a.target_id=rp.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS report_n,
       (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY EXTRACT(EPOCH FROM (a.created_at - rp.created_at))/86400) FROM reports rp JOIN moderation_audit a ON a.action='report_resolved' AND a.target_id=rp.id WHERE a.created_at > NOW() - INTERVAL '90 days') AS report_med,
@@ -6763,13 +6808,13 @@ app.get('/moderation/reports/2026-q4', async (req, res) => {
   let body = '<p>Counts cover items created in 2026 Q4 (1 October to 31 December 2026) only, by their current status. They are computed from the moderation records each time this page loads; a frozen snapshot table is still staged, so a status decided after the quarter can still move a row between statuses, but no later item can enter these counts.</p>';
   try {
     const r = (await pool.query(`SELECT
-      (SELECT COUNT(*) FROM reviews WHERE status='approved' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS published,
+      (SELECT COUNT(*) FROM reviews WHERE ${publicReviewSql()} AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS published,
       (SELECT COUNT(*) FROM reviews WHERE status='pending' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS held,
       (SELECT COUNT(*) FROM reviews WHERE status='rejected' AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS rejected,
       (SELECT COUNT(*) FROM reports WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS reports,
       (SELECT COUNT(*) FROM corrections WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS corrections,
       (SELECT COUNT(*) FROM legal_notices WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS legal,
-      (SELECT COUNT(*) FROM priest_responses WHERE created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS responses`)).rows[0];
+      (SELECT COUNT(*) FROM priest_responses WHERE ${publicResponseSql()} AND created_at >= DATE '2026-10-01' AND created_at < DATE '2027-01-01')::int AS responses`)).rows[0];
     body += `<ul><li>Reviews published: ${r.published}</li><li>Reviews held: ${r.held}</li><li>Reviews rejected: ${r.rejected}</li><li>Reports received: ${r.reports}</li><li>Correction, reply and removal requests: ${r.corrections}</li><li>Legal notices: ${r.legal}</li><li>Priest or parish responses published: ${r.responses}</li></ul>`;
   } catch (e) { console.error('transparency snapshot failed', e.message); }
   res.send(infoPage('Moderation report 2026 Q4', body, { canonical: '/moderation/reports/2026-q4', statusLine: true, description: 'Quarterly moderation counts for RateMyFather, 2026 Q4.' }));
@@ -6943,7 +6988,7 @@ async function chatSurnameList() {
   if (chatSurnameCache && Date.now() - chatSurnameAt < 3600000) return chatSurnameCache;
   try {
     const { rows } = await pool.query(
-      `SELECT DISTINCT split_part(name, ',', 1) AS surname FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND name LIKE '%,%' AND split_part(name, ',', 1) <> ''`);
+      `SELECT DISTINCT split_part(name, ',', 1) AS surname FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND name LIKE '%,%' AND split_part(name, ',', 1) <> ''`);
     chatSurnameCache = rows.map((r) => ({ raw: r.surname, norm: chatNormText(r.surname) }));
     chatSurnameAt = Date.now();
   } catch (e) { console.error('chat surname list failed', e.message); }
@@ -7091,7 +7136,7 @@ async function chatNameSuggestion(terms) {
       const conds = others.map((_, k) => `(' ' || regexp_replace(name, '[^a-z0-9]+', ' ', 'gi') || ' ') ILIKE $${k + 2}`).join(' AND ');
       const params = [`${searchLikeEscape(s.raw)},%`, ...others.map((t) => `% ${searchLikeEscape(t)} %`)];
       const { rows } = await pool.query(
-        `SELECT id, name FROM priests WHERE status='approved' AND COALESCE(life_status,'') <> 'deceased' AND name ILIKE $1 ${conds ? `AND (${conds})` : ''} ORDER BY name LIMIT 2`,
+        `SELECT id, name FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND name ILIKE $1 ${conds ? `AND (${conds})` : ''} ORDER BY name LIMIT 2`,
         params);
       for (const r of rows) matches.push(r);
       if (matches.length > 1) return null;
@@ -7167,8 +7212,8 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   // R5-7: abuse/misconduct questions get reporting guidance, never
   // a list, a name, or a place parse. The site holds no such
   // information and publishes no allegations.
-  if (/\b(abuse|abused|abusive|accused|accusation|allegation|alleged|misconduct|molest|molested|credibly accused|victim assistance|child protective)\b/.test(lower) || /\breport(ing)?\b[^.]*\b(abuse|priest)\b/.test(lower)) {
-    return res.json({ text: `I cannot identify or list priests accused of abuse or misconduct, and this site holds no such information and publishes no allegations. ${ABUSE_REPORT_TEXT}`, cards: [] });
+  if (isSeriousConcernChat(lower)) {
+    return res.json({ text: `I cannot identify or list priests accused of abuse or misconduct, and this site holds no such information and publishes no allegations. ${SERIOUS_CONCERN_TEXT}`, cards: [] });
   }
   // Whole words only, category named in the question: the site's
   // own "fast Mass" placeholder works, and "quickly tell me about
@@ -7183,9 +7228,9 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   if (/\bhow many priests\b.*\b(on the site|in the directory|in total|total|do you have|listed here)\b/.test(lower) && !/\bin [a-z]+,/.test(lower)) {
     const t = (await pool.query(`SELECT COUNT(*)::int AS total,
       COUNT(*) FILTER (WHERE ${ACTIVE_WHERE})::int AS browse,
-      (SELECT COUNT(DISTINCT priest_id)::int FROM reviews WHERE status='approved') AS rated,
-      (SELECT COUNT(*)::int FROM reviews WHERE status='approved') AS reviews
-      FROM priests WHERE status='approved'`)).rows[0];
+      (SELECT COUNT(DISTINCT priest_id)::int FROM reviews WHERE ${publicReviewSql()}) AS rated,
+      (SELECT COUNT(*)::int FROM reviews WHERE ${publicReviewSql()}) AS reviews
+      FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`)).rows[0];
     const f = (n) => Number(n).toLocaleString();
     return res.json({ text: `The full directory holds ${f(t.total)} approved priest records. The browse directory lists ${f(t.browse)} of them under the current browse rules. ${f(t.rated)} priests have approved reviews, from ${f(t.reviews)} approved reviews in total.`, cards: [] });
   }
@@ -7675,7 +7720,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
             params.push(`%${searchLikeEscape(w)}%`);
             return `${searchNormField('p.parish')} ILIKE $${params.length}`;
           });
-          let where = `p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('deceased','removed','laicized') AND ${conds.join(' AND ')}`;
+          let where = `p.status='approved' AND COALESCE(p.life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND ${conds.join(' AND ')}`;
           if (sc) { params.push(sc.city, sc.state); where += ` AND p.city ILIKE $${params.length - 1} AND p.state = $${params.length}`; }
           // A stated diocese scopes the parish the same way a stated
           // city does (remediation, Dec 3, 2026): "who serves at St.
@@ -7711,7 +7756,7 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
             const verifiedCurrent = isVerifiedCurrent(first);
             const historical = first.life_status && first.life_status !== 'active';
             if (verifiedCurrent) text = `${displayName(first)} currently serves ${atParishPlace(first)}, verified in the site's directory review. Ratings, where shown, are averages of approved reviews.`;
-            else if (historical) text = `${displayName(first)} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${first.life_status.replace(/_/g, ' ')}), not a current assignment.`;
+            else if (historical) text = `${displayName(first)} was listed ${atParishPlace(first)} in the directory, but the listing is historical (status: ${publicLifeLabel(first.life_status)}), not a current assignment.`;
             else text = `${displayName(first)} is listed ${atParishPlace(first)} in the 2017 directory listing; it has not been independently verified as current.`;
           } else {
             text = `${Number(rows.total || rows.length).toLocaleString()} ${(rows.total || rows.length) === 1 ? 'priest is' : 'priests are'} listed at parishes matching that name${scope ? ` in ${scope.city}, ${scope.state}` : dioceseHit ? ` in ${dioceseChatLabel(dioceseHit)}` : ''} in the directory. Current and historical listings are labelled on the cards${(rows.total || rows.length) > cards.length ? `; showing the first ${cards.length}` : ''}; ratings are averages of approved reviews.`;
@@ -7874,8 +7919,8 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         // otherwise no longer listed as serving still answers a direct
         // name question, labelled as a historical listing. Deceased
         // priests stay excluded: their profiles are not served.
-        const h = await pool.query(`SELECT * FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','laicized') AND (${cond}) ORDER BY name LIMIT 10`, like);
-        nameMatchTotal = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','laicized') AND (${cond})`, like)).rows[0].n;
+        const h = await pool.query(`SELECT * FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND (${cond}) ORDER BY name LIMIT 10`, like);
+        nameMatchTotal = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND (${cond})`, like)).rows[0].n;
         rows = h.rows; historical = rows.length > 0;
       }
       // Rank by how many search terms the name actually contains, with a
@@ -7950,10 +7995,10 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
         return res.json({
           text: bishopDisclosureText
             ? `${markerParish
-              ? `${displayName(first)} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              ? `${displayName(first)} is in the directory's historical listings (status: ${publicLifeLabel(first.life_status)}), with no current parish assignment.`
               : `${displayName(first)} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`} ${bishopDisclosureText}`
             : (markerParish
-              ? `${displayName(first)} is in the directory's historical listings (status: ${String(first.life_status || 'not currently serving').replace(/_/g, ' ')}), with no current parish assignment.`
+              ? `${displayName(first)} is in the directory's historical listings (status: ${publicLifeLabel(first.life_status)}), with no current parish assignment.`
               : `${displayName(first)} appears in the directory's historical listings: ${assignmentText(first)}. He is not listed as currently serving there.`),
           cards: bishopDisclosureCards.length ? toCards(priests).concat(bishopDisclosureCards) : toCards(priests),
         });
@@ -8352,6 +8397,9 @@ app.get('/owner', requireOwner, async (req, res) => {
       verdict = isAllegation
         ? '<strong>Recommendation: Reject.</strong> Publishing this would put an unproven claim, severe attack, or threat on a public profile. Steps: reject it here; the writer was already shown the reporting routes (911, law enforcement, Childhelp, diocesan victim assistance); if it names an immediate danger, contact law enforcement yourself; keep no copy outside this queue.'
         : '<strong>Recommendation: Reject.</strong> Private or refused content cannot be approved into public text.';
+    } else if (signalCodes.includes('non_english_review')) {
+      why = `Not in English, or a severe word in another language (${signalText}). This is an approvable human read, never an allegation finding.`;
+      verdict = '<strong>Recommendation: read or translate it before deciding.</strong> Approve only if it is firsthand Mass and homily opinion with no unverified claims; otherwise Reject.';
     } else if (signalCodes.length === 1 && signalCodes[0] === 'spike') {
       why = 'This review was held only because a lot of reviews of this priest arrived in one day. The text itself passed every check.';
       verdict = '<strong>Recommendation: Approve if it reads genuine.</strong>';
@@ -8361,6 +8409,9 @@ app.get('/owner', requireOwner, async (req, res) => {
     } else {
       why = `Screening found: ${signalText || 'borderline wording under older rules'}. It needs a human read before it goes public.`;
       verdict = '<strong>Recommendation: read it carefully, then decide.</strong> Approve only if it reads as honest opinion with no unverified claims; otherwise Reject.';
+    }
+    if (p && ['suspended', 'on_leave', 'deceased', 'retired', 'bishop'].includes(p.life_status)) {
+      why += ` Priest status now: ${p.life_status.replace('_', ' ')}${['suspended', 'on_leave'].includes(p.life_status) ? '; new reviews are closed, so this cannot be approved now' : '; the profile stays public, so a genuine pre-existing review is your call'}.`;
     }
     const dec = (mode, label, cls) => `<form action="/owner/review-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} review of ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
     return `<article class="owner-item">
@@ -8378,6 +8429,8 @@ app.get('/owner', requireOwner, async (req, res) => {
   const abuseRows = abuseFlagged.map(reviewCard).join('');
   const reviewRows = regularReviews.map(reviewCard).join('');
 
+  const suppressedRows = pendingPriests.length ? (await pool.query(
+    `SELECT id, name, parish, city, state, zip, diocese_code, ordination_year FROM priests WHERE life_status IN ('removed','opted_out')`)).rows : [];
   const priestCards = pendingPriests.filter((p) => !parked(`add:${p.id}`)).map((p) => {
     const av = avAddMap.get(p.id);
     const canApply = av && av.classification === 'verified';
@@ -8386,6 +8439,8 @@ app.get('/owner', requireOwner, async (req, res) => {
     else if (av.classification === 'verified') verdict = '<strong>Recommendation: publish with verification.</strong> An official source confirms this priest and his assignment.';
     else if (av.classification === 'contradicted') verdict = '<strong>Recommendation: Reject.</strong> An official source contradicts this submission. You can still edit and publish as owner approved if you know better.';
     else verdict = '<strong>Recommendation: your call.</strong> No official source confirms this priest yet. Edit the fields and publish as owner approved, keep him unpublished, or reject.';
+    const suppressedHit = suppressedRows.map((r) => ({ r, tier: suppressionAssessment(p, r) })).find((x) => x.tier);
+    if (suppressedHit) verdict = `<strong>Suppression ${suppressedHit.tier}:</strong> this resembles a removed or opted-out listing (${esc(suppressedHit.r.name)}${suppressedHit.r.city ? `, ${esc(suppressedHit.r.city)}` : ''}${suppressedHit.r.state ? `, ${esc(suppressedHit.r.state)}` : ''}), shown only here. Publishing is refused unless corrected fields show a different man; otherwise reject.`;
     return `<article class="owner-item">
     <h3>${esc(p.name)}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
@@ -9121,6 +9176,7 @@ async function legacyOwner(req, res, fn, back) {
   let r = null; let failed = false;
   try {
     r = await fn();
+    if (r && r.ok) invalidatePublicCaches();
     if (r && r.ok === false) console.log('owner action refused', req.path, req.params.id || '', r.reason);
   } catch (e) { failed = true; console.error('owner action failed', req.path, e.message); }
   res.redirect(ownerResultUrl(back || '/owner', r, failed));
@@ -9204,6 +9260,7 @@ function ownerActionRoute(path, fn, back) {
     let r = null; let failed = false;
     try {
       r = await fn(req);
+      if (r && r.ok) invalidatePublicCaches();
       if (r && r.ok === false) console.log('owner action refused', path, req.params.id || '', r.reason, r.message || '');
     } catch (e) { failed = true; console.error('owner action failed', path, e.message); }
     res.redirect(ownerResultUrl(back || '/owner', r, failed));

@@ -103,7 +103,7 @@ ok(/cannot investigate or forward/.test(copy.SERIOUS_CONCERN_HTML), 'no forwardi
 
 // Counts read approved only; removed priest cannot be reviewed.
 ok((server.match(/reviews WHERE status='approved'|r\.status='approved'/g) || []).length >= 8, 'public counts approved-only');
-ok(server.includes("life_status === 'removed' || rows[0].life_status === 'laicized'"), 'removed priest review POST 410');
+ok(server.includes("['removed', 'opted_out', 'laicized'].includes(rows[0].life_status)"), 'removed priest review POST 410');
 ok(server.includes("status='approved'`, [pid])"), 'review POST requires approved priest');
 
 // XSS: the one esc() used for review bodies escapes markup.
