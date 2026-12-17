@@ -3765,6 +3765,17 @@ app.get('/browse', async (req, res) => {
   // Captured before state stripping mutates rawWords: the secondary
   // name lookup below searches the name as typed, place words included.
   const secondaryRawWords = [...rawWords];
+  // Operator audit (Dec 17, 2026): the secondary name section is
+  // independent of the primary search construction and results, so
+  // start it now and collect it below. Same query, same population,
+  // same failure fallback; it simply overlaps the primary work
+  // instead of adding its latency after it.
+  const secondaryPromise = q && secondaryRawWords.length
+    ? secondaryNameLookup(secondaryRawWords, 10).catch((e) => {
+      console.error('secondary name lookup failed', e.message);
+      return { rows: [], total: 0 };
+    })
+    : Promise.resolve({ rows: [], total: 0 });
   // A state named in the search box ("Erie Pennsylvania", "Springfield
   // Illinois", or just "Pennsylvania") is a place filter, not a name
   // word: the word matcher only looks at name, parish, and city, so a
@@ -3896,15 +3907,15 @@ app.get('/browse', async (req, res) => {
     // that matches nothing.
     let searchDead = false;
     if (words.length >= 2) {
-      try {
-        for (const w of words) {
-          const ex = await pool.query(
-            `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('name')} ~* $1 OR ${searchNormField('parish')} ~* $1 OR ${searchNormField('city')} ~* $1)) AS yes`,
-            [`\\y${searchRegexEscape(w)}\\y`]);
-          if (ex.rows[0]?.yes) { searchDead = false; break; }
-          searchDead = true;
-        }
-      } catch (e) { console.error('search relevance floor failed', e.message); searchDead = false; }
+      // Each word check is independent. Run them together, preserving
+      // the old semantics exactly: any whole-word hit or any query
+      // failure leaves the search alive; only all-miss is dead.
+      const checks = await Promise.allSettled(words.map((w) => pool.query(
+        `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('name')} ~* $1 OR ${searchNormField('parish')} ~* $1 OR ${searchNormField('city')} ~* $1)) AS yes`,
+        [`\\y${searchRegexEscape(w)}\\y`])));
+      const failed = checks.find((c) => c.status === 'rejected');
+      if (failed) console.error('search relevance floor failed', failed.reason.message);
+      searchDead = !failed && !checks.some((c) => c.status === 'fulfilled' && c.value.rows[0]?.yes);
       if (searchDead) where.push('false');
     }
     // The place phrase this query resolved to, if any: the full phrase
@@ -4017,14 +4028,18 @@ app.get('/browse', async (req, res) => {
         if (cityRows.length) {
           const dom = cityRows[0];
           const C = dom.n;
-          const tRow = await pool.query(
-            `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)`,
-            [`%${searchLikeEscape(placePhrase)}%`]);
-          const T = tRow.rows[0]?.n || 0;
           const namePhrase = placePhrase.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
-          const nRow = await pool.query(
-            `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (' ' || regexp_replace(${searchNormField('name')}, '[^a-z0-9]+', ' ', 'gi') || ' ') ILIKE $1`,
-            [`% ${namePhrase} %`]);
+          // Place-match and name-match counts are independent; fetch
+          // together so place searches pay one round trip, not two.
+          const [tRow, nRow] = await Promise.all([
+            pool.query(
+              `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)`,
+              [`%${searchLikeEscape(placePhrase)}%`]),
+            pool.query(
+              `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (' ' || regexp_replace(${searchNormField('name')}, '[^a-z0-9]+', ' ', 'gi') || ' ') ILIKE $1`,
+              [`% ${namePhrase} %`]),
+          ]);
+          const T = tRow.rows[0]?.n || 0;
           const N = nRow.rows[0]?.n || 0;
           const P = T - C;
           if (C > P && C > N) {
@@ -4177,11 +4192,7 @@ app.get('/browse', async (req, res) => {
   // only real directory records are ever suggested.
   // Secondary name section: runs on any text query, whatever the main
   // list holds, from its own lookup (see secondaryNameLookupQuery).
-  let secondary = { rows: [], total: 0 };
-  if (q && secondaryRawWords.length) {
-    try { secondary = await secondaryNameLookup(secondaryRawWords, 10); }
-    catch (e) { console.error('secondary name lookup failed', e.message); }
-  }
+  const secondary = await secondaryPromise;
   const secondaryShown = secondary.rows.filter((r) => !cards.some((c) => c.p.id === r.id));
   let suggestHtml = '';
   if (!totalCount && !secondary.total && words.length && !FILTERS[filter]) {
