@@ -15,7 +15,7 @@ const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
 const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
-const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
+const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, safeHttpsUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
 const { REGIONS, regionOf, areaForZip } = require('./lib/regions');
@@ -5059,6 +5059,7 @@ app.get('/priest/:id', async (req, res) => {
         <div class="profile-head-main">
         <h1 class="profile-name">${esc(displayName(p))}</h1>
         <p class="profile-meta">${assignment(p)}</p>
+        ${safeHttpsUrl(p.website_url) ? `<p class="profile-website">Website: <a class="tap-link" href="${esc(safeHttpsUrl(p.website_url))}" target="_blank" rel="noopener noreferrer">${esc(p.website_label || safeHttpsUrl(p.website_url))} <span aria-hidden="true">&#8599;</span></a></p>` : ''}
         ${/\[[A-Z]{1,3}\]/.test(p.parish || '') ? '<p class="small">The bracket codes in this listing (such as [A] or [CC]) are shorthand printed in the 2017 directory itself. They are shown exactly as printed.</p>' : ''}
         ${lifeStatusHtml(p)}
         ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
@@ -9399,6 +9400,7 @@ app.post('/owner/review-approve/:id', ownerCsrf, requireOwner, (req, res) => leg
 app.post('/owner/review-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'reject')));
 app.post('/owner/review-delete/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'delete')));
 app.post('/owner/priest-approve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestPublishOwner(ownerQ, Number(req.params.id), req.body || {})));
+app.post('/owner/priest-website/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestWebsiteSet(ownerQ, Number(req.params.id), (req.body || {}).website_url, (req.body || {}).website_label)));
 app.post('/owner/priest-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestRejectOwner(ownerQ, Number(req.params.id))));
 app.post('/owner/priest-delete/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ({ ok: false, reason: 'hard-delete-disabled-use-removal-or-reject' })));
 // Owner verification action (Batch 4, D-4): mints the
