@@ -1771,10 +1771,11 @@
       if (kick) {
         // A touch smaller than the shared big button and kept to one
         // line, so the start card stays on one screen.
-        kick.style.fontSize = '14px';
-        kick.style.padding = '11px 12px';
+        kick.style.fontSize = '16px';
+        kick.style.padding = '14px 20px';
         kick.style.maxWidth = '100%';
-        kick.style.whiteSpace = 'nowrap';
+        kick.style.whiteSpace = 'normal';
+        kick.style.lineHeight = '1.35';
         kick.addEventListener('click', function () { state = 'choose'; showChoose(); });
       }
       var custom = document.getElementById('bowl-custom');
@@ -2192,6 +2193,15 @@
     var bowlFieldGrad = null, bowlLightGrad = null;
     function draw() {
       var ctx = api.ctx;
+      function fitCanvasText(text, x, y, maxWidth, baseSize, weight) {
+        var size = baseSize;
+        ctx.font = (weight || 'bold') + ' ' + size + 'px Georgia';
+        while (size > 9 && ctx.measureText(text).width > maxWidth) {
+          size -= 1;
+          ctx.font = (weight || 'bold') + ' ' + size + 'px Georgia';
+        }
+        ctx.fillText(text, x, y, maxWidth);
+      }
       updateCam();
       // Field: the normal green pitch only (Dec 3). A soft vertical
       // gradient over the mown stripes, so the pitch reads as a lit
@@ -2223,9 +2233,9 @@
         // yards still to go to the far goal: before midfield (y >= 50) the
         // number is 100 - y, and past midfield it is y.
         var yardLabel = String(y >= 50 ? 100 - y : y);
-        ctx.fillText(yardLabel, 8, fy - 5);
+        ctx.fillText(yardLabel, 18, fy - 6);
         ctx.textAlign = 'right';
-        ctx.fillText(yardLabel, GAME_W - 8, fy - 5);
+        ctx.fillText(yardLabel, GAME_W - 18, fy - 6);
         ctx.textAlign = 'left';
       }
       ctx.fillStyle = 'rgba(255,255,255,0.62)';
@@ -2248,7 +2258,7 @@
         ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(GAME_W, ly); ctx.stroke();
         ctx.setLineDash([]);
         ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.font = 'bold 10px Georgia';
-        ctx.fillText('1ST DOWN', 8, ly - 5);
+        ctx.fillText('1ST DOWN', 18, ly - 6);
       }
       // End zone: a deep burgundy gradient, gold goal line, parish name in gold caps.
       var ez = ctx.createLinearGradient(0, screenY(0), 0, screenY(RUNGUN_END_Y));
@@ -2256,8 +2266,8 @@
       ez.addColorStop(1, BOWL_BURGUNDY);
       ctx.fillStyle = ez; ctx.fillRect(0, screenY(0), GAME_W, RUNGUN_END_Y);
       ctx.fillStyle = BOWL_GOLD; ctx.fillRect(0, screenY(RUNGUN_END_Y) - 2, GAME_W, 3);
-      ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.font = 'bold 15px Georgia'; ctx.textAlign = 'center';
-      ctx.fillText(parishName.toUpperCase(), GAME_W / 2, screenY(52));
+      ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.textAlign = 'center';
+      fitCanvasText(parishName.toUpperCase(), GAME_W / 2, screenY(52), GAME_W - 48, 15);
       ctx.textAlign = 'left';
       // Gold X (pass target): a soft halo, a rounded X, a refined label.
       // The ball has landed: the X lights up so the catch window reads
@@ -2278,8 +2288,8 @@
         ctx.moveTo(tx - s, ty - s); ctx.lineTo(tx + s, ty + s);
         ctx.moveTo(tx + s, ty - s); ctx.lineTo(tx - s, ty + s);
         ctx.stroke();
-        ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText(ballHere ? 'CATCH IT!' : 'CATCH HERE', tx, ty - 22);
+        ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.textAlign = 'center';
+        fitCanvasText(ballHere ? 'CATCH IT!' : 'CATCH HERE', Math.max(52, Math.min(GAME_W - 52, tx)), ty - 24, 92, 11);
         ctx.textAlign = 'left';
         // Grace window: once the ball has landed, the circle drains as
         // the grace runs out — get there before it is empty.
@@ -2397,8 +2407,8 @@
       // Held up: a defender in your face, so the player can see why the
       // run to the X has gone slow.
       if (impeded) {
-        ctx.fillStyle = '#ff8a5c'; ctx.font = 'bold 11px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText('HELD UP!', px, pyS - 22); ctx.textAlign = 'left';
+        ctx.fillStyle = '#ff8a5c'; ctx.textAlign = 'center';
+        fitCanvasText('HELD UP!', Math.max(48, Math.min(GAME_W - 48, px)), pyS - 24, 84, 11); ctx.textAlign = 'left';
       }
       // Result slab: burgundy band with a soft shadow, gold rules, what the
       // play earned and why.
@@ -2411,10 +2421,10 @@
         ctx.fillStyle = rg; ctx.fillRect(0, GAME_H / 2 - 32, GAME_W, 64);
         ctx.fillStyle = BOWL_GOLD; ctx.fillRect(0, GAME_H / 2 - 32, GAME_W, 3);
         ctx.fillRect(0, GAME_H / 2 + 29, GAME_W, 3);
-        ctx.fillStyle = '#fff'; ctx.font = 'bold 20px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText(resultMain, GAME_W / 2, GAME_H / 2 - 2);
-        ctx.fillStyle = BOWL_GOLD_BRIGHT; ctx.font = 'bold 13px Georgia';
-        ctx.fillText(resultSub, GAME_W / 2, GAME_H / 2 + 20);
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+        fitCanvasText(resultMain, GAME_W / 2, GAME_H / 2 - 4, GAME_W - 48, 20);
+        ctx.fillStyle = BOWL_GOLD_BRIGHT;
+        fitCanvasText(resultSub, GAME_W / 2, GAME_H / 2 + 20, GAME_W - 48, 13);
         ctx.textAlign = 'left';
       }
       // Floating gain: the yards from the play just ended, rising and
@@ -2429,8 +2439,8 @@
       // Paused veil
       if (paused) {
         ctx.fillStyle = 'rgba(82,18,25,0.88)'; ctx.fillRect(0, 0, GAME_W, GAME_H);
-        ctx.fillStyle = BOWL_PARCHMENT; ctx.font = 'bold 18px Georgia'; ctx.textAlign = 'center';
-        ctx.fillText(hasKeyboard() ? 'Paused \u2014 press P to resume' : 'Paused \u2014 tap Resume', GAME_W / 2, GAME_H / 2); ctx.textAlign = 'left';
+        ctx.fillStyle = BOWL_PARCHMENT; ctx.textAlign = 'center';
+        fitCanvasText(hasKeyboard() ? 'Paused \u2014 press P to resume' : 'Paused \u2014 tap Resume', GAME_W / 2, GAME_H / 2, GAME_W - 48, 18); ctx.textAlign = 'left';
       }
     }
     function loop(t) {

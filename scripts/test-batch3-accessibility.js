@@ -140,7 +140,7 @@ async function main() {
   check('review preserved select + context + attest', review.includes('<option value="1 to 3 years" selected>') && review.includes('value="Sunday &lt;10am&gt;"') && review.includes('name="attest" required checked'));
   check('star radio names include meanings', review.includes('aria-label="4 star, Brisk. Brisk, about 45 to 60 minutes') && review.includes('aria-label="5 star, Shapes my week.') && review.includes('aria-label="2 star, Modest.') && review.includes('What the stars mean'));
   check('pace wording speed only', review.includes('Pace of Mass, speed only') || review.includes('(speed only, not a quality grade)'));
-  check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">Brisk, about 45 to 60 minutes'));
+  check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">4 of 5 · Brisk: Brisk, about 45 to 60 minutes'));
   const add = F.addPriestFormHtml({ name: '', parish: 'St <Mary>' }, [{ field: 'name', message: 'A name is required.' }]);
   check('add-priest error + preserved escaped', add.includes('href="#f-name"') && add.includes('value="St &lt;Mary&gt;"') && add.includes('aria-invalid="true"'));
   check('add-priest state required select of valid codes', add.includes('<select id="f-state" name="state" required') && add.includes('<option value="PA">Pennsylvania</option>') && add.includes('<option value="PR">Puerto Rico</option>'));

@@ -579,7 +579,7 @@ function invalidatePublicCaches() {
 // appears under two names. Review-volume labels keep their own
 // vocabulary in reviewVolumeLabel below.
 const UNRATED_LABEL = 'Not yet rated';
-const REVIEW_CTA_LABEL = 'Write a review';
+const REVIEW_CTA_LABEL = 'Rate this priest';
 const LISTED_PRIESTS_HEADING = 'Listed priests';
 // Meta descriptions cap at 155 characters (P2-9/R2-4, Batch 2).
 // Builders pass the identifying clause first and optional clauses
@@ -1405,7 +1405,7 @@ function priestCard(p, st) {
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
     </a>
-    ${avg == null && canReview(p) ? `<a class="be-first" href="/priest/${p.id}/review">Be the first to rate</a>` : ''}
+    ${canReview(p) ? `<a class="be-first" href="/priest/${p.id}/review">${avg == null ? 'Be the first to rate' : 'Rate this priest'}</a>` : ''}
     ${saveBtn(p, 'Save')}
   </div>`;
 }
@@ -4737,8 +4737,9 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <div class="star-input" data-star-group="${name}">
         ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-${name}-${v}" name="${name}" value="${v}"${required ? ' required' : ''}${chosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS[name][v].label)}. ${esc(ANCHORS[name][v].text)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
+      <div class="star-scale-ends" aria-hidden="true"><span>1 · ${esc(ANCHORS[name][1].label)}</span><span>5 · ${esc(ANCHORS[name][5].label)}</span></div>
       ${fieldErrorHtml(errors, name)}
-      <p class="small" data-anchor="${name}" aria-live="polite">${anchor ? esc(anchor.text) : prompt}</p>
+      <p class="small" data-anchor="${name}" aria-live="polite">${anchor ? `${chosen} of 5 · ${esc(anchor.label)}: ${esc(anchor.text)}` : prompt}</p>
       </fieldset>`;
   };
   const churchChosen = val('church_beauty');
@@ -4748,12 +4749,12 @@ function reviewFormHtml(p, values = {}, errors = []) {
   // accessible name carries its meaning. Optional fields live in
   // one Add more details that re-opens on a validation re-render
   // or whenever it holds a value, so errors can never hide.
-  const meaningsHtml = `<details class="star-meanings"><summary>What the stars mean</summary>${[['pace', 'Pace of Mass (speed only)'], ['homily', 'Homily'], ['likability', 'Likability']].map(([k, label]) => `<p><strong>${label}</strong></p><ul>${[1, 2, 3, 4, 5].map((v) => `<li>${v}, ${esc(ANCHORS[k][v].label)}: ${esc(ANCHORS[k][v].text)}</li>`).join('')}</ul>`).join('')}</details>`;
+  const meaningsHtml = `<details class="star-meanings"><summary>What the stars mean</summary>${[['pace', 'Pace of Mass (speed only)'], ['homily', 'Homily'], ['likability', 'Likability'], ['church_beauty', 'Church beauty (optional, building only)']].map(([k, label]) => `<p><strong>${label}</strong></p><ul>${[1, 2, 3, 4, 5].map((v) => `<li>${v}, ${esc(ANCHORS[k][v].label)}: ${esc(ANCHORS[k][v].text)}</li>`).join('')}</ul>`).join('')}</details>`;
   const optionalFields = ['church_beauty', 'attendance_duration', 'mass_context', 'body'];
   const addMoreOpen = optionalFields.some((k) => errFor(errors, k) || val(k));
   return `  <section class="rate-section">
     <div class="section-head">
-      <p class="lede">Your review is anonymous: no name, no email, no account.</p>
+      <p class="lede">Rate pace, homily, and likability. A written note is optional. Your review is anonymous: no name, no email, no account.</p>
       ${MASS_HOMILY_INTRO_HTML}
     </div>
     <form action="/priest/${p.id}/review" method="post" class="rate-form rate-card${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? ' ratings-complete' : ''}">${formGuardFields()}
@@ -4769,8 +4770,9 @@ function reviewFormHtml(p, values = {}, errors = []) {
         <label class="star-opt star-none"><input type="radio" id="f-church_beauty-none" name="church_beauty" value=""${churchChosen === '' ? ' checked' : ''}><span class="star-none-text">No rating</span></label>
         ${[1, 2, 3, 4, 5].map((v) => `<label class="star-opt"><input type="radio" id="f-church_beauty-${v}" name="church_beauty" value="${v}"${churchChosen === String(v) ? ' checked' : ''} aria-label="${v} star, ${esc(ANCHORS.church_beauty[v].label)}. ${esc(ANCHORS.church_beauty[v].text)}"><span class="star-glyph" aria-hidden="true">&#9733;</span><span class="star-num" aria-hidden="true">${v}</span></label>`).join('')}
       </div>
+      <div class="star-scale-ends" aria-hidden="true"><span>1 · ${esc(ANCHORS.church_beauty[1].label)}</span><span>5 · ${esc(ANCHORS.church_beauty[5].label)}</span></div>
       ${fieldErrorHtml(errors, 'church_beauty')}
-      <p class="small" data-anchor="church_beauty" aria-live="polite">${churchAnchor ? esc(churchAnchor.text) : 'Optional. Pick a rating to see what it means.'}</p>
+      <p class="small" data-anchor="church_beauty" aria-live="polite">${churchAnchor ? `${churchChosen} of 5 · ${esc(churchAnchor.label)}: ${esc(churchAnchor.text)}` : 'Optional. Pick a rating to see what it means.'}</p>
       <p class="small">This rates the building, not the priest. It never affects the priest's score, and it is shown separately on the profile.</p></fieldset>
       <p><label for="f-attendance_duration">How long have you attended this parish or known this priest? (optional)</label> <select id="f-attendance_duration" name="attendance_duration"${fieldAria(errors, 'attendance_duration')}>
         <option value="">Choose</option>${ATTENDANCE_OPTIONS.map((o) => `<option value="${esc(o)}"${val('attendance_duration') === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select>${fieldErrorHtml(errors, 'attendance_duration')}</p>
@@ -4785,7 +4787,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       ${abuseReportHtml(false)}
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion. (required)</label>${fieldErrorHtml(errors, 'attest')}</p>
-      <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--review">Submit review</button></p>
+      <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">Rate all 3 to submit · ${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--review">Submit review</button></p>
     </form>
   </section>`;
 }
@@ -4912,7 +4914,7 @@ app.get('/priest/:id', async (req, res) => {
   // No separate Source row for directory profiles: the listing-status
   // sentence and its deduped source list already say it (P1-8).
   // User-added profiles have no verification block, so they keep one.
-  if (p.user_added) factRows.push('<div><dt>Source</dt><dd>User-added profile</dd></div>');
+  if (p.user_added) factRows.push('<div><dt>Source</dt><dd>Submitted by a visitor and approved through moderation. This profile was not taken from the 2017 Official Catholic Directory.</dd></div>');
   // Verification status from the sweep columns (user-added profiles have
   // no sweep row, so they get no verification claim at all). The facts
   // list comes from verification_facts; the raw source/note columns
@@ -4952,7 +4954,7 @@ app.get('/priest/:id', async (req, res) => {
     <div class="section-head">
       <h2>${REVIEW_CTA_LABEL}</h2>
       <p class="lede">Share your experience from the pews: pace of Mass, homily, and likability, plus an optional note. Your review is anonymous: no name, no email, no account.</p>
-      <p><a class="btn btn--review" href="/priest/${p.id}/review">Write a review</a></p>
+      <p><a class="btn btn--review" href="/priest/${p.id}/review">Rate this priest</a></p>
     </div>
   </section>`;
   // Breadcrumbs, related priests, and published responses (audit items
@@ -5073,11 +5075,11 @@ app.get('/priest/:id', async (req, res) => {
         ${safeHttpsUrl(p.website_url) ? `<p class="profile-website">Website: <a class="tap-link" href="${esc(safeHttpsUrl(p.website_url))}" target="_blank" rel="noopener noreferrer">${esc(p.website_label || safeHttpsUrl(p.website_url))} <span aria-hidden="true">&#8599;</span></a></p>` : ''}
         ${/\[[A-Z]{1,3}\]/.test(p.parish || '') ? '<p class="small">The bracket codes in this listing (such as [A] or [CC]) are shorthand printed in the 2017 directory itself. They are shown exactly as printed.</p>' : ''}
         ${lifeStatusHtml(p)}
-        ${p.user_added ? '<p><span class="badge">User-added profile</span></p>' : ''}
+        ${p.user_added ? '<p><span class="badge">User-added profile</span></p><p class="small">Submitted by a visitor and approved through moderation. The assignment is not verified unless a verified badge below says so.</p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         </div>
         ${scoreBoxLg}
-        ${!canReview(p) ? '' : `<p class="profile-head-review"><a class="btn btn--review" href="/priest/${p.id}/review">Write a review</a></p>`}
+        ${!canReview(p) ? '' : `<p class="profile-head-review"><a class="btn btn--review" href="/priest/${p.id}/review">Rate this priest</a></p>`}
       </header>
       <section class="rating-summary band" aria-labelledby="rating-summary-heading">
         <h2 id="rating-summary-heading">Ratings</h2>
@@ -5259,9 +5261,9 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, add your own honest rating of ${fatherName} on RateMyFather.`, title: displayName(prow) })}${parishPriestCount >= 2 ? ` <a class="btn--review" href="${parishHref}#listed-priests">Rate another priest here</a>` : ''}</p>
   </section>`;
   if (status === 'approved') {
-    res.send(page('Review published', `${reviewConfirmationHtml(status)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
+    res.send(page('Review published', `${reviewConfirmationHtml(status, { pace, homily, likability })}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
   } else {
-    res.send(page('Your review is being reviewed', `${reviewConfirmationHtml(status)}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
+    res.send(page('Your review is being reviewed', `${reviewConfirmationHtml(status, { pace, homily, likability })}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
   }
 });
 

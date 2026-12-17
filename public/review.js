@@ -50,7 +50,7 @@ function initReviewStars() {
       paint(v);
       if (line) {
         var a = anchors[key] && anchors[key][v];
-        var next = a ? a.text : prompt;
+        var next = a ? v + ' of 5 · ' + a.label + ': ' + a.text : prompt;
         if (line.textContent !== next) line.textContent = next;
       }
     }
@@ -76,7 +76,7 @@ function initReviewProgress() {
       return !!(c && c.value);
     }).length;
     var status = form.querySelector('[data-rated-status]');
-    if (status) status.textContent = ratedCount + ' of 3 rated';
+    if (status) status.textContent = 'Rate all 3 to submit · ' + ratedCount + ' of 3 rated';
     form.classList.toggle('ratings-complete', ratedCount === 3);
   }
   form.addEventListener('change', refresh);
