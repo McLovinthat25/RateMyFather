@@ -114,6 +114,7 @@ async function main() {
     grab(serverSrc, 'const REVIEW_CTA_LABEL'),
     grab(serverSrc, 'const ATTENDANCE_OPTIONS'),
     grab(serverSrc, 'const ANCHORS'),
+    grab(serverSrc, 'const STATE_NAMES'),
     "const MASS_TIMING_NOTE = 'timing note';",
     "const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML } = require('../lib/review-copy');",
     "const abuseReportHtml = () => '<p>abuse guidance</p>';",
@@ -142,6 +143,7 @@ async function main() {
   check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">Brisk, about 45 to 60 minutes'));
   const add = F.addPriestFormHtml({ name: '', parish: 'St <Mary>' }, [{ field: 'name', message: 'A name is required.' }]);
   check('add-priest error + preserved escaped', add.includes('href="#f-name"') && add.includes('value="St &lt;Mary&gt;"') && add.includes('aria-invalid="true"'));
+  check('add-priest state required select of valid codes', add.includes('<select id="f-state" name="state" required') && add.includes('<option value="PA">Pennsylvania</option>') && add.includes('<option value="PR">Puerto Rico</option>'));
   const corr = F.correctionFormHtml(9, { type: 'reply', details: 'My reply' }, [{ field: 'details', message: 'Details are required.' }]);
   check('correction preserved type/details', corr.includes('<option value="reply" selected>') && corr.includes('>My reply</textarea>'));
   const legal = F.legalFormHtml({ contact: 'a@b.example' }, [{ field: 'details', message: 'Notice text is required.' }]);

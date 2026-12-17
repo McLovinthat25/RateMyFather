@@ -20,8 +20,7 @@
     const overlaps = r.bottom > window.innerHeight - 96 && r.top < window.innerHeight;
     widget.classList.toggle('chat-hidden', overlaps && panel.hidden);
   };
-  // U-9: hide the Ask button while the on-screen keyboard is open
-  // (visual viewport shrinks) or a text field has focus.
+  // U-9: hide Ask while keyboard open or a field has focus.
   const syncKeyboard = () => {
     if (!widget) return;
     const vv = window.visualViewport;
@@ -54,14 +53,32 @@
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !panel.hidden) { setOpen(false); toggle.focus(); }
   });
-  form.addEventListener('submit', async (e) => {
-    if (typeof gtag === 'function') gtag('event', 'chat_question', { event_category: 'engagement' });
+  // Demo port Dec 17: Reset/Close, chips collapse after first message.
+  const starters = document.getElementById('chat-starters');
+  const resetBtn = document.getElementById('chat-reset');
+  const closeBtn = document.getElementById('chat-close');
+  if (closeBtn) closeBtn.addEventListener('click', () => { setOpen(false); toggle.focus(); });
+  if (resetBtn) resetBtn.addEventListener('click', () => {
+    log.innerHTML = '';
+    greeted = false;
+    if (starters) starters.hidden = false;
+    setOpen(true);
+  });
+  if (starters) starters.addEventListener('click', (e) => {
+    const chip = e.target.closest('.chat-chip');
+    if (chip) ask(chip.textContent.trim());
+  });
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
     const message = input.value.trim();
     if (!message) return;
     input.value = '';
+    ask(message);
+  });
+  async function ask(message) {
+    if (typeof gtag === 'function') gtag('event', 'chat_question', { event_category: 'engagement' });
+    if (starters) starters.hidden = true;
     log.insertAdjacentHTML('beforeend', `<div class="msg"><strong>You:</strong> ${escapeHtml(message)}</div>`);
-    // Wait node is aria-hidden so the live log announces the answer once, not the wait.
     log.insertAdjacentHTML('beforeend', `<div class="msg" id="chat-wait" aria-hidden="true">Thinking…</div>`);
     try {
       const res = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message }) });
@@ -79,7 +96,7 @@
       log.insertAdjacentHTML('beforeend', '<div class="msg">Sorry, that search failed. Please try again.</div>');
     }
     log.scrollTop = log.scrollHeight;
-  });
+  }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   // P1-12: addLink is rendered into innerHTML, so accept only a plain
   // same-origin path. Anything else (javascript:, //host, quotes,

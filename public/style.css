@@ -629,3 +629,16 @@ form input:not([type]),form input[type=text],form input[type=search],form input[
  .rate-card{padding-top:10px}
  .rate-form .star-field:first-of-type{margin-top:0;padding-top:8px}
 }
+/* Demo port Dec 17, 2026: chat header, starter chips, privacy note. */
+.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-weight:700;font-size:14px}
+.chat-head-btns{display:flex;gap:6px}
+.chat-head-btns button{min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;font-size:14px;cursor:pointer}
+.chat-head-btns button:hover{border-color:var(--gold);color:var(--accent)}
+#chat-starters{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
+#chat-starters[hidden]{display:none}
+.chat-chip{min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:var(--accent-soft);color:var(--text);font:inherit;font-size:14px;cursor:pointer;text-align:left}
+.chat-chip:hover{border-color:var(--gold);color:var(--accent)}
+.chat-privacy{margin:0;padding:0 12px 10px}
+/* Demo port Dec 17, 2026: rating attestation checkbox 24px in a 44px row. */
+.rate-form label:has(>input[type="checkbox"]){display:flex;align-items:center;gap:10px;min-height:44px}
+.rate-form input[type="checkbox"]{width:24px;height:24px;flex:none}

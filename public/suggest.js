@@ -108,7 +108,27 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
           if (input.value.trim() !== term) return; // a newer keystroke owns the box now
-          if (!data || (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length)) { close(); return; }
+          if (!data || (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length)) {
+            // Demo port: no-match says so, offers Add this priest.
+            close();
+            box = document.createElement('div');
+            box.className = 'suggest-box';
+            box.setAttribute('role', 'listbox');
+            var none = document.createElement('div');
+            none.className = 'suggest-group';
+            none.textContent = 'No matches for that search';
+            box.appendChild(none);
+            var add = document.createElement('a');
+            add.className = 'suggest-item';
+            add.setAttribute('role', 'option');
+            add.href = '/add-priest';
+            add.textContent = 'Add this priest';
+            box.appendChild(add);
+            items = [add];
+            host.appendChild(box);
+            input.setAttribute('aria-expanded', 'true');
+            return;
+          }
           render(data, term);
         })
         .catch(function () { /* aborted or offline: leave the box as it is */ });
