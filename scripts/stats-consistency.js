@@ -6,11 +6,16 @@
 // 10,558 vs a stale internal 10,571). The definitions are now:
 //
 //   approved reviews   = reviews WHERE status='approved'
-//   verified current   = approved priests, checked (verification_status
-//                        non-empty) AND vf_assignment_current, matching
+//   verified current   = lib verifiedCurrentSqlFor (active, verified,
+//                        typed assignment place, vf_assignment_current,
+//                        evidence current within 12 months), matching
 //                        the About page's mutually exclusive buckets
 //                        (P1-10, Batch 2); the five About bucket rows
 //                        must also sum exactly to the printed total
+//   primary            = lib currentUsParishSqlFor: verified current
+//                        at a US parish. Browse opens on it, and the
+//                        About population cells lead with it and sum
+//                        to the full-directory total
 //   Erie schedules     = parishes in diocese E with a live schedule
 //                        (PARISH_LIVE_SCHEDULE_SQL in server.js:
 //                        current version, >= 1 rule, checked <= 365d)
@@ -26,7 +31,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { verifiedCurrentSqlFor } = require('../lib/verification-facts');
+const { verifiedCurrentSqlFor, currentUsParishSqlFor } = require('../lib/verification-facts');
 
 function loadEnv() {
   if (process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL) return;
@@ -77,6 +82,7 @@ function findNum(html, re, label, failures) {
 
   const [rev] = await sql.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE status='approved'`);
   const [vc] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${verifiedCurrentSqlFor('')}`);
+  const [primary] = await sql.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${currentUsParishSqlFor('')}`);
   const [erie] = await sql.query(`
     SELECT COUNT(*)::int AS n FROM parishes par
     WHERE par.status='active' AND par.diocese_code='E'
@@ -85,7 +91,7 @@ function findNum(html, re, label, failures) {
                     AND sv.status='current' AND sv.checked_at >= CURRENT_DATE - 365
                   WHERE ws.parish_id = par.id
                     AND EXISTS (SELECT 1 FROM schedule_rules sr WHERE sr.schedule_version_id = sv.id))`);
-  const canon = { reviews: rev.n, verified: vc.n, erieSchedules: erie.n };
+  const canon = { reviews: rev.n, verified: vc.n, primary: primary.n, erieSchedules: erie.n };
   console.log('canonical (from DB):', JSON.stringify(canon));
 
   const home = await getText(base + '/');
@@ -112,9 +118,21 @@ function findNum(html, re, label, failures) {
   if (bucketRows.length !== 6 || !bucketTotal) failures.push(`about buckets: expected 5 bucket rows + total, found ${bucketRows.length} row(s)`);
   else if (bucketSum !== bucketTotal.count) failures.push(`about buckets: rows sum ${bucketSum} != total ${bucketTotal.count}`);
 
+  // About population cells: main cell is the primary, rows sum to total.
+  const cellRows = [...about.matchAll(/data-cell="([a-z_]+)" data-count="(\d+)"/g)]
+    .map((m) => ({ key: m[1], count: parseInt(m[2], 10) }));
+  const cellTotal = cellRows.find((b) => b.key === 'total');
+  const cellMain = cellRows.find((b) => b.key === 'main_verified_current_us_parish');
+  const cellSum = cellRows.filter((b) => b.key !== 'total').reduce((a, b) => a + b.count, 0);
+  if (cellRows.length !== 9 || !cellTotal || !cellMain) failures.push(`about population cells: expected 8 cells + total, found ${cellRows.length} row(s)`);
+  else {
+    if (cellSum !== cellTotal.count) failures.push(`about population cells: rows sum ${cellSum} != total ${cellTotal.count}`);
+    if (cellMain.count !== canon.primary) failures.push(`about primary cell ${cellMain.count} != DB primary ${canon.primary}`);
+  }
+
   const browse = await getText(base + '/browse');
-  const browseVc = findNum(browse, /of ([\d,]+) priests/, 'browse verified current', failures);
-  if (browseVc !== null && aboutVc !== null && browseVc !== aboutVc) failures.push(`R5-4 browse verified ${browseVc} != about verified ${aboutVc}`);
+  const browsePrimary = findNum(browse, /of ([\d,]+) current US parish priests/, 'browse primary', failures);
+  if (browsePrimary !== null && browsePrimary !== canon.primary) failures.push(`browse primary ${browsePrimary} != DB primary ${canon.primary}`);
 
   const mod = await getText(base + '/moderation');
   const modPub = findNum(mod, /Reviews published: ([\d,]+)/, 'moderation published', failures);

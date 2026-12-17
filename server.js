@@ -27,7 +27,7 @@ const ownerVerify = require('./lib/owner-verify');
 const ownerActions = require('./lib/owner-actions');
 const { findSuppressedMatch, suppressionAssessment } = require('./lib/suppression');
 const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
-const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, roleTitleAssignment, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor } = require('./lib/verification-facts');
+const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, roleTitleAssignment, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor, currentUsParishSqlFor, isParishCoverageRow, populationCells, US_PARISH_DENOMINATOR } = require('./lib/verification-facts');
 const { lookupLocationRedirect } = require('./lib/location-redirects');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
@@ -568,7 +568,7 @@ function publicResponseSql(a = 'priest_responses') {
 // (removal and merge above all). Third-party/browser caches cannot
 // be purged from here; OG/sitemap max-ages are short for that reason.
 function invalidatePublicCaches() {
-  globalMeansCache = { ...globalMeansCache, at: 0 }; reviewTotalCache = { at: 0, n: 0 };
+  globalMeansCache = { ...globalMeansCache, at: 0 }; reviewTotalCache = { at: 0, n: 0 }; primaryCountCache = { at: 0, n: null, territories: 0 };
   weeklyCache = { at: 0, line: '' }; placeRowsCache.clear(); browseCountCache.clear();
   suggestCache.clear(); directoryLinksCache = null; sitemapCache = { at: 0, files: null };
   chatCityListCache = null; chatSurnameCache = null;
@@ -703,16 +703,30 @@ async function weeklyLineHtml() {
               (SELECT COUNT(DISTINCT p.id)::int FROM verification_facts f JOIN priests p ON p.id = f.priest_id
                 WHERE f.fact_type='assignment_current' AND f.status='current'
                   AND f.verified_at >= CURRENT_DATE - INTERVAL '7 days' AND f.verified_at <= CURRENT_DATE
-                  AND p.status='approved' AND ${ACTIVE_WHERE_P}) AS verified`)).rows[0];
+                  AND p.status='approved' AND ${CURRENT_US_PARISH_SQL_P}) AS verified`)).rows[0];
     const parts = [];
     if (r && r.reviews > 0) parts.push(`${r.reviews} new review${r.reviews === 1 ? '' : 's'}`);
-    if (r && r.verified > 0) parts.push(`${r.verified.toLocaleString()} priest${r.verified === 1 ? '' : 's'} newly verified`);
+    if (r && r.verified > 0) parts.push(`${r.verified.toLocaleString()} current US parish priest${r.verified === 1 ? '' : 's'} newly verified`);
     weeklyCache = { at: Date.now(), line: parts.length ? `<p class="small weekly-line">This week: ${parts.join(' &middot; ')}.</p>` : '' };
   } catch (e) { console.error('weekly line failed', e.message); weeklyCache = { at: Date.now(), line: '' }; }
   return weeklyCache.line;
 }
+// Headline count (Dec 16, 2026): the primary only, cached like the
+// review total, territories stated separately. Null on failure, so
+// the homepage drops the number rather than printing a wrong one.
+let primaryCountCache = { at: 0, n: null, territories: 0 };
+async function primaryPriestCount() {
+  if (primaryCountCache.at && Date.now() - primaryCountCache.at < 5 * 60 * 1000) return primaryCountCache;
+  try {
+    const { rows } = await pool.query(
+      `SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE upper(btrim(state)) IN ('PR','GU','VI','AS','MP'))::int AS territories
+       FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL}`);
+    if (rows[0]) primaryCountCache = { at: Date.now(), n: rows[0].n, territories: rows[0].territories };
+  } catch (e) { console.error('primary count failed', e.message); }
+  return primaryCountCache;
+}
 function earlyRankingLede(n) {
-  return `Ranked with small samples weighted toward the average; review counts are on every card. These are early rankings: the whole directory holds ${n} approved review${n === 1 ? '' : 's'} so far.`;
+  return `Current US parish priests only, ranked with small samples weighted toward the average; review counts are on every card. These are early rankings: the whole directory, including other and historical listings, holds ${n} approved review${n === 1 ? '' : 's'} so far.`;
 }
 function shrunk(n, avg, C) { return (n * Number(avg) + RANK_PRIOR_WEIGHT * C) / (n + RANK_PRIOR_WEIGHT); }
 // SQL fragment for the shrunk score of an aggregate query whose groups
@@ -901,6 +915,38 @@ function staleAssignmentBadge(p) {
   return '<span class="badge badge-historical">Assignment checked, not confirmed current</span>';
 }
 const VERIFIED_CURRENT_SQL_P = verifiedCurrentSqlFor('p');
+// The primary directory (Dec 16, 2026): current verified US parish
+// priests only, the lib predicate that is also the coverage numerator.
+// ACTIVE_WHERE is NOT redefined: it still decides route existence and
+// the secondary browse population, which is what makes this reversible.
+const CURRENT_US_PARISH_SQL = currentUsParishSqlFor('');
+const CURRENT_US_PARISH_SQL_P = currentUsParishSqlFor('p');
+function isCurrentUsParish(p) { return !!p && isVerifiedCurrent(p) && isParishCoverageRow(p); }
+function nonActiveLife(p) {
+  const life = String((p && p.life_status) || '').trim().toLowerCase();
+  return life && life !== 'active' && life !== 'unknown' ? life : '';
+}
+// One population label/badge set (Dec 16, 2026), so a secondary man is
+// never unlabelled and never called unverified when he is verified in
+// a non-parish or non-US assignment. User-added unverified men, who
+// carried no verification badge at all before, read not yet verified.
+function secondaryPopulationLabel(p) {
+  if (isCurrentUsParish(p)) return 'Current US parish priest';
+  if (isVerifiedCurrent(p)) return 'Verified current assignment, outside the current US parish directory';
+  const life = nonActiveLife(p);
+  if (life) { const w = publicLifeLabel(life); return w.charAt(0).toUpperCase() + w.slice(1) + ' (other or historical listing)'; }
+  if (staleAssignmentBadge(p)) return 'Assignment checked, not confirmed current';
+  return 'Not yet verified';
+}
+function populationBadge(p) {
+  if (isCurrentUsParish(p)) return '<span class="badge badge-verified">Verified</span>';
+  if (isVerifiedCurrent(p)) return '<span class="badge badge-verified">Verified current, other listing</span>';
+  const life = nonActiveLife(p);
+  if (life) { const w = publicLifeLabel(life); return `<span class="badge badge-historical">${esc(w.charAt(0).toUpperCase() + w.slice(1))}</span>`; }
+  return staleAssignmentBadge(p) || (p.user_added
+    ? '<span class="badge badge-historical">Not yet verified</span>'
+    : '<span class="badge badge-historical">Unverified 2017 listing</span>');
+}
 // Some directory parish values already end with their city
 // ("Holy Family Parish, Pawtucket"). Composing the city again after
 // such a parish ("Pawtucket in Pawtucket, RI") repeats it, so the
@@ -1335,7 +1381,7 @@ function priestCard(p, st) {
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
       ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
-      ${isVerifiedCurrent(p) ? '<span class="badge badge-verified">Verified</span>' : (!p.user_added ? (staleAssignmentBadge(p) || '<span class="badge badge-historical">Unverified 2017 listing</span>') : '')}
+      ${populationBadge(p)}
       ${avgLine(st)}
     </span>
     <span class="chevron" aria-hidden="true">&rsaquo;</span>
@@ -2352,7 +2398,7 @@ app.get('/', async (req, res) => {
       `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability,
               (AVG(r.homily) + AVG(r.likability)) / 2 AS overall, MAX(r.created_at) AS latest
        FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id HAVING COUNT(r.id) >= 3 ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, MAX(r.created_at) DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
+       WHERE p.status='approved' AND ${CURRENT_US_PARISH_SQL_P} GROUP BY p.id HAVING COUNT(r.id) >= 3 ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, MAX(r.created_at) DESC, COUNT(r.id) DESC, p.id LIMIT 3`);
     let homeRows = rows;
     let homeHeading = 'Highest rated';
     if (homeRows.length < 3) {
@@ -2360,7 +2406,7 @@ app.get('/', async (req, res) => {
       homeRows = (await pool.query(
         `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability, MAX(r.created_at) AS latest
          FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-         WHERE p.status='approved' AND ${ACTIVE_WHERE_P} GROUP BY p.id ORDER BY MAX(r.created_at) DESC, p.id LIMIT 6`)).rows;
+         WHERE p.status='approved' AND ${CURRENT_US_PARISH_SQL_P} GROUP BY p.id ORDER BY MAX(r.created_at) DESC, p.id LIMIT 6`)).rows;
     }
     if (homeRows.length) {
       const totalReviews = await approvedReviewTotal();
@@ -2368,11 +2414,11 @@ app.get('/', async (req, res) => {
       ratingsHtml = `<section class="home-section">
     <div class="section-head">
     <h2>${homeHeading}</h2>
-    <p class="lede">Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with only ${totalReviews} approved reviews in the whole directory so far, most scores are preliminary. Every score carries its review count.</p>
+    <p class="lede">Current US parish priests only. Overall average is homily and likability; pace of Mass is speed only and is not part of the score. Rankings weight small samples toward the overall average, and with only ${totalReviews} approved reviews in the whole directory so far, most scores are preliminary. Every score carries its review count.</p>
     ${weeklyLine}
     </div>
     <div class="cards">${homeRows.map((p) => priestCard(p, { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability })).join('')}</div>
-    <p class="section-more"><a href="/browse?rated=rated&amp;sort=top">All rated priests, highest first</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed first</a></p>
+    <p class="section-more"><a href="/browse?rated=rated&amp;sort=top">All rated current US parish priests, highest first</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed first</a></p>
     </section>`;
     }
   } catch (e) { console.error('top-rated query failed', e.message); }
@@ -2444,21 +2490,25 @@ app.get('/', async (req, res) => {
   const discoverHtml = `<section class="home-section discover">
     <div class="section-head">
     <h2>Discover priests and parishes</h2>
-    <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and whose assignment is verified current.</p>
+    <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and who is a current US parish priest.</p>
     </div>
     <div class="discover-grid">
     <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, ${erieSchedulePhrase}, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/erie">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
     <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
-    <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Verified current assignments</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
+    <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Current US parish priests</a> &middot; <a href="/browse?assign=listing">Other and historical listings</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
     </div>
     </section>`;
+  const primaryCount = await primaryPriestCount();
+  const heroCountHtml = primaryCount.n == null ? ''
+    : `<p class="small">${primaryCount.n.toLocaleString()} of ${US_PARISH_DENOMINATOR.label} are verified current at a US parish here, including ${primaryCount.territories.toLocaleString()} in US territories. Other and historical listings are kept separate, never in that number.</p>`;
   res.send(page('Home', `
     <section class="hero">
       <div class="hero-photo">
         <div class="hero-copy">
           <p class="hero-kicker">Catholic priest ratings</p>
           <h1>Find your Father.<br><span class="accent">Rate your Mass.</span></h1>
-          <p class="tagline">Anonymous ratings of pace of Mass, homily, and likability, from the pews.</p>
+          <p class="tagline">Current US parish priests, verified against current sources. Anonymous ratings of pace of Mass, homily, and likability, from the pews.</p>
+          ${heroCountHtml}
           <form action="/browse" method="get" class="hero-search">
             <div class="search">
               <span class="search-field">${searchIcon}<input name="q" placeholder="Name, parish, city, state, or ZIP" aria-label="Search by name, parish, city, state, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span>
@@ -2475,7 +2525,7 @@ app.get('/', async (req, res) => {
     ${verseHtml}
     ${triviaHtml}`, '', {
     fullTitle: 'RateMyFather | Parish Priest Ratings and Reviews from the Pews',
-    description: 'Anonymous ratings and reviews of Catholic priests: pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese.',
+    description: 'Anonymous ratings and reviews of current US parish priests: pace of Mass, homily, and likability. Search by name, parish, city, state, or diocese.',
     canonical: '/',
     jsonLd: {
       '@context': 'https://schema.org',
@@ -2846,7 +2896,7 @@ app.get('/api/places/dioceses', async (req, res) => {
 // directory listings.
 const suggestCache = new Map();
 app.get('/api/search/suggest', async (req, res) => {
-  const empty = { priests: [], places: [] };
+  const empty = { priests: [], otherPriests: [], places: [] };
   const rawWords = String(req.query.q || '').slice(0, 80).trim().split(/\s+/).filter(Boolean)
     .filter((t) => !/^\d{5}$/.test(t)).slice(0, 6);
   const SUGGEST_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from']);
@@ -2882,7 +2932,7 @@ app.get('/api/search/suggest', async (req, res) => {
       cityParts.push(`${searchNormField('city')} ILIKE $${cityParams.length}`);
     }
     const cityPromise = pool.query(
-      `SELECT city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${cityParts.join(' OR ')}) AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY city, state ORDER BY n DESC, city LIMIT 3`,
+      `SELECT city, state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND (${cityParts.join(' OR ')}) AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY city, state ORDER BY n DESC, city LIMIT 3`,
       cityParams).then((r) => r.rows);
     let relExpr = `(${relParts.join(' + ')})`;
     // Surname boost (Dec 6, 2026 audit): directory names are stored
@@ -2900,7 +2950,7 @@ app.get('/api/search/suggest', async (req, res) => {
       const phrase = words.join(' ');
       const phraseLike = `%${searchLikeEscape(phrase)}%`;
       const ex = await pool.query(
-        `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)) AS yes`,
+        `SELECT EXISTS(SELECT 1 FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND (${searchNormField('city')} ILIKE $1 OR ${searchNormField('parish')} ILIKE $1)) AS yes`,
         [phraseLike]);
       if (!ex.rows[0]?.yes) {
         const nameAll = params.slice(0, words.length).map((_, i) => `${searchNormField('name')} ILIKE $${i + 1}`).join(' AND ');
@@ -2908,11 +2958,18 @@ app.get('/api/search/suggest', async (req, res) => {
       }
     }
     const priestRows = (await pool.query(
-      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, vf_life_verified, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, vf_life_verified, assignment_location_type, user_added FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
+    // Secondary group from the same name lookup browse uses: a man
+    // outside the primary directory is findable here, labelled, and
+    // never mixed into the primary group above.
+    let otherRows = [];
+    try { otherRows = (await secondaryNameLookup(rawWords, 3)).rows; }
+    catch (e) { console.error('suggest secondary lookup failed', e.message); }
     const cityRows = await cityPromise;
     const payload = {
       priests: priestRows.map((p) => ({ id: p.id, name: displayName(p), detail: assignmentText(p) })),
+      otherPriests: otherRows.map((p) => ({ id: p.id, name: displayName(p), detail: `${secondaryPopulationLabel(p)} — ${assignmentText(p)}` })),
       places: cityRows.map((c) => ({ label: `${c.city}, ${c.state}`, n: c.n, href: `/browse?state=${encodeURIComponent(c.state)}&city=${encodeURIComponent(c.city)}` })),
     };
     if (suggestCache.size >= 300) suggestCache.delete(suggestCache.keys().next().value);
@@ -3426,7 +3483,7 @@ app.get('/games', async (req, res) => {
   <section class="home-section">
   <div class="section-head">
   <h2>Find your own priest</h2>
-  <p class="lede">The games are the warm-up act; the directory is the point. Every priest in it can be rated by the people in his pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
+  <p class="lede">The games are the warm-up act; the directory is the point. Current US parish priests can be rated by the people in their pews, on pace of Mass, homily, and likability. Find your parish priest, see what his parishioners say, and add your own honest rating.</p>
   <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a class="tap-link" href="/how">How ratings work</a></p>
   </div>
   </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: twelve games for the Twelve Apostles, with a leaderboard for every game.' }));
@@ -3515,11 +3572,13 @@ function effectiveAutoVerifyMode() {
 const INACTIVE_LIFE_SET = new Set(['deceased', 'retired', 'laicized', 'removed', 'opted_out', 'suspended', 'on_leave', 'bishop']);
 // THE ratability predicate (Dec 15, 2026): profile, cards, saved,
 // meta, review GET and review POST all read this one function, so a
-// form can never be offered where the submit 404s. Retired priests
-// stay ratable, as the profile and form always offered; directory-
-// section ratability is an owner decision, not changed here.
+// form can never be offered where the submit 404s. Retired ratings
+// closed Dec 16, 2026 with the current-US-parish separation (deceased
+// were already closed); existing reviews stay visible, and unverified
+// men stay ratable, labelled. Directory-section ratability is an
+// owner decision, not changed here.
 function canReview(p) {
-  return !!p && !(INACTIVE_LIFE_SET.has(p.life_status) && p.life_status !== 'retired');
+  return !!p && !INACTIVE_LIFE_SET.has(p.life_status);
 }
 const FILTERS = { quick: 'pace', homily: 'homily', lovable: 'likability' };
 // Multi-word search helpers. A query like "Erie Saint George" is split into
@@ -3587,6 +3646,65 @@ function qualifyPriestFragment(w) {
     .replace(/\bzip\b/g, 'p.zip');
 }
 const FILTER_LABELS = { quick: 'Fastest Masses', homily: 'Best homilies', lovable: 'Most likable' };
+// Secondary name lookup (Dec 16, 2026): the guarantee that a man
+// outside the current US parish directory is still findable by name.
+// Its OWN SQL and params, name field only. It inherits nothing from
+// the browse main list: not the browse-visible population, not an
+// explicit state/city/diocese/region, not the relevance floor, the
+// place-phrase or city gates, dominant-city or ZIP restriction, the
+// too-general dead end, and not rated/kind/category conditions. Those
+// decide what the main list is, not whether a man exists.
+// Population: approved, not removed/opted-out/laicized, not primary
+// (unverified, stale, moved, user-added, non-parish, non-US, missing
+// state, retired, deceased, bishop, suspended, on leave). Matching is
+// scored, never all-words-AND, so an extra place word ("John Smith
+// Erie") costs nothing: qualify on two whole-word name tokens, any
+// exact surname, or a lone 3+ letter name substring. Two-letter
+// tokens are exact-surname only. A role word ranks bishops first
+// rather than hard-filtering on a possibly stale life status. Known
+// trade-off, accepted: a place query can surface a few men who share
+// the place's name, capped and labelled below the primary list.
+function secondaryNameLookupQuery(rawWords, limit) {
+  const stop = new Set(['the', 'and', 'for', 'with', 'from']);
+  const input = Array.isArray(rawWords) ? rawWords : String(rawWords || '').trim().split(/\s+/).filter(Boolean);
+  const tokens = [...new Set(input.map(searchNormWord).filter((w) => w.length >= 2 && !stop.has(w)))].slice(0, 10);
+  if (!tokens.length) return null;
+  const params = [];
+  const whole = [];
+  const surnames = [];
+  let singleSubstring = '';
+  for (const w of tokens) {
+    params.push(`%${searchLikeEscape(w)}%`);
+    const likePh = `$${params.length}`;
+    const surname = browseSurnameSql(likePh);
+    surnames.push(surname);
+    if (w.length === 2) { whole.push(surname); continue; }
+    params.push(`\\y${searchRegexEscape(w)}\\y`);
+    whole.push(`(${searchNormField('name')} ~* $${params.length})`);
+    if (tokens.length === 1) singleSubstring = `(${searchNormField('name')} ILIKE ${likePh})`;
+  }
+  const matched = `(${whole.map((e) => `(CASE WHEN ${e} THEN 1 ELSE 0 END)`).join(' + ')})`;
+  const surnameAny = `(${surnames.join(' OR ')})`;
+  const qualify = `(${matched} >= 2 OR ${surnameAny}${singleSubstring ? ` OR ${singleSubstring}` : ''})`;
+  const where = `status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL}) AND NOT (${CURRENT_US_PARISH_SQL}) AND ${qualify}`;
+  const bishopBoost = tokens.some((w) => ['bishop', 'archbishop', 'eparch'].includes(w))
+    ? `(CASE WHEN life_status = 'bishop' THEN 1 ELSE 0 END) DESC, ` : '';
+  const lim = Math.max(1, Math.min(25, parseInt(limit, 10) || 10));
+  return {
+    tokens, params,
+    sql: `SELECT * FROM priests WHERE ${where} ORDER BY ${matched} DESC, ${bishopBoost}(CASE WHEN ${surnameAny} THEN 1 ELSE 0 END) DESC, name, id LIMIT ${lim}`,
+    countSql: `SELECT COUNT(*)::int AS n FROM priests WHERE ${where}`,
+  };
+}
+async function secondaryNameLookup(rawWords, limit) {
+  const q = secondaryNameLookupQuery(rawWords, limit);
+  if (!q) return { rows: [], total: 0 };
+  const [rows, total] = await Promise.all([
+    pool.query(q.sql, q.params).then((r) => r.rows),
+    pool.query(q.countSql, q.params).then((r) => r.rows[0].n),
+  ]);
+  return { rows, total };
+}
 
 app.get('/browse', async (req, res) => {
   const { q = '', city = '', diocese: rawDiocese = '', region = '', zip: legacyZip = '', filter: rawFilter = '' } = req.query;
@@ -3622,6 +3740,9 @@ app.get('/browse', async (req, res) => {
   const zipMatch = q.match(/\b\d{5}\b/);
   const zip = zipMatch ? zipMatch[0] : legacyZip;
   let rawWords = q.trim().split(/\s+/).filter(Boolean).filter((t) => !/^\d{5}$/.test(t)).slice(0, 10);
+  // Captured before state stripping mutates rawWords: the secondary
+  // name lookup below searches the name as typed, place words included.
+  const secondaryRawWords = [...rawWords];
   // A state named in the search box ("Erie Pennsylvania", "Springfield
   // Illinois", or just "Pennsylvania") is a place filter, not a name
   // word: the word matcher only looks at name, parish, and city, so a
@@ -3937,8 +4058,15 @@ app.get('/browse', async (req, res) => {
   const minrevRaw = parseInt(req.query.minrev, 10);
   const minrev = Number.isFinite(minrevRaw) && minrevRaw >= 1 && minrevRaw <= 50 ? minrevRaw : 0;
   const assignExplicit = ['current', 'listing', 'all'].includes(String(req.query.assign || '')) ? String(req.query.assign) : '';
-  const assignParam = assignExplicit || ((q || FILTERS[filter] || ratedParam) ? 'all' : 'current');
   const kindParam = LISTING_KINDS.includes(String(req.query.kind || '')) ? String(req.query.kind) : '';
+  // Primary by default (Dec 16, 2026), including text search, category
+  // and rated views: assign=current is now current US parish priests,
+  // assign=listing the other browse-visible listings, assign=all the
+  // explicit full browse directory, labelled as mixed wherever it
+  // prints. An explicitly non-US place or non-parish listing type
+  // cannot be primary, so those explicit choices open secondary.
+  const secondaryImplied = (state && (state.toLowerCase() === OUTSIDE_US || isNonUsState(state))) || (kindParam && kindParam !== 'parish');
+  const assignParam = assignExplicit || (secondaryImplied ? 'listing' : 'current');
   const dirCondsFor = (idRef, colRef, lifeRef, verifRef, vfRef, dateRef, typeRef) => {
     const conds = [];
     const existsRv = `EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = ${idRef} AND rv.status='approved')`;
@@ -3951,9 +4079,9 @@ app.get('/browse', async (req, res) => {
     // (vf_assignment_current): the legacy life/verification test is
     // retained inside the vf derivation, and the kind test stays as
     // the SQL mirror of the card label.
-    const vcRef = verifiedCurrentSql({ life: lifeRef, verification: verifRef, parish: colRef, type: typeRef, vf: vfRef, currentAsOf: dateRef });
-    if (assignParam === 'current') conds.push(vcRef);
-    if (assignParam === 'listing') conds.push(`NOT ${vcRef}`);
+    const primaryRef = currentUsParishSqlFor(idRef.startsWith('p.') ? 'p' : '');
+    if (assignParam === 'current') conds.push(primaryRef);
+    if (assignParam === 'listing') conds.push(`NOT ${primaryRef}`);
     if (kindParam) conds.push(`${kindExpr} = '${kindParam}'`);
     return conds;
   };
@@ -4025,8 +4153,16 @@ app.get('/browse', async (req, res) => {
   // first letters in the normalized name field; the nearest few by
   // edit distance are offered as profile links. Nothing is guessed:
   // only real directory records are ever suggested.
+  // Secondary name section: runs on any text query, whatever the main
+  // list holds, from its own lookup (see secondaryNameLookupQuery).
+  let secondary = { rows: [], total: 0 };
+  if (q && secondaryRawWords.length) {
+    try { secondary = await secondaryNameLookup(secondaryRawWords, 10); }
+    catch (e) { console.error('secondary name lookup failed', e.message); }
+  }
+  const secondaryShown = secondary.rows.filter((r) => !cards.some((c) => c.p.id === r.id));
   let suggestHtml = '';
-  if (!totalCount && words.length && !FILTERS[filter]) {
+  if (!totalCount && !secondary.total && words.length && !FILTERS[filter]) {
     try {
       const longest = [...words].sort((a, b) => b.length - a.length)[0];
       const cand = (await pool.query(
@@ -4085,42 +4221,27 @@ app.get('/browse', async (req, res) => {
     return parts.length ? '/browse?' + parts.join('&') : '/browse';
   };
   if (pageNum > pageCount && totalCount > 0) return res.redirect(pageQs(pageCount));
-  // Full-directory note (product upgrade, Dec 4, 2026): browse lists
-  // only the open population (ACTIVE_WHERE), so a search for a bishop,
-  // a retired priest, or another resolved listing returns zero results
-  // even though the profile exists and opens by direct link — the
-  // December 2026 "Hebda" search that found nothing is the case in
-  // point. On a zero-result name search, check the full directory for
-  // servable (approved, non-deceased) profiles outside the browse
-  // population and name them, so the visitor reaches the profile
-  // instead of a dead end. The browse population itself is unchanged:
-  // nothing excluded is added to the results, and deceased profiles
-  // are never named (their pages 404).
-  let dirNoteHtml = '';
-  if (q && totalCount === 0 && words.length) {
-    try {
-      const conds = words.map((w, i) => `name ILIKE '%' || $${i + 1} || '%'`);
-      const { rows: dirRows } = await pool.query(
-        `SELECT id, name, city, state, life_status FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN ('deceased','removed','opted_out','laicized') AND NOT (${ACTIVE_WHERE}) AND ${conds.join(' AND ')} ORDER BY name LIMIT 5`,
-        words.map((w) => searchLikeEscape(w)));
-      if (dirRows.length) {
-        const items = dirRows.map((r) => {
-          const st = String(r.life_status || '').replace(/_/g, ' ');
-          const place = [r.city, r.state].filter(Boolean).join(', ');
-          return `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${st ? ` &mdash; ${esc(st)}` : ''}${place ? `, ${esc(place)}` : ''}</li>`;
-        }).join('');
-        dirNoteHtml = `<div class="notice dir-note"><p><strong>Not in the browse directory, but in the full directory.</strong> Browse lists priests whose listings are still open; bishops, retired priests, and other resolved listings are kept in the full directory, and their profiles still open:</p><ul>${items}</ul></div>`;
-      }
-    } catch (e) { console.error('directory note query failed', e.message); }
+  // The secondary section, below the main list and never mixed into
+  // it: other and historical listings matching the name as typed,
+  // each card carrying its population badge and reason. This replaces
+  // the old zero-result-only full-directory note, which excluded
+  // deceased men and could never reach unverified men in browse.
+  let secondaryHtml = '';
+  if (secondaryShown.length) {
+    const secStats = await statsFor(secondaryShown.map((r) => r.id));
+    secondaryHtml = `<section class="home-section"><div class="section-head"><h2>Other and historical listings matching this name</h2>`
+      + `<p class="small">${secondary.total.toLocaleString()} other or historical listing${secondary.total === 1 ? '' : 's'} match${secondary.total === 1 ? 'es' : ''} this name. These are not current US parish priests: each card says why (not yet verified, a verified non-parish or non-US assignment, retired, deceased, or another resolved listing). Removed listings are never shown.</p></div>`
+      + `<div class="cards">${secondaryShown.map((r) => priestCard(r, secStats[r.id]) + `<p class="small">${esc(secondaryPopulationLabel(r))}</p>`).join('')}</div>`
+      + `<p class="section-more"><a href="/browse?q=${encodeURIComponent(q)}&amp;assign=listing">Browse other and historical listings for this search</a></p></section>`;
   }
   // A category filter with no results means nobody has been rated yet
   // (production has no reviews), not a broken search: say so plainly.
   const emptyHtml = FILTERS[filter]
-    ? `<div class="empty-state"><p>No priests have been rated yet.</p><p class="small">This list only shows rated priests, and nobody has rated one yet. Be the first to rate a priest you know.</p><div class="btnrow"><a class="btn" href="/browse">Browse all priests</a></div></div>`
-    : `<div class="empty-state"><p>No priests matched that search.</p><p class="small">If the priest is not listed, you can submit them for moderation review.</p><div class="btnrow"><a class="btn" href="/add-priest">Add this priest</a> <a class="btn btn-secondary" href="/browse">Clear search and filters</a></div></div>`;
+    ? `<div class="empty-state"><p>No current US parish priests have been rated yet in this view.</p><p class="small">This ranking covers current US parish priests only. Be the first to rate a priest you know.</p><div class="btnrow"><a class="btn" href="/browse">Browse current US parish priests</a></div></div>`
+    : `<div class="empty-state"><p>${secondaryShown.length ? 'No current US parish priests matched that search. Other and historical listings matching the name are below.' : 'No priests matched that search.'}</p><p class="small">If the priest is not listed, you can submit them for moderation review.</p><div class="btnrow"><a class="btn" href="/add-priest">Add this priest</a> <a class="btn btn-secondary" href="/browse">Clear search and filters</a></div></div>`;
   const body = cards.length
     ? cards.map((c) => priestCard(c.p, c.st)).join('')
-    : dirNoteHtml + emptyHtml;
+    : emptyHtml;
   const firstShown = totalCount ? offset + 1 : 0;
   const lastShown = Math.min(totalCount, offset + PAGE_SIZE);
   // A one-priest page reads "Showing 3,101 of 3,101", not "3,101–3,101".
@@ -4131,8 +4252,11 @@ app.get('/browse', async (req, res) => {
   const sortNote = FILTERS[filter] ? ` &middot; ranked by ${FILTERS[filter] === 'pace' ? 'pace of Mass' : FILTERS[filter]}, adjusted for sample size`
     : ratedParam === 'unrated' && ['top', 'most', 'recent'].includes(sort) ? ' &middot; name, A to Z (nobody in this set is rated yet)'
     : sort === 'top' ? ' &middot; highest rated first' : sort === 'most' ? ' &middot; most reviewed first' : sort === 'recent' ? ' &middot; most recently reviewed first' : sort === 'name' ? ' &middot; name, A to Z' : words.length ? ' &middot; best matches first' : ' &middot; rated first, then A to Z';
+  const populationNoun = assignParam === 'current' ? 'current US parish priest'
+    : assignParam === 'listing' ? 'other or historical browse listing'
+    : 'browse-directory listing (current, other, and unverified, mixed)';
   const matchLine = cards.length
-    ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} priest${totalCount === 1 ? '' : 's'}${sortNote}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
+    ? `<p class="match-count">Showing ${shownRange} of ${totalCount.toLocaleString()} ${populationNoun}${totalCount === 1 ? '' : 's'}${sortNote}${pageCount > 1 ? ` &middot; page ${pageNum} of ${pageCount}` : ''}</p>`
     : '';
   // Pager: previous / next plus a small window of page numbers around the
   // current page, so a common search (John: 3,101 priests, 63 pages) can
@@ -4156,17 +4280,19 @@ app.get('/browse', async (req, res) => {
     </nav>`;
   }
   // The page lede: what this list is, in one line.
-  const browseLede = filter === 'quick'
-    ? 'Priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
+  const browseLede = assignParam !== 'current'
+    ? 'Search by name, parish, or city in the population named below. Other and historical listings are always labelled and never counted as current US parish priests.'
+    : filter === 'quick'
+    ? 'Current US parish priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
     : filter === 'homily'
-      ? 'Preaching worth sitting still for, ranked by homily, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
+      ? 'Current US parish priests whose preaching is worth sitting still for, ranked by homily, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
       : filter === 'lovable'
-        ? 'Priests people would cross town to see, ranked by likability, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
+        ? 'Current US parish priests people would cross town to see, ranked by likability, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
         : regionValid && region !== 'Other listings'
-          ? `Priests listed in the ${region} (${REGIONS[region].map((c) => stateName(c)).join(', ')}), with ratings and reviews from the pews where they exist. A listing is the 2017 directory record unless it is marked verified current.`
+          ? `Current US parish priests in the ${region} (${REGIONS[region].map((c) => stateName(c)).join(', ')}), verified against current sources, with ratings and reviews from the pews where they exist.`
           : region === 'Other listings'
-            ? 'Listings outside the four census regions: territories and other directory values. A listing is the 2017 directory record unless it is marked verified current.'
-            : 'Search by name, parish, or city. A 5-digit ZIP in the box finds priests near that area.';
+            ? 'Current US parish priests outside the four census regions, including US territories. Other listings matching a name appear in their own labelled section.'
+            : 'Search current US parish priests by name, parish, or city. A 5-digit ZIP in the box finds priests near that area. Other and historical listings matching a name appear below, labelled.';
   // Active filters, as removable chips: each chip links to the same search
   // minus that one filter, so a visitor can see what is narrowing the list
   // and drop one piece at a time. Place filters arrive by URL (home region
@@ -4194,7 +4320,7 @@ app.get('/browse', async (req, res) => {
   if (FILTERS[filter]) chipDefs.push(['filter', esc(FILTER_LABELS[filter])]);
   if (ratedParam) chipDefs.push(['rated', ratedParam === 'rated' ? 'Rated only' : UNRATED_LABEL]);
   if (minrev) chipDefs.push(['minrev', `At least ${minrev} review${minrev === 1 ? '' : 's'}`]);
-  if (assignExplicit || FILTERS[filter] || ratedParam || q) chipDefs.push(['assign', assignParam === 'current' ? 'Verified current assignment' : assignParam === 'all' ? 'Verified and unverified' : '2017 listing (not verified current)', !assignExplicit]);
+  if (assignExplicit || FILTERS[filter] || ratedParam || q) chipDefs.push(['assign', assignParam === 'current' ? 'Current US parish priests' : assignParam === 'all' ? 'Full browse directory (mixed)' : 'Other and historical listings', !assignExplicit]);
   if (kindParam) chipDefs.push(['kind', `Listing type: ${KIND_LABELS[kindParam]}`]);
   const chipsHtml = chipDefs.length
     ? `<p class="filter-chips"><span class="filter-chips-label">Filtered by</span> ${chipDefs.map(([key, label, fixed]) => fixed ? `<span class="filter-chip">${label}</span>` : `<a class="filter-chip" href="${qsWithout(key)}" title="Remove this filter">${label} <span aria-hidden="true">&times;</span></a>`).join(' ')} <a class="filter-clear" href="/browse">Clear all</a></p>`
@@ -4203,7 +4329,7 @@ app.get('/browse', async (req, res) => {
   // links, so the page still browses somewhere instead of listing 200
   // priests alphabetically with no way in.
   const regionLinks = (!q && !state && !city && !diocese && !region && !FILTERS[filter] && !ratedParam && !minrev && !assignExplicit && !kindParam)
-    ? `<p class="region-links"><span class="filter-chips-label">Browse by region</span> ${['Northeast', 'Midwest', 'South', 'West', 'Other listings'].map((r) => `<a class="chip" href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' ')}</p>`
+    ? `<p class="region-links"><span class="filter-chips-label">Browse by region</span> ${['Northeast', 'Midwest', 'South', 'West'].map((r) => `<a class="chip" href="/browse?region=${encodeURIComponent(r)}">${r}</a>`).join(' ')}</p>`
     : '';
   // Internal linking toward the landing pages (growth initiative
   // Part 2, Dec 1, 2026): on the plain directory view, link the
@@ -4226,9 +4352,9 @@ app.get('/browse', async (req, res) => {
       const hubKey = String(bishopBrowseInclude);
       const hubHit = directoryLinksCache && directoryLinksCache.key === hubKey && Date.now() - directoryLinksCache.at < 10 * 60 * 1000;
       const [topCities, topDiosRaw, stateRows] = hubHit ? directoryLinksCache.rows : await Promise.all([
-        pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`).then((r) => r.rows),
-        pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`).then((r) => r.rows),
-        pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`).then((r) => r.rows),
+        pool.query(`SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city HAVING COUNT(*) >= ${CITY_PAGE_MIN} ORDER BY n DESC LIMIT 10`).then((r) => r.rows),
+        pool.query(`SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code HAVING COUNT(*) >= ${DIOCESE_PAGE_MIN} ORDER BY n DESC LIMIT 8`).then((r) => r.rows),
+        pool.query(`SELECT state, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND state IS NOT NULL AND state <> '' GROUP BY state HAVING COUNT(*) >= ${STATE_PAGE_MIN} ORDER BY n DESC`).then((r) => r.rows),
       ]);
       if (!hubHit) directoryLinksCache = { key: hubKey, at: Date.now(), rows: [topCities, topDiosRaw, stateRows] };
       const topDios = topDiosRaw.filter((r) => !SECTION_CODE_LABELS[r.diocese_code]);
@@ -4348,7 +4474,7 @@ app.get('/browse', async (req, res) => {
   // (no source token, nothing that identifies the searcher) so missing
   // listings are visible server-side, not only in GA4. Fire-and-forget:
   // a logging failure must never break the search page.
-  if (q && totalCount === 0) {
+  if (q && totalCount === 0 && secondary.total === 0) {
     pool.query(`INSERT INTO search_misses (term) VALUES ($1)`, [q.slice(0, 200)])
       .catch((e) => console.error('search miss log failed', e.message));
   }
@@ -4393,7 +4519,7 @@ app.get('/browse', async (req, res) => {
   res.send(page(heading, `<div class="section-head">
     <h1>${esc(heading)}</h1>
     <p class="lede">${browseLede}</p>
-    ${assignParam === 'current' ? '<p class="small">Browse opens on verified current assignments only. To see every listing, including unverified 2017 listings, set the Assignment filter to Verified and unverified.</p>' : ''}
+    ${assignParam === 'current' ? '<p class="small">Browse opens on current US parish priests only: verified current assignments at US parishes. Other and historical listings matching a name appear in their own labelled section below the results.</p>' : assignParam === 'all' ? '<p class="small">Full browse directory: current US parish priests mixed with other and unverified listings, each card labelled. The default directory is current US parish priests only.</p>' : '<p class="small">Other and historical browse listings only, each card labelled. The default directory is current US parish priests only.</p>'}
     </div>
     <div class="browse-controls">
     <form action="/browse" method="get" id="browse-form">
@@ -4433,9 +4559,9 @@ app.get('/browse', async (req, res) => {
       </select></div>
       <div class="filter-field"><label for="browse-assign">Assignment</label>
       <select id="browse-assign" name="assign">
-        <option value="current"${assignParam === 'current' ? ' selected' : ''}>Verified current</option>
-        <option value="all"${assignParam === 'all' ? ' selected' : ''}>Verified and unverified</option>
-        <option value="listing"${assignParam === 'listing' ? ' selected' : ''}>2017 listing only</option>
+        <option value="current"${assignParam === 'current' ? ' selected' : ''}>Current US parish priests</option>
+        <option value="all"${assignParam === 'all' ? ' selected' : ''}>Full browse directory (mixed)</option>
+        <option value="listing"${assignParam === 'listing' ? ' selected' : ''}>Other and historical listings</option>
       </select></div>
       <div class="filter-field"><label for="browse-kind">Listing type</label>
       <select id="browse-kind" name="kind">
@@ -4451,7 +4577,7 @@ app.get('/browse', async (req, res) => {
     </div>
     ${chipsHtml}${regionLinks || directoryLinks ? `<div class="browse-ways">${regionLinks}${directoryLinks}</div>` : ''}${note}${suggestHtml}${matchLine}
     ${cards.length ? '<div class="rule" aria-hidden="true"><span></span></div>' : ''}
-    <div class="cards">${body}</div>${pagerHtml}`, '', browseMeta));
+    <div class="cards">${body}</div>${pagerHtml}${secondaryHtml}`, '', browseMeta));
 });
 
 // Attendance-duration answers for the review form (required dropdown).
@@ -4762,6 +4888,7 @@ app.get('/priest/:id', async (req, res) => {
   // as anyone else; only the 2017 fallbacks stay suppressed for him.
   const verif = (p.user_added && p.verification_status !== 'verified') ? { badge: '', fact: '' } : verificationHtml(p, verifFacts);
   if (verif.fact) factRows.push(verif.fact);
+  factRows.push(`<div><dt>Directory</dt><dd>${esc(isCurrentUsParish(p) ? 'Current US parish priests' : 'Other and historical listings: ' + secondaryPopulationLabel(p))}</dd></div>`);
   // Rating distribution: how the published reviews' overall scores spread
   // across the five stars. Shown only once there are enough reviews for a
   // spread to mean anything; the per-review overall is the same
@@ -4881,7 +5008,7 @@ app.get('/priest/:id', async (req, res) => {
   // Owner extension, Dec 3, 2026: a verified Retired-section listing
   // with no city or state (isRetiredSectionListing) is thin for the
   // same reason and joins the rule despite being verified.
-  const profileNoindex = !(st && st.n > 0) && !isVerifiedCurrent(p);
+  const profileNoindex = !(st && st.n > 0) && !isCurrentUsParish(p);
   // Structured data (audit item 5; S-4 safety pass, Batch 2): the
   // Person entity is built by profilePersonLd, which gates jobTitle
   // and worksFor on status and verified-current evidence and never
@@ -5832,7 +5959,11 @@ function scheduleBlockHtml(sched, ent) {
   </section>`;
 }
 const PROFILE_LASTMOD_SQL = `GREATEST(COALESCE(p.vf_current_as_of, DATE '1900-01-01'), COALESCE(p.verified_at, DATE '1900-01-01'), COALESCE((SELECT MAX(rv.created_at)::date FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'), DATE '1900-01-01'), p.created_at::date)`;
-const INDEXABLE_PROFILE_SQL = `((${VERIFIED_CURRENT_SQL_P}) OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
+// Sitemap/indexation (Dec 16, 2026): primary profiles, plus the
+// rated-secondary exception so review history stays indexed. Unrated
+// verified non-parish / non-US / historical profiles leave the
+// sitemap; their pages still work and stay findable by name.
+const INDEXABLE_PROFILE_SQL = `((${CURRENT_US_PARISH_SQL_P}) OR EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = p.id AND rv.status='approved'))`;
 async function landingPaths() {
   const cities = (await pool.query(
     `SELECT p.state, p.city, MAX(${PROFILE_LASTMOD_SQL}) AS lastmod FROM priests p
@@ -5898,7 +6029,7 @@ async function landingTopRated(extraWhere, params, means) {
   return (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
      FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ${extraWhere}
+     WHERE p.status='approved' AND ${CURRENT_US_PARISH_SQL_P} AND ${extraWhere}
      GROUP BY p.id ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 6`, params)).rows;
 }
 app.get('/state/:state/priests/:letter', async (req, res) => {
@@ -5908,17 +6039,17 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     return res.status(404).send(page('Not found', '<h1>Not found</h1><p>We do not have that page. <a href="/browse">Browse the directory</a> instead.</p>'));
   }
   const rows = (await pool.query(
-    `SELECT p.id, p.name, p.parish, p.city, p.vf_assignment_current, p.vf_source_date, p.vf_current_as_of, p.vf_evidence_basis, p.vf_current_label, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
+    `SELECT p.id, p.name, p.parish, p.city, p.state, p.user_added, p.vf_assignment_current, p.vf_source_date, p.vf_current_as_of, p.vf_evidence_basis, p.vf_current_label, p.verification_status, p.life_status, p.assignment_location_type FROM priests p
      WHERE p.status='approved' AND p.state=$1 AND UPPER(LEFT(p.name, 1))=$2
        AND COALESCE(p.life_status,'') NOT IN ('removed','opted_out','laicized')
        AND ${INDEXABLE_PROFILE_SQL.replaceAll('p.', 'p.')}
      ORDER BY p.name LIMIT 5000`, [state, letter])).rows;
   const crumbs = [{ label: 'Home', href: '/' }, { label: stateName(state), href: stateLandingPath(state) }, { label: `Priests: ${letter}` }];
-  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}</li>`).join('');
+  const listHtml = rows.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${r.city ? `, ${esc(r.city)}` : ''}${populationBadge(r)}</li>`).join('');
   res.send(page(`Priests in ${stateName(state)}: ${letter}`, `
     ${breadcrumbsHtml(crumbs)}
     <div class="section-head"><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
-    <p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
+    <p class="small">Current US parish priests, plus rated other or historical listings so their reviews stay findable. Each row is labelled.</p><p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
     <ul class="landing-list">${listHtml || '<li>No indexable profiles under this letter.</li>'}</ul>
   `, '', { canonical: `/state/${state.toLowerCase()}/priests/${letter.toLowerCase()}`,
     description: metaDescription(`Catholic priests in ${stateName(state)} whose surnames begin with ${letter}, on RateMyFather.`, ['Ratings and reviews from the pews where they exist.']) }));
@@ -5930,7 +6061,7 @@ app.get('/place/:state/:city', async (req, res) => {
   }
   const slug = slugifyPlace(req.params.city);
   const cityRows = (await pool.query(
-    `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
+    `SELECT city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND state=$1 AND city IS NOT NULL AND city <> '' GROUP BY city`, [state])).rows;
   const match = cityRows.filter((r) => slugifyPlace(r.city) === slug || oldSlugifyPlace(r.city) === slug).sort((a, b) => b.n - a.n)[0];
   if (match && (slug !== slugifyPlace(match.city) || String(req.params.state).toLowerCase() !== slugifyPlace(state))) return res.redirect(301, cityLandingPath(state, match.city));
   if (!match) {
@@ -5956,13 +6087,14 @@ app.get('/place/:state/:city', async (req, res) => {
     pool.query(
       `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
             COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${CURRENT_US_PARISH_SQL_P})::int AS current_us_parish,
             COUNT(DISTINCT p.id) FILTER (WHERE ${INDEXABLE_PROFILE_SQL})::int AS indexable,
             COUNT(DISTINCT p.parish)::int AS parishes
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.state=$1 AND p.city=$2`, [state, city]).then((r) => r.rows[0]),
     landingTopRated('p.state=$1 AND p.city=$2', [state, city], means),
     pool.query(
-      `SELECT id, name, parish, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
+      `SELECT id, name, parish, state, user_added, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 ORDER BY vf_assignment_current DESC, parish NULLS LAST, name LIMIT 5000`, [state, city]).then((r) => r.rows),
     (async () => {
       try {
         return (await pool.query(
@@ -5982,7 +6114,7 @@ app.get('/place/:state/:city', async (req, res) => {
     const byParish = new Map();
     for (const r of rows) { const k = cleanLocationName(r.parish) || 'Other listings'; if (!byParish.has(k)) byParish.set(k, []); byParish.get(k).push(r); }
     return [...byParish.entries()].map(([parish, rs]) =>
-      `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}${canReview(r) ? ` &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a>` : ''}</li>`).join('')}</ul>`).join('');
+      `${parishInfos.has(parish) ? `<h3><a href="${parishLandingPath(state, city, parish)}">${esc(parish)}</a></h3>` : `<h3>${esc(parish)}</h3>`}<ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${populationBadge(r)}${canReview(r) ? ` &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a>` : ''}</li>`).join('')}</ul>`).join('');
   };
   // Parish headings link to the parish page where the parish clears
   // the parish gate (the same rule the route and sitemap use).
@@ -6009,8 +6141,8 @@ app.get('/place/:state/:city', async (req, res) => {
   // through the profile to rate him. Safe unconditionally: the list
   // query filters on ACTIVE_WHERE, which already excludes every
   // INACTIVE_LIFE_SET status the review form refuses.
-  const listHtml = cityListHtml(list.filter((r) => isVerifiedCurrent(r)));
-  const unverifiedHtml = cityListHtml(list.filter((r) => !isVerifiedCurrent(r)));
+  const listHtml = cityListHtml(list.filter((r) => isCurrentUsParish(r)));
+  const unverifiedHtml = cityListHtml(list.filter((r) => !isCurrentUsParish(r)));
   const dioLinks = dioRows.map((d) => !SECTION_CODE_LABELS[d.diocese_code]
     ? `<a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`
     : `<a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a>`).join(' &middot; ');
@@ -6044,19 +6176,19 @@ app.get('/place/:state/:city', async (req, res) => {
   res.send(page(`Priests in ${city}, ${state}`, `
     ${breadcrumbsHtml(cityCrumbs)}
     <div class="section-head"><h1>Catholic priests in ${esc(city)}, ${esc(state)}</h1>
-    <p class="lede">${Number(match.n).toLocaleString()} ${match.n === 1 ? 'priest is' : 'priests are'} listed in ${esc(city)}, ${esc(state)} across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
+    <p class="lede">${Number(stats.current_us_parish).toLocaleString()} current US parish priest${stats.current_us_parish === 1 ? '' : 's'} in ${esc(city)}, ${esc(state)}, plus ${Number(match.n - stats.current_us_parish).toLocaleString()} other or historical browse listing${match.n - stats.current_us_parish === 1 ? '' : 's'} below, across ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 listed priest has an approved review' : `${stats.rated} listed priests have approved reviews`}.</p>
     ${dioLinks ? `<p class="small">Dioceses and jurisdictions: ${dioLinks}</p>` : ''}
-    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&amp;city=${encodeURIComponent(city)}&amp;assign=all">Browse ${esc(city)} priests</a></p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&amp;city=${encodeURIComponent(city)}&amp;assign=current">Browse current ${esc(city)} parish priests</a></p>
     <p class="small">Know ${esc(city)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: cityLandingPath(state, city), medium: 'place', text: `Catholic priests in ${city}, ${state} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${city}, ${state}` })}</p></div>
     ${topHtml}
     ${massHtml}
-    <section class="home-section"><div class="section-head"><h2>${LISTED_PRIESTS_HEADING}</h2></div>${listHtml}</section>
-    ${unverifiedHtml ? `<section class="home-section"><div class="section-head"><h2>Not verified current</h2><p class="small">Checked-but-stale assignments and unchecked 2017 listings, each labelled on its row.</p></div>${unverifiedHtml}</section>` : ''}
+    <section class="home-section"><div class="section-head"><h2>Current parish priests</h2></div>${listHtml || '<p class="small">No current US parish priests are verified here yet.</p>'}</section>
+    ${unverifiedHtml ? `<section class="home-section"><div class="section-head"><h2>Other and historical listings</h2><p class="small">Verified non-parish assignments, checked-but-stale assignments, and unchecked 2017 listings, each labelled on its row. Not in the current US parish directory.</p></div>${unverifiedHtml}</section>` : ''}
   `, '', {
     canonical: cityLandingPath(state, city),
     noindex: (stats.indexable >= 3) ? undefined : true,
     jsonLd: cityLd,
-    description: metaDescription(`${match.n} Catholic ${match.n === 1 ? 'priest' : 'priests'} listed in ${city}, ${state} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${stats.current_us_parish} current US parish priests in ${city}, ${state} on RateMyFather, plus other and historical listings kept separate.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} listed priests rated.`]),
   }));
 });
 app.get('/diocese/:code', async (req, res) => {
@@ -6083,25 +6215,26 @@ app.get('/diocese/:code', async (req, res) => {
   const means = await globalMeans();
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
-            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current
+            COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${CURRENT_US_PARISH_SQL_P})::int AS current_us_parish
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.diocese_code=$1`, [code])).rows[0];
   const top = await landingTopRated('p.diocese_code=$1', [code], means);
   const cityRows = (await pool.query(
-    `SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city ORDER BY n DESC LIMIT 24`, [code])).rows;
+    `SELECT state, city, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND diocese_code=$1 AND city IS NOT NULL AND city <> '' AND state IS NOT NULL AND state <> '' GROUP BY state, city ORDER BY n DESC LIMIT 24`, [code])).rows;
   const cityLinks = cityRows.map((c) => true
     ? `<li><a href="${cityLandingPath(c.state, c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${c.state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}, ${esc(c.state)}</a> (${c.n})</li>`).join('');
   const list = (await pool.query(
-    `SELECT id, name, parish, city, state, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
+    `SELECT id, name, parish, city, state, user_added, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, verification_status, life_status, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND diocese_code=$1 ORDER BY vf_assignment_current DESC, city NULLS LAST, name LIMIT 5000`, [code])).rows;
   const dioListHtml = (rows) => {
     const byCity = new Map();
     for (const r of rows) { const k = [r.city, r.state].filter(Boolean).join(', ') || 'Other listings'; if (!byCity.has(k)) byCity.set(k, []); byCity.get(k).push(r); }
     return [...byCity.entries()].map(([place, rs]) =>
-      `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${isVerifiedCurrent(r) ? '' : (staleAssignmentBadge(r) || ' <span class="badge badge-historical">Unverified 2017 listing</span>')}${canReview(r) ? ` &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a>` : ''}</li>`).join('')}</ul>`).join('');
+      `<h3>${esc(place)}</h3><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}${populationBadge(r)}${canReview(r) ? ` &middot; <a href="/priest/${r.id}/review">${REVIEW_CTA_LABEL}</a>` : ''}</li>`).join('')}</ul>`).join('');
   };
-  const listHtml = dioListHtml(list.filter((r) => isVerifiedCurrent(r)));
-  const unverifiedHtml = dioListHtml(list.filter((r) => !isVerifiedCurrent(r)));
+  const listHtml = dioListHtml(list.filter((r) => isCurrentUsParish(r)));
+  const unverifiedHtml = dioListHtml(list.filter((r) => !isCurrentUsParish(r)));
   const totalReviews = await approvedReviewTotal();
   const topHtml = top.length ? `<section class="home-section"><div class="section-head"><h2>Highest rated</h2><p class="lede">${earlyRankingLede(totalReviews)}</p></div><div class="cards">${top.map((p) => priestCard(p, p)).join('')}</div></section>` : '';
   // The two content sections render only where the territory carries
@@ -6138,15 +6271,15 @@ app.get('/diocese/:code', async (req, res) => {
   res.send(page(`${kindLabel} priests`, `
     ${breadcrumbsHtml(dioceseCrumbs)}
     <div class="section-head"><h1>Priests of the ${esc(kindLabel)}</h1>
-    <p class="lede">${Number(count).toLocaleString()} ${count === 1 ? 'priest is' : 'priests are'} listed under the ${esc(kindLabel)}. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.${scheduleSentence}</p>
-    <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}&amp;assign=all">Browse these priests</a></p>
+    <p class="lede">${Number(stats.current_us_parish).toLocaleString()} current US parish priest${stats.current_us_parish === 1 ? '' : 's'} under the ${esc(kindLabel)}, plus ${Number(count - stats.current_us_parish).toLocaleString()} other or historical browse listing${count - stats.current_us_parish === 1 ? '' : 's'} below. ${stats.rated === 1 ? '1 listed priest has an approved review' : `${stats.rated} listed priests have approved reviews`}.${scheduleSentence}</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?diocese=${encodeURIComponent(code)}&amp;assign=current">Browse current parish priests</a></p>
     <p class="small">Know this diocese? Share its page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: dioceseLandingPath(code), medium: 'diocese', text: `Priests of the ${kindLabel} — ratings and reviews from the pews on RateMyFather`, title: `${kindLabel} priests` })}</p></div>
     ${topHtml}
     ${massHtml}
     ${parishesHtml}
-    <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
-    <section class="home-section"><div class="section-head"><h2>${LISTED_PRIESTS_HEADING}</h2></div>${listHtml}</section>
-    ${unverifiedHtml ? `<section class="home-section"><div class="section-head"><h2>Not verified current</h2><p class="small">Checked-but-stale assignments and unchecked 2017 listings, each labelled on its row.</p></div>${unverifiedHtml}</section>` : ''}
+    <section class="home-section"><div class="section-head"><h2>Largest cities</h2><p class="small">Counts are current US parish priests.</p></div><ul class="landing-list">${cityLinks}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Current parish priests</h2></div>${listHtml || '<p class="small">No current US parish priests are verified here yet.</p>'}</section>
+    ${unverifiedHtml ? `<section class="home-section"><div class="section-head"><h2>Other and historical listings</h2><p class="small">Verified non-parish assignments, checked-but-stale assignments, and unchecked 2017 listings, each labelled on its row. Not in the current US parish directory.</p></div>${unverifiedHtml}</section>` : ''}
   `, '', {
     canonical: dioceseLandingPath(code),
     fullTitle: cappedTitle([`${kindLabel} priests | RateMyFather`, `${kindLabel} priests`, kindLabel]),
@@ -6155,7 +6288,7 @@ app.get('/diocese/:code', async (req, res) => {
     // in this route (a later run moved Erie to the capped builder);
     // it is not restored mid-experiment, which would change the meta
     // a second time. Every diocese uses the capped builder.
-    description: metaDescription(`${count} Catholic ${count === 1 ? 'priest' : 'priests'} listed under the ${kindLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${stats.current_us_parish} current US parish priests under the ${kindLabel} on RateMyFather, plus other and historical listings kept separate.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} listed priests rated.`]),
   }));
 });
 app.get('/state/:state', async (req, res) => {
@@ -6166,7 +6299,7 @@ app.get('/state/:state', async (req, res) => {
   if (resolved && isNonUsState(resolved)) return res.redirect(301, '/state/outside-us');
   if (resolved === OUTSIDE_US) {
     const rows = (await pool.query(
-      `SELECT id, name, parish, city, state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state = ANY($1) ORDER BY state, city, name`, [NON_US_STATES])).rows;
+      `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_current_as_of, assignment_location_type, user_added FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state = ANY($1) ORDER BY state, city, name`, [NON_US_STATES])).rows;
     const groups = new Map();
     for (const r of rows) {
       const k = [r.state, r.city].filter(Boolean).join(', ');
@@ -6174,12 +6307,12 @@ app.get('/state/:state', async (req, res) => {
       groups.get(k).push(r);
     }
     const listHtml = [...groups.entries()].map(([place, rs]) =>
-      `<section class="home-section"><div class="section-head"><h2>${esc(place)}</h2></div><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''}</li>`).join('')}</ul></section>`).join('');
+      `<section class="home-section"><div class="section-head"><h2>${esc(place)}</h2></div><ul class="landing-list">${rs.map((r) => `<li><a href="/priest/${r.id}">${esc(displayName(r))}</a>${r.parish ? ` &middot; ${esc(cleanLocationName(r.parish))}` : ''} ${populationBadge(r)}</li>`).join('')}</ul></section>`).join('');
     return res.send(page('Priests outside the United States', `
     ${breadcrumbsHtml([{ label: 'Home', href: '/' }, { label: 'Browse', href: '/browse' }, { label: 'Outside the United States' }])}
     <div class="section-head"><h1>Catholic priests outside the United States</h1>
-    <p class="lede">${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed outside the United States in the directory. A listing is the 2017 directory record unless it is marked verified current on the profile.</p>
-    <p><a class="btn btn--gold btn-pill" href="/browse?state=outside-us&amp;assign=all">Browse these priests</a></p></div>
+    <p class="lede">Other and historical listings: ${rows.length} ${rows.length === 1 ? 'priest is' : 'priests are'} listed outside the United States. None is in the current US parish directory. A listing is the 2017 directory record unless it is marked verified current.</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=outside-us&amp;assign=listing">Browse these other listings</a></p></div>
     ${listHtml}
   `, '', { canonical: '/state/outside-us', noindex: true,
       description: 'Catholic priest listings outside the United States on RateMyFather.' }));
@@ -6195,6 +6328,7 @@ app.get('/state/:state', async (req, res) => {
   const stats = (await pool.query(
     `SELECT COUNT(DISTINCT p.id) FILTER (WHERE r.id IS NOT NULL)::int AS rated,
             COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS verified_current,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${CURRENT_US_PARISH_SQL_P})::int AS current_us_parish,
             COUNT(DISTINCT p.parish)::int AS parishes,
             COUNT(DISTINCT p.city)::int AS cities
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
@@ -6207,7 +6341,7 @@ app.get('/state/:state', async (req, res) => {
     ? `<li><a href="${cityLandingPath(state, c.city)}">${esc(c.city)}</a> (${c.n})</li>`
     : `<li><a href="/browse?state=${state}&city=${encodeURIComponent(c.city)}">${esc(c.city)}</a> (${c.n})</li>`).join('');
   const dioRows = (await pool.query(
-    `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 12`, [state])).rows;
+    `SELECT diocese_code, COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND state=$1 AND diocese_code IS NOT NULL AND diocese_code <> '' GROUP BY diocese_code ORDER BY n DESC LIMIT 12`, [state])).rows;
   const dioLinks = dioRows.map((d) => !SECTION_CODE_LABELS[d.diocese_code]
     ? `<li><a href="${dioceseLandingPath(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`
     : `<li><a href="/browse?diocese=${encodeURIComponent(d.diocese_code)}">${esc(dioceseName(d.diocese_code))}</a> (${d.n})</li>`).join('');
@@ -6228,17 +6362,17 @@ app.get('/state/:state', async (req, res) => {
   res.send(page(`Priests in ${name}`, `
     ${breadcrumbsHtml(stateCrumbs)}
     <div class="section-head"><h1>Catholic priests in ${esc(name)}</h1>
-    <p class="lede">${Number(count).toLocaleString()} ${count === 1 ? 'priest is' : 'priests are'} listed in ${esc(name)} across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 has an approved review' : `${stats.rated} have approved reviews`}, and ${stats.verified_current === 1 ? '1 has a verified current assignment' : `${stats.verified_current} have a verified current assignment`}.</p>
-    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&amp;assign=all">Browse ${esc(name)} priests</a></p>
+    <p class="lede">${Number(stats.current_us_parish).toLocaleString()} current US parish priest${stats.current_us_parish === 1 ? '' : 's'} in ${esc(name)}, plus ${Number(count - stats.current_us_parish).toLocaleString()} other or historical browse listing${count - stats.current_us_parish === 1 ? '' : 's'} kept separate, across ${stats.cities} cities and ${stats.parishes} parishes and listings. ${stats.rated === 1 ? '1 listed priest has an approved review' : `${stats.rated} listed priests have approved reviews`}.</p>
+    <p><a class="btn btn--gold btn-pill" href="/browse?state=${state}&amp;assign=current">Browse current ${esc(name)} parish priests</a></p>
     <p class="small">Know ${esc(name)}? Share this page with someone who sits in its pews. ${shareBtnHtml({ label: 'Share this page', path: stateLandingPath(state), medium: 'state', text: `Catholic priests in ${name} — ratings and reviews from the pews on RateMyFather`, title: `Priests in ${name}` })}</p></div>
     ${topHtml}
     <section class="home-section"><div class="section-head"><h2>Priests by surname</h2></div><p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></section>
-    <section class="home-section"><div class="section-head"><h2>Largest cities</h2></div><ul class="landing-list">${cityLinks}</ul></section>
-    <section class="home-section"><div class="section-head"><h2>Largest dioceses</h2></div><ul class="landing-list">${dioLinks}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Largest cities</h2><p class="small">Counts are current US parish priests.</p></div><ul class="landing-list">${cityLinks}</ul></section>
+    <section class="home-section"><div class="section-head"><h2>Largest dioceses</h2><p class="small">Counts are current US parish priests.</p></div><ul class="landing-list">${dioLinks}</ul></section>
   `, '', {
     canonical: stateLandingPath(state),
     jsonLd: stateLd,
-    description: metaDescription(`${count} Catholic ${count === 1 ? 'priest' : 'priests'} listed in ${name} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} rated, ${stats.verified_current} with a verified current assignment.`]),
+    description: metaDescription(`${stats.current_us_parish} current US parish priests in ${name} on RateMyFather, plus other and historical listings kept separate.`, ['Ratings and reviews from the pews where they exist.', `${stats.rated} listed priests rated.`]),
   }));
 });
 async function locationPage(req, res) {
@@ -6314,12 +6448,10 @@ async function locationPage(req, res) {
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3
      GROUP BY p.id ORDER BY p.name`, [parish, city, state])).rows;
-  priests.sort((a, b) => (isVerifiedCurrent(b) ? 1 : 0) - (isVerifiedCurrent(a) ? 1 : 0) || b.n - a.n || String(a.name).localeCompare(String(b.name)));
+  priests.sort((a, b) => (isCurrentUsParish(b) ? 1 : 0) - (isCurrentUsParish(a) ? 1 : 0) || b.n - a.n || String(a.name).localeCompare(String(b.name)));
   const rowHtml = (q) => {
     const avg = overallAvg(q);
-    const tag = isVerifiedCurrent(q)
-      ? '<span class="badge badge-verified">Verified current assignment</span>'
-      : (staleAssignmentBadge(q) || '<span class="badge badge-historical">Unverified 2017 listing</span>');
+    const tag = populationBadge(q);
     // Growth #4 (Dec 11): priests side by side, every score with its
     // count, pace labelled speed, no winner styling at any count.
     const scores = avg != null
@@ -6327,8 +6459,8 @@ async function locationPage(req, res) {
       : `<span class="parish-scores"><span class="unrated">${UNRATED_LABEL}</span></span>`;
     return `<li class="parish-priest"><span class="parish-priest-main"><a href="/priest/${q.id}">${esc(displayName(q))}</a> ${tag}</span>${scores}${canReview(q) ? `<a class="btn--review parish-rate" href="/priest/${q.id}/review">Rate</a>` : ''}</li>`;
   };
-  const rowsHtml = priests.filter((q) => isVerifiedCurrent(q)).map(rowHtml).join('');
-  const unverifiedRowsHtml = priests.filter((q) => !isVerifiedCurrent(q)).map(rowHtml).join('');
+  const rowsHtml = priests.filter((q) => isCurrentUsParish(q)).map(rowHtml).join('');
+  const unverifiedRowsHtml = priests.filter((q) => !isCurrentUsParish(q)).map(rowHtml).join('');
   const parishCrumbs = [
     { label: 'Home', href: '/' },
     { label: isNonUsState(state) ? 'Outside the United States' : stateName(state), href: stateLandingPath(state) },
@@ -6351,6 +6483,7 @@ async function locationPage(req, res) {
   ];
   const totalReviews = await approvedReviewTotal();
   const verifiedPriests = priests.filter((q) => isVerifiedCurrent(q));
+  const primaryPriests = priests.filter((q) => isCurrentUsParish(q));
   const reviewTotal = priests.reduce((a, q) => a + (Number(q.n) || 0), 0);
   // U-19 (Dec 11): the lede prints the real review total (never the
   // count of rated priests), says "serves here" only for a verified
@@ -6363,7 +6496,7 @@ async function locationPage(req, res) {
   } else if (priests.length === 1) {
     locationLede = `${esc(displayName(priests[0]))} was listed here in the 2017 directory. That listing has not been verified as a current assignment. ${reviewTotal === 0 ? 'Not yet rated.' : `${reviewTotal} review${reviewTotal === 1 ? '' : 's'}.`}`;
   } else {
-    locationLede = `${priests.length} priests are listed at this ${placeWord}. ${verifiedPriests.length} verified current assignment${verifiedPriests.length === 1 ? '' : 's'}, ${reviewTotal} review${reviewTotal === 1 ? '' : 's'} in total.`;
+    locationLede = `${primaryPriests.length} current US parish priest${primaryPriests.length === 1 ? '' : 's'} at this ${placeWord}, plus ${priests.length - primaryPriests.length} other or historical listing${priests.length - primaryPriests.length === 1 ? '' : 's'} below. ${verifiedPriests.length} verified current assignment${verifiedPriests.length === 1 ? '' : 's'} in all, ${reviewTotal} review${reviewTotal === 1 ? '' : 's'} in total.`;
   }
   // Growth #2: one large review action, only where a current
   // assignment is verified. A 2017 listing never recruits a review
@@ -6396,8 +6529,8 @@ async function locationPage(req, res) {
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
-    <section class="home-section" id="listed-priests"><div class="section-head"><h2>${LISTED_PRIESTS_HEADING}</h2></div><ul class="parish-priests">${rowsHtml || `<li class="parish-priest">No verified current assignments at this ${placeWord}.</li>`}</ul></section>
-    ${unverifiedRowsHtml ? `<section class="home-section"><div class="section-head"><h2>Not verified current</h2><p class="small">Checked-but-stale assignments and unchecked 2017 listings, each labelled on its row.</p></div><ul class="parish-priests">${unverifiedRowsHtml}</ul></section>` : ''}
+    <section class="home-section" id="listed-priests"><div class="section-head"><h2>Current priests here</h2></div><ul class="parish-priests">${rowsHtml || `<li class="parish-priest">No current US parish priests are verified at this ${placeWord}.</li>`}</ul></section>
+    ${unverifiedRowsHtml ? `<section class="home-section"><div class="section-head"><h2>Other and historical listings</h2><p class="small">Verified non-parish assignments, checked-but-stale assignments, and unchecked 2017 listings, each labelled on its row. Not in the current US parish directory.</p></div><ul class="parish-priests">${unverifiedRowsHtml}</ul></section>` : ''}
     ${nearbyHtml}
     ${kind === 'parish' ? massTimesHtml({ parish, city, state }, finderOpts) : ''}
   `, '', {
@@ -6586,6 +6719,7 @@ app.get('/about', async (req, res) => {
   // to the same wording without numbers rather than printing wrong ones.
   let statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The browse directory lists the records the directory review has not found to have retired, moved away, left ministry, or died; a listing is not proof that a priest still serves where it says, only that nothing yet shows otherwise. Profiles the directory review confirmed in their current assignment are marked verified; profiles it resolved the other way (the priest had retired, moved, or otherwise left the listed assignment) were updated to say so. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee.</p>`;
   let statsTable = '';
+  let statsCellsTable = '';
   try {
     const checkedSql = `(verification_status IS NOT NULL AND verification_status <> '')`;
     // R5-4: one canonical verified-current predicate, identical to
@@ -6622,7 +6756,22 @@ app.get('/about', async (req, res) => {
     const buckets = aboutBucketRows(r);
     const checked = buckets[0].count + buckets[1].count + buckets[2].count;
     const fmt = (n) => n.toLocaleString();
-    statsPara = `<p>We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} approved priest records: ${fmt(r.total - r.user_added_count)} from the 2017 Official Catholic Directory and ${fmt(r.user_added_count)} user-added profiles approved through moderation. The browse directory lists ${fmt(r.browse)} of them: mainly records not found to have retired, left ministry, or died, plus ${fmt(r.resolved_in_browse)} checked records that stay listed under the current browse rules (for example bishops when bishop browse is on, and updated assignments). A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
+    // Population cells (Dec 16, 2026): approved minus removed/
+    // opted-out/laicized, so no removed man is counted here; the
+    // cells sum to the full-directory total below. The main cell is
+    // the headline, with its named denominator and territory split.
+    const popRows = (await pool.query(
+      `SELECT life_status, state, parish, assignment_location_type, user_added, status, ${vcSql} AS vc
+       FROM priests WHERE status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`)).rows;
+    const pop = populationCells(popRows);
+    const mainCount = pop.counts.main_verified_current_us_parish;
+    const territoryCount = popRows.filter((x) => x.vc && isParishCoverageRow(x)
+      && ['PR', 'GU', 'VI', 'AS', 'MP'].includes(String(x.state || '').trim().toUpperCase())).length;
+    const mainPct = (100 * mainCount / US_PARISH_DENOMINATOR.count).toFixed(1);
+    statsCellsTable = `<table class="about-stats"><caption>Directory records by population. The first row is the headline directory; every other record is in exactly one separate row, and the rows sum to the full-directory total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
+      + pop.cells.map((c) => `<tr data-cell="${c.key}" data-count="${c.count}"><th scope="row">${esc(c.label)}</th><td>${fmt(c.count)}</td><td>${esc(c.definition)}</td></tr>`).join('')
+      + `<tr data-cell="total" data-count="${pop.sum}"><th scope="row">Full directory total</th><td>${fmt(pop.sum)}</td><td>Every approved record except removed, opted-out, and laicized records, which are never shown or counted here.</td></tr></tbody></table>`;
+    statsPara = `<p><strong>${fmt(mainCount)} current verified US parish priests</strong> are the headline directory: ${mainPct}% of ${US_PARISH_DENOMINATOR.label}, including ${fmt(territoryCount)} in US territories (the rest in the 50 states and DC). Browse, search, and rankings open on those priests only. Every other record below is kept in its own labelled group and never counted in that number. We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} approved priest records: ${fmt(r.total - r.user_added_count)} from the 2017 Official Catholic Directory and ${fmt(r.user_added_count)} user-added profiles approved through moderation. The browse directory lists ${fmt(r.browse)} of them: mainly records not found to have retired, left ministry, or died, plus ${fmt(r.resolved_in_browse)} checked records that stay listed under the current browse rules (for example bishops when bishop browse is on, and updated assignments). A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
       + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
@@ -6642,7 +6791,7 @@ app.get('/about', async (req, res) => {
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>Where the profiles come from</h2>
   <p>Most priest profiles come from the 2017 Official Catholic Directory Priests Index; a small number are user-added profiles approved through moderation and labelled as such. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
-  ${statsPara}${statsTable}<p>Search &amp; Browse opens on verified current assignments only, which is why its opening count is smaller than the browse directory above. The Assignment filter there shows every listing, including unverified 2017 listings.</p></section>
+  ${statsPara}${statsCellsTable}${statsTable}<p>Search &amp; Browse opens on current US parish priests only, which is why its opening count is the headline number above, not the full or browse directory. A name search also shows other and historical listings in their own labelled section below the results, and the Assignment filter there can open those listings, or the full mixed browse directory, explicitly.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>If something is wrong</h2>
   <p>If a listing is wrong or out of date, you can report it. Every priest's profile has a correction form, and the owner reviews each correction. ${DISCLAIMER}</p><p>No paid placement. No sponsored priests.</p></section>
@@ -6823,7 +6972,7 @@ app.get('/moderation', async (req, res) => {
   <h2>Published replies</h2>
   <p>A listed priest, or his parish office, may send one reply to each review. After the sender is verified, the reply is published under the review and labelled as a response from the priest or the parish. Replies follow the same content rules as reviews.</p>
   <h2>Status of listed priests</h2>
-  <p>A priest who has retired keeps his profile, labelled "Retired", and his reviews stay. A priest who has died keeps his profile, labelled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
+  <p>A priest who has retired keeps his profile, labelled "Retired", and his reviews stay, and new reviews are closed. A priest who has died keeps his profile, labelled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
   <h2>Appeals</h2>
   <p>If your review was refused or removed, or your request was declined, you can appeal once within 30 days. Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with 'Appeal' in the subject line. The decision is reviewed again and you get an answer within 10 days.</p>
   ${abuseReportHtml(true)}${countsHtml}<p><a href="/moderation/reports/2026-q4">Quarterly moderation report, 2026 Q4</a></p>`, { canonical: '/moderation', statusLine: true, description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
@@ -8812,7 +8961,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   }).join('') || '<li>No auto-verification activity yet.</li>';
   const RV_LABELS = { verified: 'CONFIRMED', contradicted: 'STALE-CONFLICT', unresolved: 'UNRESOLVED' };
   const rvOutcomeLine = rvStatus.cycleStart
-    ? `Checked ${rvStatus.checked} of ${rvStatus.total} verified-current assignments this cycle. Outcomes: confirmed ${rvStatus.byOutcome.verified || 0}, stale-conflict ${rvStatus.byOutcome.contradicted || 0}, unresolved ${rvStatus.byOutcome.unresolved || 0}.${rvStatus.oldestUnchecked ? ` Oldest unchecked verification date: ${rvStatus.oldestUnchecked}.` : ' Cycle complete.'}`
+    ? `Checked ${rvStatus.checked} of ${rvStatus.total} re-verification cycle assignments this cycle. Outcomes: confirmed ${rvStatus.byOutcome.verified || 0}, stale-conflict ${rvStatus.byOutcome.contradicted || 0}, unresolved ${rvStatus.byOutcome.unresolved || 0}.${rvStatus.oldestUnchecked ? ` Oldest unchecked verification date: ${rvStatus.oldestUnchecked}.` : ' Cycle complete.'}`
     : 'No sweep cycle has started yet. The first run starts one.';
   const rvRecentRows = (rvStatus.recent || []).slice(0, 5).map((l) => {
     const ev = l.evidence || {};
@@ -8930,6 +9079,14 @@ app.get('/owner/integrity', requireOwner, async (req, res) => {
     COUNT(*) FILTER (WHERE verification_status IS DISTINCT FROM 'verified')::int AS unverified
     FROM priests WHERE status='approved'`)).rows[0];
   const rev = (await pool.query(`SELECT COUNT(*)::int AS published, COUNT(DISTINCT priest_id)::int AS rated FROM reviews WHERE status='approved'`)).rows[0];
+  // Population cells over every approved record (owner view, so
+  // removed rows stay visible inside the historical cell).
+  const popRows = (await pool.query(
+    `SELECT life_status, state, parish, assignment_location_type, user_added, status, ${verifiedCurrentSqlFor('')} AS vc
+     FROM priests WHERE status='approved'`)).rows;
+  const pop = populationCells(popRows);
+  const territoryCount = popRows.filter((x) => x.vc && isParishCoverageRow(x)
+    && ['PR', 'GU', 'VI', 'AS', 'MP'].includes(String(x.state || '').trim().toUpperCase())).length;
   const dup = (await pool.query(`SELECT COUNT(*)::int AS n FROM (SELECT 1 FROM priests WHERE status='approved' GROUP BY name, city, parish HAVING COUNT(*)>1) t`)).rows[0].n;
   const guarded = (await pool.query(`SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND parish='Retired' AND verification_status='verified' AND life_status='active'`)).rows[0].n;
   const orphans = (await pool.query(`SELECT COUNT(*)::int AS n FROM reviews r LEFT JOIN priests p ON p.id=r.priest_id WHERE p.id IS NULL`)).rows[0].n;
@@ -8943,13 +9100,17 @@ app.get('/owner/integrity', requireOwner, async (req, res) => {
   res.send(page('Directory integrity', `<h1>Directory integrity</h1>
     <p><a href="/owner">Back to queue</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
     <h2>The directory, live</h2>
+    <p class="small">The first ${pop.cells.length} rows partition every approved record and sum to ${pop.sum.toLocaleString()}. The context rows after them overlap and are never the headline.</p>
     <table>
-    ${figRow('Total listings', fig.total, 'approved priest records')}
-    ${figRow('Browse-visible', fig.browse_visible, 'the population browse, search, and landing pages draw from')}
-    ${figRow('Verified, with a stored source', fig.verified, 'verification_status = verified and a source on record')}
-    ${figRow('Verified, no stored source', fig.verified_no_source, 'verified, but the evidence text lives elsewhere or was never stored')}
-    ${figRow('Historical / resolved', fig.historical, 'a life status other than active (retired, deceased, moved, and the rest)')}
-    ${figRow('Unverified', fig.unverified, 'never checked by a verification sweep')}
+    ${pop.cells.map((c, i) => figRow(c.label, c.count, i === 0
+      ? `${(100 * c.count / US_PARISH_DENOMINATOR.count).toFixed(1)}% of ${US_PARISH_DENOMINATOR.label}; including ${territoryCount.toLocaleString()} in US territories; records, not persons`
+      : c.definition)).join('')}
+    ${figRow('All approved records (context)', fig.total, 'including historical and removed records; the cells above sum to this')}
+    ${figRow('Browse-visible (context)', fig.browse_visible, 'verified plus unchecked listings; the secondary browse population, not the headline')}
+    ${figRow('Ever marked verified, stored source (context)', fig.verified, 'verification_status = verified and a source on record; not necessarily current')}
+    ${figRow('Ever marked verified, no stored source (context)', fig.verified_no_source, 'verified, but the evidence text lives elsewhere or was never stored; not necessarily current')}
+    ${figRow('Historical / resolved (context)', fig.historical, 'a life status other than active or blank (retired, deceased, moved, and the rest)')}
+    ${figRow('Not marked verified (context)', fig.unverified, 'verification_status is not verified')}
     ${figRow('Rated priests', rev.rated, 'priests with at least one approved review')}
     ${figRow('Published reviews', rev.published, 'approved reviews, sitewide')}
     </table>

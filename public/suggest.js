@@ -44,6 +44,7 @@
     function render(data, term) {
       close();
       var priests = data.priests || [];
+      var otherPriests = data.otherPriests || [];
       var places = data.places || [];
       box = document.createElement('div');
       box.className = 'suggest-box';
@@ -81,13 +82,17 @@
         idx += 1;
       }
       if (priests.length) {
-        addGroup('Priests');
+        addGroup('Current US parish priests');
         priests.forEach(function (p) { addItem('/priest/' + p.id, p.name, p.detail, ''); });
+      }
+      if (otherPriests.length) {
+        addGroup('Other and historical listings');
+        otherPriests.forEach(function (p) { addItem('/priest/' + p.id, p.name, p.detail, ''); });
       }
       if (places.length) {
         addGroup('Places');
         places.forEach(function (pl) {
-          addItem(pl.href, pl.label, pl.n + (pl.n === 1 ? ' priest listed' : ' priests listed'), '');
+          addItem(pl.href, pl.label, pl.n + (pl.n === 1 ? ' current US parish priest' : ' current US parish priests'), '');
         });
       }
       addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
@@ -103,7 +108,7 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
           if (input.value.trim() !== term) return; // a newer keystroke owns the box now
-          if (!data || (!data.priests || !data.priests.length) && (!data.places || !data.places.length)) { close(); return; }
+          if (!data || (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length)) { close(); return; }
           render(data, term);
         })
         .catch(function () { /* aborted or offline: leave the box as it is */ });
