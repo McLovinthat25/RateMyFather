@@ -77,5 +77,15 @@ ok(server.includes('/\\[[A-Z]{1,3}\\]/.test(p.parish'), 'bracket note gated on a
 ok((server.match(/<h2>Find your Father<\/h2>/g) || []).length === 2,
   'Find your Father CTA on About and How');
 
+// 6. Dec 9 descriptor parity for sabbatical/awaiting labels (server
+// and lib twin), Dec 8 Terms quoting the live correction button
+// label, Dec 11 chat error fallback pointing to Browse.
+const vf = fs.readFileSync(path.join(__dirname, '..', 'lib', 'verification-facts.js'), 'utf8');
+ok(server.includes("'On Sabbatical', 'Awaiting Assignment'"), 'server section labels include sabbatical/awaiting');
+ok(vf.includes("'On Sabbatical', 'Awaiting Assignment'"), 'lib section labels match server');
+ok(server.includes('"Correction, right of reply, or removal request" form'),
+  'Terms quote the live correction button label');
+ok(chat.includes('or use Browse in the navigation'), 'chat error fallback points to Browse');
+
 if (failures) { console.error(`test-demo-port-dec17: ${failures} failure(s)`); process.exit(1); }
 console.log('test-demo-port-dec17: all checks passed');

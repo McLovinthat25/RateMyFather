@@ -779,7 +779,8 @@ const SECTION_PARISH_LABELS = new Set(['Retired', 'Laicized', 'Suspended', 'Leav
   'On Leave/Unassigned', 'Unassigned', 'Unassigned or Leave of Absence', 'Absent on Leave, Sick, Disabled or Inactive',
   'Administrative Leave', 'Senior Priests', 'Special Assignment', 'Other Assignments',
   'Special or Other Diocesan Assignment', 'Graduate Studies', 'Lend Lease',
-  'On Duty Outside the Diocese', 'On Duty Outside the Archdiocese']);
+  'On Duty Outside the Diocese', 'On Duty Outside the Archdiocese',
+  'On Sabbatical', 'Awaiting Assignment']);
 // Listing classifications (canonical-integrity pass, Nov 30, 2026).
 // The directory's "parish" field holds several kinds of listing:
 // parishes, religious-order houses and provinces, chaplaincies,
@@ -6890,7 +6891,7 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews ar
   <p>By submitting a review, you confirm you are 18 or older and that the review is your own honest opinion. You are responsible for what you submit. You must not submit private contact details, unverified factual allegations about identifiable people, or content you do not have the right to post.</p>
   <p>RateMyFather is not liable for user-submitted content. The site hosts reviews as a platform for user opinions; it does not adopt, verify, or stand behind them.</p>
   <p>The owner may approve, hold, reject, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to stay published.</p>
-  <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the correction form on a priest's profile to request a correction, a right of reply, or a removal. The Legal notices link is in the footer of every page; the correction form is on the priest's profile.</p>
+  <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the "Correction, right of reply, or removal request" form on a priest's profile. The Legal notices link is in the footer of every page; the correction form is on the priest's profile.</p>
   <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
   <p>This site does not claim that the site or its owner is immune from suit.</p>
   <h2>Who operates this site</h2>

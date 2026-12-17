@@ -93,7 +93,7 @@
       log.insertAdjacentHTML('beforeend', html);
     } catch (err) {
       document.getElementById('chat-wait')?.remove();
-      log.insertAdjacentHTML('beforeend', '<div class="msg">Sorry, that search failed. Please try again.</div>');
+      log.insertAdjacentHTML('beforeend', '<div class="msg">Sorry, that search failed. Please try again, or use Browse in the navigation.</div>');
     }
     log.scrollTop = log.scrollHeight;
   }
