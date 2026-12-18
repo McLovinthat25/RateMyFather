@@ -8281,11 +8281,38 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
 });
 
 // ---------- owner moderation (every route gated server side) ----------
-app.get('/owner/login', (req, res) => res.send(page('Owner sign-in', `<h1>Owner moderation sign-in</h1>
-  ${OWNER_SECRET ? '' : '<p class="notice">Owner moderation is not configured on this deployment (no owner secret set).</p>'}
-  <form action="/owner/login" method="post">
-    <p><label>Owner secret: <input type="password" name="secret" required autocomplete="off"></label></p>
-    <button type="submit">Sign in</button></form>`)));
+app.get('/owner/login', (req, res) => res.send(page('Owner sign-in', `<section class="vault" aria-labelledby="vault-title">
+    <div class="vault-door" aria-hidden="true"><span class="vault-wheel"><span></span></span><span class="vault-bolt b1"></span><span class="vault-bolt b2"></span><span class="vault-bolt b3"></span><span class="vault-bolt b4"></span></div>
+    <p class="vault-kicker">RateMyFather &middot; Owner only</p>
+    <h1 id="vault-title">The Vault</h1>
+    <p class="vault-sub">Moderation, verification and the keys to the directory. Owner sign-in only.</p>
+    ${OWNER_SECRET ? '' : '<p class="notice">Owner moderation is not configured on this deployment (no owner secret set).</p>'}
+    <form class="vault-form" action="/owner/login" method="post">
+      <label for="owner-secret">Owner secret</label>
+      <input id="owner-secret" type="password" name="secret" required autocomplete="current-password" autofocus>
+      <button type="submit">Open the vault</button>
+    </form>
+    <p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>
+  </section>`, `<style>.vault{max-width:520px;margin:56px auto 72px;padding:42px 38px 34px;text-align:center;background:linear-gradient(160deg,#3d0d16,#6e1a26 55%,#521219);color:#faf6ec;border:1px solid #b28a2e;border-radius:24px;box-shadow:0 30px 70px -24px rgb(43 10 16/.65),inset 0 1px 0 rgb(230 214 164/.35);box-sizing:border-box;overflow-wrap:anywhere}
+.vault-door{position:relative;width:132px;height:132px;margin:0 auto 24px;border-radius:50%;background:radial-gradient(circle at 38% 32%,#8a2a35,#521219 68%);border:6px solid #b28a2e;box-shadow:inset 0 0 0 4px #3d0d16,inset 0 0 34px rgb(0 0 0/.55),0 14px 30px rgb(0 0 0/.35)}
+.vault-wheel{position:absolute;inset:30px;border:5px solid #c9a44a;border-radius:50%}
+.vault-wheel::before,.vault-wheel::after{content:"";position:absolute;left:50%;top:50%;width:64px;height:5px;background:#c9a44a;border-radius:3px;transform:translate(-50%,-50%)}
+.vault-wheel::after{transform:translate(-50%,-50%) rotate(90deg)}
+.vault-wheel span{position:absolute;left:50%;top:50%;width:18px;height:18px;background:#e6d6a4;border:3px solid #8a6a1f;border-radius:50%;transform:translate(-50%,-50%);z-index:1}
+.vault-bolt{position:absolute;width:13px;height:13px;background:radial-gradient(circle at 35% 30%,#f2e2ae,#b28a2e 70%);border-radius:50%;box-shadow:0 1px 3px rgb(0 0 0/.5)}
+.vault-bolt.b1{top:12px;left:50%;transform:translateX(-50%)}.vault-bolt.b2{bottom:12px;left:50%;transform:translateX(-50%)}.vault-bolt.b3{left:12px;top:50%;transform:translateY(-50%)}.vault-bolt.b4{right:12px;top:50%;transform:translateY(-50%)}
+.vault-kicker{margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
+.vault h1{color:#faf6ec;font-size:42px;line-height:1.12;margin:0 0 12px}
+.vault-sub{margin:0 auto 26px;max-width:38ch;color:#f1e3d3;line-height:1.55}
+.vault .notice{background:#faf6ec;color:#521219;border-radius:12px;padding:12px 16px;line-height:1.5}
+.vault-form{display:grid;gap:12px;text-align:left}
+.vault-form label{font-weight:700;color:#e6d6a4}
+.vault-form input{width:100%;box-sizing:border-box;padding:15px 16px;font-size:17px;color:#2a211a;background:#fffdf7;border:2px solid #b28a2e;border-radius:12px}
+.vault-form input:focus{outline:3px solid #e6d6a4;outline-offset:2px}
+.vault-form button{width:100%;padding:15px 20px;font-size:17px;font-weight:800;color:#3d0d16;background:linear-gradient(180deg,#e6d6a4,#c9a44a);border:1px solid #8a6a1f;border-radius:12px;cursor:pointer;white-space:normal;line-height:1.35}
+.vault-form button:hover{background:linear-gradient(180deg,#f2e2ae,#d4af5e)}
+.vault-note{margin:20px 0 0;color:#e8d8c8;font-size:14px;line-height:1.55}
+@media(max-width:639px){.vault{margin:28px auto 48px;padding:32px 22px 28px}.vault h1{font-size:36px}.vault-door{width:112px;height:112px}}</style>`)));
 app.post('/owner/login', ownerCsrf, async (req, res) => {
   if (!OWNER_SECRET) return res.status(403).send(page('Forbidden', '<h1>Owner moderation is not configured.</h1>'));
   const ip = realClientIp(req);
