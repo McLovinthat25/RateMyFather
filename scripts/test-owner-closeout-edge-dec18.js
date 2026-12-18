@@ -24,6 +24,6 @@ for(const [a,b,label] of [
 ok(s.includes('parked-close')&&s.includes('unpark'),'parked close + reopen');
 ok(s.includes('action-undo'),'undo route');
 ok(/stays|staying/.test(s),'staying items labelled');
-ok(s.includes('class="vault"')&&s.includes('Open the vault'),'vault sign-in present');
+ok(s.includes('vault-scene')&&s.includes('>Unlock</button>')&&!s.includes('>The Vault<'),'visual vault sign-in present, no label text');
 ok(s.includes('name="secret"'),'vault keeps secret field');
 process.exit(fail?1:0);

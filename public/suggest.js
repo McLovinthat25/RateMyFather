@@ -1,12 +1,9 @@
-// Search suggestions (search improvement pass, Dec 1, 2026).
-// Progressive enhancement for the search boxes marked data-suggest
-// (the browse page and the homepage hero): while the visitor types,
-// fetch the closest real directory entries from /api/search/suggest
-// and offer them in a dropdown under the box. A priest row links
-// straight to his profile, a place row to that place's browse view,
-// and the last row runs the search itself, which is all that happens
-// with no JavaScript. Nothing here changes what a search returns; it
-// only shortens the trip to a result the visitor could already reach.
+// Search suggestions: progressive enhancement for data-suggest
+// search boxes. While the visitor types, fetch the closest directory
+// entries from /api/search/suggest and offer them in a dropdown.
+// Priest rows link to profiles, place rows to browse, and the last
+// row runs the search (all that happens with no JavaScript). The
+// exact word "owner" leads with owner sign-in instead.
 (function () {
   var inputs = document.querySelectorAll('input[data-suggest]');
   if (!inputs.length) return;
@@ -81,6 +78,7 @@
         items.push(a);
         idx += 1;
       }
+      if (data.owner) addItem(data.owner.href, data.owner.label, data.owner.detail, 'suggest-owner');
       if (priests.length) {
         addGroup('Current US parish priests');
         priests.forEach(function (p) { addItem('/priest/' + p.id, p.name, p.detail, ''); });
@@ -95,7 +93,7 @@
           addItem(pl.href, pl.label, pl.n + (pl.n === 1 ? ' current US parish priest' : ' current US parish priests'), '');
         });
       }
-      addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
+      if (!data.owner) addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
       host.appendChild(box);
       input.setAttribute('aria-expanded', 'true');
     }
@@ -108,7 +106,7 @@
         .then(function (r) { return r.json(); })
         .then(function (data) {
           if (input.value.trim() !== term) return; // a newer keystroke owns the box now
-          if (!data || (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length)) {
+          if (!data || (!data.owner && (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length))) {
             // Demo port: no-match says so, offers Add this priest.
             close();
             box = document.createElement('div');
