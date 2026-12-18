@@ -1677,10 +1677,12 @@ function layout(title, body, extraHead = '', opts = {}) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="${esc(description)}">
   ${canonicalUrl ? `<link rel="canonical" href="${esc(canonicalUrl)}">` : ''}
-  ${opts.noindex ? '<meta name="robots" content="noindex, follow">' : ''}
+  ${opts.noindex ? '<meta name="robots" content="noindex, follow">' : '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">'}
   <meta property="og:title" content="${esc(fullTitle)}">
   <meta property="og:description" content="${esc(description)}">
   <meta property="og:type" content="${esc(opts.ogType || 'website')}">
+  <meta property="og:site_name" content="RateMyFather">
+  <meta property="og:locale" content="en_US">
   ${canonicalUrl ? `<meta property="og:url" content="${esc(canonicalUrl)}">` : ''}
   <meta property="og:image" content="${esc(ogImage)}">
   <meta name="twitter:card" content="summary_large_image">
@@ -2642,8 +2644,8 @@ app.get('/', async (req, res) => {
     <p class="lede">Start with a place, or with a question: who preaches well, whose Mass moves briskly, and who is a current US parish priest.</p>
     </div>
     <div class="discover-grid">
-    <div class="discover-block"><h3>Erie, Pennsylvania</h3><p>The directory's home test: every Erie parish listed, ${erieSchedulePhrase}, and assignments checked against the diocese's own clergy list.</p><p><a href="/diocese/erie">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a></p></div>
-    <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
+    <div class="discover-block"><h3>Erie and Birmingham</h3><p>Two active communities: Erie, the directory's home test with ${erieSchedulePhrase}, and Birmingham, Alabama, where parishioners are rating their priests now.</p><p><a href="/diocese/erie">Diocese of Erie</a> &middot; <a href="/place/pa/erie">Priests in Erie, PA</a><br><a href="/diocese/birmingham">Diocese of Birmingham</a> &middot; <a href="/place/al/birmingham">Priests in Birmingham, AL</a></p></div>
+    <div class="discover-block"><h3>Browse by state</h3><p><a href="/state/al">Alabama</a> &middot; <a href="/state/ny">New York</a> &middot; <a href="/state/ca">California</a> &middot; <a href="/state/il">Illinois</a> &middot; <a href="/state/tx">Texas</a> &middot; <a href="/state/pa">Pennsylvania</a> &middot; <a href="/state/nj">New Jersey</a> &middot; <a href="/state/ma">Massachusetts</a> &middot; <a href="/browse">All states and regions</a></p></div>
     <div class="discover-block"><h3>Browse by question</h3><p><a href="/browse?filter=homily">Best homilies</a> &middot; <a href="/browse?filter=quick">Fastest Masses</a> &middot; <a href="/browse?filter=lovable">Most likable</a> &middot; <a href="/browse?assign=current">Current US parish priests</a> &middot; <a href="/browse?assign=listing">Other and historical listings</a> &middot; <a href="/browse?rated=rated&amp;sort=most">Most reviewed</a></p></div>
     </div>
     </section>`;
@@ -6774,7 +6776,12 @@ async function buildSitemaps() {
       urlsetXml(rows.slice(i, i + 10000).map((r) => ({ path: `/priest/${r.id}`, lastmod: r.lastmod }))));
   }
   if (!rows.length) files.set('sitemap-profiles-1.xml', urlsetXml([]));
-  const indexLines = [...files.keys()].map((name) => `  <sitemap><loc>${SITE_URL}/${name}</loc></sitemap>`);
+  const fileLastmod = new Map();
+  const noteLastmod = (name, rows) => { const ds = rows.map((r) => xmlDate(r.lastmod)).filter((d) => d !== '2017-01-01').sort(); if (ds.length) fileLastmod.set(name, ds[ds.length - 1]); };
+  noteLastmod('sitemap-states.xml', landing.states); noteLastmod('sitemap-dioceses.xml', landing.dioceses);
+  noteLastmod('sitemap-cities.xml', landing.cities); noteLastmod('sitemap-locations.xml', landing.parishes);
+  for (let i = 0; i < rows.length; i += 10000) noteLastmod(`sitemap-profiles-${Math.floor(i / 10000) + 1}.xml`, rows.slice(i, i + 10000));
+  const indexLines = [...files.keys()].map((name) => `  <sitemap><loc>${SITE_URL}/${name}</loc>${fileLastmod.has(name) ? `<lastmod>${fileLastmod.get(name)}</lastmod>` : ''}</sitemap>`);
   files.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${indexLines.join('\n')}\n</sitemapindex>\n`);
   return files;
 }
@@ -6842,7 +6849,7 @@ app.get('/.well-known/security.txt', (req, res) => { res.setHeader('Cache-Contro
   + 'Canonical: https://ratemyfather.com/.well-known/security.txt\n'
   + 'Preferred-Languages: en\n'); });
 app.get('/robots.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300'); return res.type('text/plain').send(
-  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
+  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\nDisallow: /api/\nDisallow: /*?q=\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
 // Search Console verification (audit item 6): the meta-tag method is
 // wired into layout() via the GOOGLE_SITE_VERIFICATION env var, and the
 // HTML-file method is served here when GOOGLE_SITE_VERIFICATION_FILE is
