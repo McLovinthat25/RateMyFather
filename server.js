@@ -8965,13 +8965,14 @@ app.get('/owner', requireOwner, async (req, res) => {
       <li><strong>Publication.</strong> Locked. Publish enables here only after eligibility is met.</li>
     </ol>
     <div class="owner-actions"><form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="legal-keep-unpublished"><button type="submit" class="owner-defer-btn">${legalPacket && legalPacket.decision === 'keep-unpublished' ? 'Kept unpublished (your ruling)' : 'Keep unpublished'}</button></form> <button type="button" disabled aria-disabled="true">Publish — locked</button></div></article>`}
-    <article class="owner-item od-workflow"><div class="od-setting-head"><h3>Account setup</h3><span class="od-state">External step</span></div>
-    <p class="owner-why">SESSION_SECRET is set in Render, never on this page: Render → ratemyfather service → Environment → add SESSION_SECRET (fresh random value, 32+ characters), save, then Manual Deploy. Do not paste the secret here.</p></article>`;
+    ${SESSION_SECRET ? '' : `<article class="owner-item od-workflow"><div class="od-setting-head"><h3>Account setup</h3><span class="od-state">External step</span></div>
+    <p class="owner-why">SESSION_SECRET is set in Render, never on this page: Render → ratemyfather service → Environment → add SESSION_SECRET (fresh random value, 32+ characters), save, then Manual Deploy. Do not paste the secret here.</p></article>`}`;
 
   // Parked items, collapsed, each with Unpark.
   const parkedEntries = [...decisions.entries()].filter(([, v]) => v && v.decision === 'parked');
-  const parkedTotal = parkedEntries.length + stagingParkedTotal;
-  const parkedHtml = parkedTotal ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(v.label || key)} <form action="/owner/unpark" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(v.label || key)}"><button type="submit">Unpark</button></form></li>`).join('')}${stagingParked.map((st) => { const p = priestById(st.record_id); return `<li>Directory verification — ${esc(p ? p.name : st.name || 'a priest')} (${esc(st.decision)}) <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="unpark"><button type="submit">Unpark</button></form></li>`; }).join('')}</ul>` : '<p>Nothing parked.</p>';
+  const legalHeldEntries = [...decisions.entries()].filter(([k, v]) => /^legal:\d+$/.test(k) && v && ['hold','action-taken'].includes(v.decision));
+  const parkedTotal = parkedEntries.length + stagingParkedTotal + legalHeldEntries.length;
+  const parkedHtml = parkedTotal ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(v.label || key)} <form action="/owner/unpark" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(v.label || key)}"><button type="submit">Unpark</button></form></li>`).join('')}${legalHeldEntries.map(([key, v]) => { const id = key.split(':')[1]; return `<li>Legal notice (${esc(v.decision)}) <form action="/owner/legal-decision/${id}" method="post" class="inline-form"><input type="hidden" name="mode" value="reopen"><button type="submit">Reopen</button></form> <form action="/owner/legal-decision/${id}" method="post" class="inline-form"><input type="hidden" name="mode" value="close"><button type="submit">Close notice</button></form></li>`; }).join('')}${stagingParked.map((st) => { const p = priestById(st.record_id); return `<li>Directory verification — ${esc(p ? p.name : st.name || 'a priest')} (${esc(st.decision)}) <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="unpark"><button type="submit">Unpark</button></form></li>`; }).join('')}</ul>` : '<p>Nothing parked.</p>';
 
   // Done recently: settled corrections + owner actions with Undo.
   const settledLines = [];
@@ -9022,7 +9023,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const cappedSubqueues = starClusters.length >= 5 || variantPairs.length >= 5 || (rvStatus.flagged || []).length >= 25;
   const needCount = needsNowCount + waitingCount + decisionCount;
   const s = (n) => (n === 1 ? '' : 's');
-  const blockedCount = 1; // owner/legal packet: owner facts + legal approval incomplete
+  const blockedCount = legalPacket && legalPacket.decision === 'keep-unpublished' ? 0 : 1;
   const overviewState = needsNowCount > 0 ? 'attention' : (needCount > 0 ? 'decisions' : 'clear');
   const overviewTitle = overviewState === 'attention' ? 'Attention required' : overviewState === 'decisions' ? 'Decisions pending' : 'All clear';
   // True queue size: staging cards render only the first 250, so the
@@ -9516,7 +9517,7 @@ ownerActionRoute('/owner/duplicate-decision', (req) => ownerActions.duplicateDec
   ['merge', 'hold', 'not-merge'].includes(req.body.mode) ? req.body.mode : 'hold',
   Number(req.body.survivor_id), req.body || {}));
 ownerActionRoute('/owner/legal-decision/:id', (req) => ownerActions.legalDecision(ownerQ, Number(req.params.id),
-  ['close', 'hold', 'action-taken'].includes((req.body || {}).mode) ? req.body.mode : 'close'));
+  ['close', 'hold', 'action-taken', 'reopen'].includes((req.body || {}).mode) ? req.body.mode : 'close'));
 ownerActionRoute('/owner/reverify-ruling/:id', (req) => ownerActions.reverifyRuling(ownerQ, Number(req.params.id),
   ['keep', 'park', 'apply'].includes((req.body || {}).mode) ? req.body.mode : 'park', req.body || {}));
 ownerActionRoute('/owner/staging-decision/:id', (req) => ownerActions.stagingDecision(ownerQ, Number(req.params.id),
