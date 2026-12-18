@@ -2522,7 +2522,7 @@ app.get('/', async (req, res) => {
     </section>`;
   const primaryCount = await primaryPriestCount();
   const heroCountHtml = primaryCount.n == null ? ''
-    : `<p class="small">${primaryCount.n.toLocaleString()} of ${US_PARISH_DENOMINATOR.label} are verified current at a US parish here, including ${primaryCount.territories.toLocaleString()} in US territories. Other and historical listings are kept separate, never in that number.</p>`;
+    : `<p class="small">${primaryCount.n.toLocaleString()} priests verified</p>`;
   res.send(page('Home', `
     <section class="hero">
       <div class="hero-photo">
@@ -8509,7 +8509,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   const avModeNow = effectiveAutoVerifyMode();
   const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
   const parkBtn = (key, label) => `<form action="/owner/park" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(label)}"><button type="submit" aria-label="Park ${esc(label)}">Park it</button></form>`;
-  const checkNowBtn = `<form action="/owner/check-now" method="post" class="inline-form"><button type="submit">Check now</button></form>`;
+  const checkNowBtn = `<form action="/owner/check-now" method="post" class="inline-form"><button type="submit">Check now (item stays)</button></form>`;
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
@@ -8778,7 +8778,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     </article>`;
   }).join('');
 
-  const legalCards = pendingLegal.filter((r) => !parked(`legal:${r.id}`)).map((r) => {
+  const legalCards = pendingLegal.filter((r) => { const d = decisions.get(`legal:${r.id}`); return !(d && ['parked','hold','action-taken','closed'].includes(d.decision)); }).map((r) => {
     const d = decisions.get(`legal:${r.id}`);
     const state = d && d.decision === 'hold' ? ' Held for counsel.' : d && d.decision === 'action-taken' ? ' Marked action taken.' : '';
     const dec = (mode, label, cls) => `<form action="/owner/legal-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
@@ -8934,7 +8934,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <label>Life status <select name="life_status">${lifeOpts}</select></label>
     <label>Death date (deceased only) <input type="date" name="death_date" value="${esc(dateStr(st.death_date) || '')}"></label>
     </div></details>
-    <div class="owner-actions"><button type="submit" name="mode" value="approve" class="owner-apply-btn">Approve and publish</button> <button type="submit" name="mode" value="save">Save edits</button></div>
+    <div class="owner-actions"><button type="submit" name="mode" value="approve" class="owner-apply-btn">Approve and publish</button> <button type="submit" name="mode" value="save">Save edits (item stays)</button></div>
     </form>
     <div class="owner-actions">${dec('reject', 'Reject')} ${dec('park', 'Park it')}</div>
     </article>`;
@@ -8956,7 +8956,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-why">On: verified changes from official sources apply on their own and can be undone in Activity. Research only: findings attach, nothing applies. Off: every change needs your hand. Never ratings, replies, duplicates, or anything ambiguous.</p>
     <div class="od-seg" role="group" aria-label="Automatic checker mode">${seg('checker-apply', 'On', avModeNow === 'apply', 'Turn automatic checker changes on? Verified changes will apply without your click and can be undone in Activity.')}${seg('checker-research', 'Research only', avModeNow === 'research')}${seg('checker-off', 'Off', avModeNow === 'off', 'Turn automatic checker changes off? Every change will need your hand.')}</div></article>`;
   const legalPacket = decisions.get('legal_packet');
-  const workflowCards = `
+  const workflowCards = `${legalPacket && legalPacket.decision === 'keep-unpublished' ? '' : `
     <article class="owner-item od-workflow"><div class="od-setting-head"><h3>Owner / legal packet</h3><span class="od-state od-state-blocked">Unpublished — blocked</span></div>
     <ol class="od-steps">
       <li class="is-blocked"><strong>Owner facts.</strong> Incomplete. Next step is yours, off-site: supply the complete owner facts.</li>
@@ -8964,7 +8964,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       <li class="is-blocked"><strong>Publication eligibility.</strong> Not eligible until steps 1 and 2 are complete.</li>
       <li><strong>Publication.</strong> Locked. Publish enables here only after eligibility is met.</li>
     </ol>
-    <div class="owner-actions"><form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="legal-keep-unpublished"><button type="submit" class="owner-defer-btn">${legalPacket && legalPacket.decision === 'keep-unpublished' ? 'Kept unpublished (your ruling)' : 'Keep unpublished'}</button></form> <button type="button" disabled aria-disabled="true">Publish — locked</button></div></article>
+    <div class="owner-actions"><form action="/owner/site-choice" method="post" class="inline-form"><input type="hidden" name="choice" value="legal-keep-unpublished"><button type="submit" class="owner-defer-btn">${legalPacket && legalPacket.decision === 'keep-unpublished' ? 'Kept unpublished (your ruling)' : 'Keep unpublished'}</button></form> <button type="button" disabled aria-disabled="true">Publish — locked</button></div></article>`}
     <article class="owner-item od-workflow"><div class="od-setting-head"><h3>Account setup</h3><span class="od-state">External step</span></div>
     <p class="owner-why">SESSION_SECRET is set in Render, never on this page: Render → ratemyfather service → Environment → add SESSION_SECRET (fresh random value, 32+ characters), save, then Manual Deploy. Do not paste the secret here.</p></article>`;
 
@@ -9014,7 +9014,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   }).join('') || '<li>No re-verification checks yet this cycle.</li>';
 
   const countCards = (html) => (html.match(/<article class="owner-item">/g) || []).length;
-  const needsNowCount = unparked(allReviews.filter((r) => r.abuse_flag), 'review') + unparked(allLegal, 'legal') + unparked(allReports, 'report');
+  const needsNowCount = unparked(allReviews.filter((r) => r.abuse_flag), 'review') + allLegal.filter((r) => { const d = decisions.get(`legal:${r.id}`); return !(d && ['parked','hold','action-taken','closed'].includes(d.decision)); }).length + unparked(allReports, 'report');
   const waitingCount = unparked(allReviews.filter((r) => !r.abuse_flag), 'review') + unparked(allPriests, 'add') + unparked(allCorrections, 'correction');
   // Clusters/duplicates/reverify are capped decision subqueues; the
   // note below says so rather than calling the sum exact.

@@ -41,5 +41,9 @@ check('no silent owner redirect after login', !/res\.redirect\('\/owner'\)/.test
 check('owner and data-quality render banner', (server.match(/\$\{ownerBanner\(req\)\}/g) || []).length >= 2);
 check('shared route reports refusal and failure', /ownerResultUrl\(back \|\| '\/owner', r, failed\)/.test(server));
 
+check('homepage verified count is plain', /priests verified<\/p>/.test(server) && !/verified current at a US parish here/.test(server));
+check('legal hold/action-taken closes card and count', (server.match(/\['parked','hold','action-taken','closed'\]/g) || []).length >= 2);
+check('non-closing buttons say item stays', /Check now \(item stays\)/.test(server) && /Save edits \(item stays\)/.test(server));
+
 console.log(failures ? `\n${failures} FAILURES` : '\nOWNER FEEDBACK PASS');
 process.exit(failures ? 1 : 0);
