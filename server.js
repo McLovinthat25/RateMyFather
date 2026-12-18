@@ -58,7 +58,35 @@ const OWNER_SECRET = process.env.OWNER_SECRET || '';
 // touching the login secret; rotating OWNER_SECRET no longer
 // invalidates sessions by itself.
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000 });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, keepAlive: true });
+// Crash hardening (Dec 18, 2026): Render reported the service
+// "Exited with status 1" on Nov 30, Dec 12, Dec 16, Dec 17 and
+// twice on Dec 18, always between deploys with the site healthy
+// again on restart. The one unguarded fatal path in this process
+// was the pg pool: when Neon drops an idle client connection
+// (compute suspend, network reset), the pool emits an 'error'
+// event, and an 'error' event with no listener throws and kills
+// Node with exit status 1. Log it and let the pool replace the
+// client instead; queries in flight still fail to their callers
+// exactly as before.
+pool.on('error', (err) => {
+  console.error('pg pool idle client error (client replaced, process stays up):', err && err.stack ? err.stack : err);
+});
+// Same class, belt and braces: a floating promise rejection
+// anywhere outside the wrapped routes (timers, schedulers) must
+// not take the whole site down. Log the full stack so the next
+// occurrence names itself in the Render logs, and keep serving;
+// route handlers already turn their own rejections into 500s via
+// wrapAsyncRoutes. A synchronous uncaught exception leaves the
+// process in unknown state, so that one still exits for a clean
+// restart, after logging its stack.
+process.on('unhandledRejection', (reason) => {
+  console.error('unhandled promise rejection (process stays up):', reason && reason.stack ? reason.stack : reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('uncaught exception (exiting for clean restart):', err && err.stack ? err.stack : err);
+  process.exit(1);
+});
 const app = wrapAsyncRoutes(express());
 app.disable('x-powered-by');
 // Security headers (audit F-01/F-02, Iteration 1 headers, Iteration 2
