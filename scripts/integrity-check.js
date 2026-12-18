@@ -49,7 +49,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { verifiedCurrentSqlFor } = require('../lib/verification-facts');
+const { verifiedCurrentSqlFor, currentUsParishSqlFor } = require('../lib/verification-facts');
 
 const ROOT = path.join(__dirname, '..');
 const args = process.argv.slice(2);
@@ -187,7 +187,13 @@ function sourceTiebreakers() {
     // optional ASC/DESC. Anything else is unstable pagination.
     if (!/(p\.id|priests\.id|,\s*(\w+\.)?\w*id)(\s+(ASC|DESC))?\s*$/.test(clause.trim()) && !/p\.id/.test(clause)) bad.push(clause.trim().slice(0, 80));
   }
-  for (const key of ['s.rank_score DESC, s.n DESC, priests.name, priests.id', 's.n DESC, s.rank_score DESC, priests.name, priests.id', 's.latest DESC NULLS LAST, priests.name, priests.id']) {
+  // The browse rated sorts interpolate nameSortSql('priests.name')
+  // (surname sort) before the unique priests.id tiebreaker; assert
+  // those exact interpolated strings, and that nameSortSql itself
+  // still exists (Dec 18, 2026: the pre-refactor literals without
+  // the interpolation were a false-positive critical).
+  if (!/function nameSortSql\(col\)/.test(src)) bad.push('nameSortSql definition missing');
+  for (const key of ["s.rank_score DESC, s.n DESC, ${nameSortSql('priests.name')}, priests.id", "s.n DESC, s.rank_score DESC, ${nameSortSql('priests.name')}, priests.id", "s.latest DESC NULLS LAST, ${nameSortSql('priests.name')}, priests.id"]) {
     if (!src.includes(key)) bad.push('missing browse order: ' + key);
   }
   if (bad.length) add('source-tiebreakers', 'critical', 'paginated ORDER BY without a unique id tiebreaker: ' + bad.join(' | '), []);
@@ -289,7 +295,12 @@ async function dbChecks(baseline) {
   // life-only evidence, or any checked priest with no fact is a
   // critical false-claim risk.
   const factTotal = await q(`SELECT COUNT(*)::int AS n FROM verification_facts`);
-  const uncheckedFacts = await q(`SELECT p.id FROM priests p WHERE p.verification_status IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type <> 'assignment_historical') ORDER BY p.id`);
+  // Scoped to approved, non-removed rows (Dec 18, 2026): a rejected
+  // merge loser keeps verification_status='verified' with his facts
+  // moved to the survivor, so counting him here was a false-alarm
+  // critical, not a public false claim. A checked approved priest
+  // with no fact is still critical.
+  const uncheckedFacts = await q(`SELECT p.id FROM priests p WHERE p.status = 'approved' AND COALESCE(p.life_status, '') NOT IN ('removed', 'opted_out') AND p.verification_status IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type <> 'assignment_historical') ORDER BY p.id`);
   if (uncheckedFacts.length) add('db-verification-facts', 'critical', `${uncheckedFacts.length} checked priest(s) have no sweep-derived verification fact`, uncheckedFacts.map((r) => r.id));
   const lifeOnlyAssign = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='assignment_current' AND status='current' AND evidence_class IN ('birthday_list','prayer_calendar','obituary','directory_2017','legacy_unspecified') ORDER BY priest_id, id`);
   if (lifeOnlyAssign.length) add('db-verification-facts', 'critical', `${lifeOnlyAssign.length} assignment_current fact(s) rest on life-only or unspecified evidence — the Aakula pattern inside the facts model`, lifeOnlyAssign.map((r) => r.priest_id));
@@ -297,7 +308,49 @@ async function dbChecks(baseline) {
   if (badAssign.length) add('db-verification-facts', 'critical', `${badAssign.length} assignment_current fact(s) on priests who are not verified+active`, badAssign.map((r) => r.priest_id));
   const cacheDrift = await q(`SELECT id FROM priests p WHERE p.vf_assignment_current <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current') OR p.vf_life_verified <> EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='life_status' AND f.status='current' AND f.evidence_class <> 'directory_2017') ORDER BY p.id`);
   if (cacheDrift.length) add('db-verification-facts', 'critical', `${cacheDrift.length} priest(s) whose vf_* cache disagrees with verification_facts`, cacheDrift.map((r) => r.id));
-  if (!uncheckedFacts.length && !lifeOnlyAssign.length && !badAssign.length && !cacheDrift.length) pass('db-verification-facts', `${factTotal[0].n} verification facts; every checked priest has sweep facts; no assignment_current fact on life-only evidence; vf_* cache matches the facts exactly`);
+  // Extended cache fields (Dec 18, 2026 sweep): the boolean check
+  // above cannot see a stale vf_current_as_of / basis / label or a
+  // stored assignment_location_type that disagrees with the current
+  // assignment fact, and each of those feeds a public claim or the
+  // headline predicate. Same for a second current assignment/life
+  // fact (which current claim would the cache be mirroring?) and a
+  // vf_current_as_of with no fact behind it.
+  const extDrift = await q(`SELECT p.id FROM priests p JOIN verification_facts f ON f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current' WHERE p.vf_current_as_of IS DISTINCT FROM f.current_as_of OR p.vf_evidence_basis IS DISTINCT FROM f.evidence_basis OR p.vf_current_label IS DISTINCT FROM f.current_as_of_label OR p.assignment_location_type IS DISTINCT FROM f.location_type ORDER BY p.id`);
+  if (extDrift.length) add('db-verification-facts', 'critical', `${extDrift.length} priest(s) whose extended vf_* cache (current_as_of / evidence_basis / current_label / assignment_location_type) disagrees with the current assignment fact`, extDrift.map((r) => r.id));
+  const multiAssign = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='assignment_current' AND status='current' GROUP BY priest_id HAVING COUNT(*) > 1 ORDER BY priest_id`);
+  if (multiAssign.length) add('db-verification-facts', 'critical', `${multiAssign.length} priest(s) hold more than one current assignment_current fact`, multiAssign.map((r) => r.priest_id));
+  const multiLife = await q(`SELECT priest_id FROM verification_facts WHERE fact_type='life_status' AND status='current' GROUP BY priest_id HAVING COUNT(*) > 1 ORDER BY priest_id`);
+  if (multiLife.length) add('db-verification-facts', 'critical', `${multiLife.length} priest(s) hold more than one current life_status fact`, multiLife.map((r) => r.priest_id));
+  const asOfNoFact = await q(`SELECT p.id FROM priests p WHERE p.vf_current_as_of IS NOT NULL AND NOT EXISTS (SELECT 1 FROM verification_facts f WHERE f.priest_id = p.id AND f.fact_type='assignment_current' AND f.status='current') ORDER BY p.id`);
+  if (asOfNoFact.length) add('db-verification-facts', 'critical', `${asOfNoFact.length} priest(s) carry vf_current_as_of with no current assignment fact behind it`, asOfNoFact.map((r) => r.id));
+  if (!uncheckedFacts.length && !lifeOnlyAssign.length && !badAssign.length && !cacheDrift.length && !extDrift.length && !multiAssign.length && !multiLife.length && !asOfNoFact.length) pass('db-verification-facts', `${factTotal[0].n} verification facts; every checked approved priest has sweep facts; no assignment_current fact on life-only evidence; vf_* cache (booleans and extended fields) matches the facts exactly; one current assignment and life fact per priest at most`);
+
+  // Primary-population leak probes (Dec 18, 2026 sweep): rows inside
+  // the headline current-verified-US-parish population whose stored
+  // place cannot support that claim as stored -- a role title in the
+  // parish field (defaults to parish type), a Canadian city coded
+  // state='CA' (Canada/California collision), or a missing city or
+  // diocese code. Each is +1 on the headline until fixed row-level
+  // with a source check, so they report at high with ids, never
+  // auto-corrected here. The population predicate is the canonical
+  // currentUsParishSqlFor, the same one coverage-counts.js uses.
+  const CANADIAN_CITIES = new Set(['ottawa', 'toronto', 'winnipeg', 'vancouver', 'montreal', 'montréal', 'calgary', 'edmonton', 'quebec', 'québec', 'quebec city', 'halifax', 'regina', 'saskatoon', 'mississauga', 'brampton', 'kelowna', 'victoria', 'london', 'kitchener', 'oshawa', 'gatineau', 'sherbrooke', 'st. john\'s', 'saint john', 'fredericton', 'charlottetown', 'whitehorse', 'yellowknife']);
+  const primaryRows = await q(`SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code FROM priests p WHERE p.status='approved' AND ${currentUsParishSqlFor('p')} ORDER BY p.id`);
+  // Bare role only: "Pastor" alone is a leak; "Pastor St. Mary
+  // Parish (Wayne)" carries a place and is a different data shape.
+  const BARE_ROLE_RE = /^(?:(?:shared|senior|interim|acting|new|former|emeritus|associate|assistant|co-?)\s+)?(?:pastor|parochial vicar|parochial administrator|administrator|rector|chaplain|priest)$/i;
+  const leakProbes = [
+    ['role-only parish value', primaryRows.filter((r) => BARE_ROLE_RE.test(String(r.parish || '').trim()))],
+    ['Canadian city coded state=CA', primaryRows.filter((r) => String(r.state || '').trim().toUpperCase() === 'CA' && CANADIAN_CITIES.has(String(r.city || '').trim().toLowerCase()))],
+    ['missing city', primaryRows.filter((r) => !String(r.city || '').trim())],
+    ['missing diocese_code', primaryRows.filter((r) => !String(r.diocese_code || '').trim())],
+  ];
+  let leakTotal = 0;
+  for (const [label, rows] of leakProbes) {
+    leakTotal += rows.length;
+    if (rows.length) add('db-primary-leaks', 'high', `${rows.length} headline-population row(s) with ${label}: ${rows.slice(0, 10).map((r) => `${r.name} (${r.id}, ${r.parish || 'no parish'}, ${r.city || 'no city'} ${r.state || ''})`).join(' ; ')}`, rows.map((r) => r.id));
+  }
+  if (!leakTotal) pass('db-primary-leaks', `no role-only parish, CA-collision city, missing city, or missing diocese_code inside the ${primaryRows.length}-row headline population`);
 
   // About statistics (Part III.5): every printed figure has ONE
   // definition, recorded here; the live check below compares the
