@@ -2298,15 +2298,15 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     <p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>`}
   </section>`;
   const head = `${unlocked ? '<meta http-equiv="refresh" content="2;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:520px;margin:56px auto 72px;padding:42px 38px 34px;text-align:center;background:linear-gradient(160deg,#3d0d16,#6e1a26 55%,#521219);color:#faf6ec;border:1px solid #b28a2e;border-radius:24px;box-shadow:0 30px 70px -24px rgb(43 10 16/.65),inset 0 1px 0 rgb(230 214 164/.35);box-sizing:border-box;overflow-wrap:anywhere}
-.vault-scene{position:relative;width:190px;height:190px;margin:2px auto 26px;perspective:720px}
+.vault-scene{position:relative;width:230px;height:230px;margin:6px auto 30px;perspective:900px;filter:drop-shadow(0 26px 28px rgb(0 0 0/.45))}
 .vault-interior{position:absolute;inset:9px;border-radius:50%;background:radial-gradient(circle,#fff3c4,#c9a44a 46%,#6e1a26 80%);box-shadow:inset 0 0 34px rgb(0 0 0/.45);display:grid;place-items:center}
 .vault-check{width:52px;height:30px;border-left:10px solid #521219;border-bottom:10px solid #521219;border-radius:3px;transform:rotate(-45deg) translate(5px,-7px);opacity:0;transition:opacity .3s ease .6s}
 .vault-door{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 38% 32%,#9a3542,#6e1a26 52%,#3d0d16 84%);border:7px solid #b28a2e;box-shadow:inset 0 0 0 5px #521219,inset 0 0 0 9px rgb(201 164 74/.55),inset 0 0 42px rgb(0 0 0/.6),0 18px 34px rgb(0 0 0/.4);transform-origin:7% 50%;transition:transform .85s cubic-bezier(.22,.9,.28,1) .38s}
 .vault-hinge{position:absolute;left:-5px;width:24px;height:32px;background:linear-gradient(90deg,#8a6a1f,#e6d6a4,#b28a2e);border:1px solid #6e5212;border-radius:6px;box-shadow:0 2px 6px rgb(0 0 0/.45);z-index:3}
 .vault-hinge.h1{top:21%}.vault-hinge.h2{bottom:21%}
-.vault-wheel{position:absolute;inset:47px;border:6px solid #c9a44a;border-radius:50%;box-shadow:0 3px 10px rgb(0 0 0/.4),inset 0 0 18px rgb(0 0 0/.35);transition:transform .9s cubic-bezier(.2,.8,.25,1)}
+.vault-wheel{position:absolute;inset:57px;border:6px solid #c9a44a;border-radius:50%;box-shadow:0 3px 10px rgb(0 0 0/.4),inset 0 0 18px rgb(0 0 0/.35);transition:transform .9s cubic-bezier(.2,.8,.25,1)}
 .vault:focus-within .vault-wheel{transform:rotate(28deg)}
-.vault-wheel::before,.vault-wheel::after,.vault-spoke{content:"";position:absolute;left:50%;top:50%;width:84px;height:6px;margin:-3px 0 0 -42px;background:#c9a44a;border-radius:3px}
+.vault-wheel::before,.vault-wheel::after,.vault-spoke{content:"";position:absolute;left:50%;top:50%;width:102px;height:7px;margin:-3px 0 0 -51px;background:#c9a44a;border-radius:3px}
 .vault-wheel::after{transform:rotate(90deg)}.vault-spoke.sp2{transform:rotate(45deg)}.vault-spoke.sp3{transform:rotate(-45deg)}
 .vault-hub{position:absolute;left:50%;top:50%;width:24px;height:24px;margin:-12px 0 0 -12px;background:radial-gradient(circle at 38% 32%,#f2e2ae,#b28a2e 72%);border:3px solid #8a6a1f;border-radius:50%;z-index:1;box-sizing:border-box}
 .vault-marker{position:absolute;top:-10px;left:calc(50% - 7px);width:14px;height:14px;background:#faf6ec;border:3px solid #8a6a1f;border-radius:50%;box-sizing:border-box;z-index:1}
@@ -2315,15 +2315,15 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-bolt.b5{top:16%;left:16%}.vault-bolt.b6{top:16%;right:16%}.vault-bolt.b7{bottom:16%;left:16%}.vault-bolt.b8{bottom:16%;right:16%}
 .vault-spark{position:absolute;left:50%;top:50%;width:9px;height:9px;border-radius:50%;background:#f2e2ae;box-shadow:0 0 12px 3px rgb(230 214 164/.8);opacity:0;pointer-events:none}
 .vault-spark.s1{--dx:-104px;--dy:-72px}.vault-spark.s2{--dx:104px;--dy:-66px}.vault-spark.s3{--dx:-116px;--dy:26px}.vault-spark.s4{--dx:116px;--dy:34px}.vault-spark.s5{--dx:-52px;--dy:-112px}.vault-spark.s6{--dx:58px;--dy:104px}
-.vault--unlocked .vault-door{transform:rotateY(-62deg)}
+.vault--unlocked .vault-door{transform:rotateY(-74deg)} .vault--unlocked .vault-interior{animation:vault-glow 1.4s ease-out both}
 .vault--unlocked .vault-check{opacity:1}
 .vault--unlocked .vault-wheel{animation:vault-spin 1s cubic-bezier(.15,.75,.25,1) both}
 .vault--unlocked .vault-bolt{animation:vault-bolt .45s ease-in both}
 .vault--unlocked .vault-bolt.b2{animation-delay:.06s}.vault--unlocked .vault-bolt.b3{animation-delay:.12s}.vault--unlocked .vault-bolt.b4{animation-delay:.18s}.vault--unlocked .vault-bolt.b5{animation-delay:.09s}.vault--unlocked .vault-bolt.b6{animation-delay:.15s}.vault--unlocked .vault-bolt.b7{animation-delay:.21s}.vault--unlocked .vault-bolt.b8{animation-delay:.27s}
 .vault--unlocked .vault-spark{animation:vault-spark .85s ease-out .5s both}
 .vault--error .vault-door{animation:vault-shake .4s ease-in-out}
-@keyframes vault-spin{from{transform:rotate(0)}68%{transform:rotate(648deg)}86%{transform:rotate(700deg)}100%{transform:rotate(720deg)}}
-@keyframes vault-bolt{to{transform:scale(.3);opacity:.3}}
+@keyframes vault-spin{from{transform:rotate(0)}55%{transform:rotate(900deg)}78%{transform:rotate(1062deg)}92%{transform:rotate(1074deg)}100%{transform:rotate(1080deg)}} @keyframes vault-glow{0%{filter:brightness(.7)}45%{filter:brightness(1.35)}100%{filter:brightness(1.08)}}
+@keyframes vault-bolt{40%{transform:scale(1.15)}to{transform:scale(.25);opacity:.25}}
 @keyframes vault-spark{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}25%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1)}}
 @keyframes vault-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}55%{transform:translateX(6px)}80%{transform:translateX(-3px)}}
 .vault-kicker{margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
@@ -2341,7 +2341,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-form button:hover{background:linear-gradient(180deg,#f2e2ae,#d4af5e)}
 .vault-form button:active{transform:translateY(1px)}
 .vault-note{margin:20px 0 0;color:#e8d8c8;font-size:14px;line-height:1.55}
-@media(max-width:639px){.vault{margin:28px auto 48px;padding:32px 22px 28px}.vault-scene{width:160px;height:160px}.vault-wheel{inset:39px}.vault-wheel::before,.vault-wheel::after,.vault-spoke{width:70px;margin-left:-35px}}
+@media(max-width:639px){.vault{margin:28px auto 48px;padding:32px 22px 28px}.vault-scene{width:186px;height:186px}.vault-wheel{inset:46px}.vault-wheel::before,.vault-wheel::after,.vault-spoke{width:82px;margin-left:-41px}}
 @media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--error .vault-door{animation:none!important}.vault-spark{display:none}}
 @media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door,.vault-wheel{border-color:CanvasText}}</style>`;
   return page(unlocked ? 'Welcome back' : 'Owner sign-in', inner, head, { noindex: true });
@@ -9293,8 +9293,8 @@ app.get('/owner', requireOwner, async (req, res) => {
   const parkedHtml = parkedTotal ? `<ul>${parkedEntries.map(([key, v]) => `<li>${esc(parkedLabel(key, v))} ${unparkForm(key, parkedLabel(key, v))} ${parkedCloseForm(key, parkedLabel(key, v))}</li>`).join('')}${legalHeldEntries.map(([key, v]) => { const id = key.split(':')[1]; return `<li>Legal notice (${esc(v.decision)})${legalHeldSnippets.get(Number(id)) ? ` — ${esc(legalHeldSnippets.get(Number(id)))}` : ''} <form action="/owner/legal-decision/${id}" method="post" class="inline-form"><input type="hidden" name="mode" value="reopen"><button type="submit">Reopen</button></form> <form action="/owner/legal-decision/${id}" method="post" class="inline-form"><input type="hidden" name="mode" value="close"><button type="submit">Close notice</button></form></li>`; }).join('')}${duplicateHoldEntries.map(([key]) => { const [, a, b] = key.split(':'); const pa = priestById(a); const pb = priestById(b); const label = `Possible duplicate held for evidence${pa || pb ? ` — ${esc(pa ? pa.name : 'a priest')} / ${esc(pb ? pb.name : 'a priest')}` : ''}`; return `<li>${label} ${unparkForm(key, label, 'Reopen')} ${parkedCloseForm(key, label)}</li>`; }).join('')}${reverifyParkEntries.map(([key]) => { const nm = reverifyParkNames.get(Number(key.split(':')[1])); const label = `Stale-conflict parked${nm ? ` — ${nm}` : ''}`; return `<li>${esc(label)} ${unparkForm(key, label, 'Reopen')} ${parkedCloseForm(key, label)}</li>`; }).join('')}${stagingParked.map((st) => { const p = priestById(st.record_id); return `<li>Directory verification — ${esc(p ? p.name : st.name || 'a priest')} (${esc(st.decision)}) <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="unpark"><button type="submit">${st.decision === 'not_found' && !/human_review/.test(String(st.flags || '')) ? 'Move to not-found list' : 'Unpark'}</button></form> <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="reject"><button type="submit">Reject and close</button></form></li>`; }).join('')}</ul>${stagingParkedTotal > stagingParked.length ? `<p class="small">Parked directory-verification items: showing first ${stagingParked.length} of ${stagingParkedTotal}. Closing or unparking brings the next ones up.</p>` : ''}` : '<p>Nothing parked.</p>';
   // Bare not_found staging: no evidence, no decision card, but a
   // visible list with per-row and bulk close (Dec 18, 2026).
-  const stagingNotFoundHtml = stagingNotFoundTotal ? `<details class="owner-collapse"><summary>Not found in source (${stagingNotFoundTotal})</summary>
-    <p class="small">Directory checks that found no listing and carry no evidence. They claim nothing about the priest. Close them here; undo in Activity brings them back.</p>
+  const stagingNotFoundHtml = stagingNotFoundTotal ? `<details class="owner-collapse"><summary>Directory bookkeeping, no action needed (${stagingNotFoundTotal})</summary>
+    <p class="small">Machine records from directory sweeps that found no listing. They claim nothing about the priest and need no decision from you. Bulk close is optional housekeeping; undo in Activity brings them back.</p>
     <form action="/owner/staging-close-not-found" method="post" class="inline-form"><button type="submit">Close all ${stagingNotFoundTotal} not-found items</button></form>
     <ul>${stagingNotFound.map((st) => { const p = priestById(st.record_id); return `<li>${esc(p ? p.name : st.name || 'a priest')}${st.source_title ? ` — not in ${esc(st.source_title)}` : ''} <form action="/owner/staging-decision/${st.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="reject"><button type="submit">Reject and close</button></form></li>`; }).join('')}</ul>
     ${stagingNotFoundTotal > stagingNotFound.length ? `<p class="small">Showing first ${stagingNotFound.length} of ${stagingNotFoundTotal}.</p>` : ''}</details>` : '';
@@ -9346,8 +9346,11 @@ app.get('/owner', requireOwner, async (req, res) => {
   // Open lengths, not rendered cards: cards cap at 5/5/20, so a
   // card count understated Needs you. Bare not-found staging is
   // closable work in Action required, so it counts too.
+  // Bare not_found staging rows (19k+) are machine bookkeeping from
+  // directory sweeps, not owner decisions: never count them as
+  // needing attention. They stay collapsed below with bulk close.
   const decisionCount = clusterOpen.length + variantOpen.length + recoveryOpenCount
-    + rvFlaggedOpen.length + stagingPendingTotal + stagingNotFoundTotal;
+    + rvFlaggedOpen.length + stagingPendingTotal;
   const cappedSubqueues = clusterCapped || duplicateCapped || rvCapped;
   const waitingCapped = pendingReviews.length < unparked(allReviews, 'review') || pendingPriests.length < unparked(allPriests, 'add')
     || pendingReports.length < unparked(allReports, 'report') || pendingCorrections.length < unparked(allCorrections, 'correction')
@@ -9392,7 +9395,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       <p class="od-last">Latest activity: ${lastActivity}</p>
     </section>
     <section aria-label="Action required"><h2 class="od-section-title">Action required</h2>
-    ${actionHtml || (stagingNotFoundTotal || cappedSubqueues ? '<p class="od-empty">No decision cards are showing. Closable items below still need you.</p>' : '<p class="od-empty">Nothing requires your decision. New items will appear here, prioritized.</p>')}
+    ${actionHtml || (cappedSubqueues ? '<p class="od-empty">No decision cards are showing. Closable items below still need you.</p>' : '<p class="od-empty">Nothing requires your decision. New items will appear here, prioritized.</p>')}
     ${stagingNotFoundHtml}
     </section>
     <section aria-label="Site configuration"><h2 class="od-section-title">Site configuration</h2>

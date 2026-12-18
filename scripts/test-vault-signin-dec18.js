@@ -32,7 +32,7 @@ check('button says Unlock', serverSrc.includes('>Unlock</button>'));
 check('correct secret renders unlocked door, not a bare redirect', serverSrc.includes('vaultLoginPage({ unlocked: true })'));
 check('unlock animation: wheel spin, bolts retract, door swings, sparks',
   serverSrc.includes('@keyframes vault-spin') && serverSrc.includes('@keyframes vault-bolt')
-  && serverSrc.includes('.vault--unlocked .vault-door{transform:rotateY(-62deg)}')
+  && serverSrc.includes('.vault--unlocked .vault-door{transform:rotateY(-74deg)}')
   && serverSrc.includes('@keyframes vault-spark'));
 check('unlocked status announced, continue link present',
   serverSrc.includes('role="status">Unlocked. Opening your owner page')

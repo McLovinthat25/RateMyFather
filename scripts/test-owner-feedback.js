@@ -57,7 +57,7 @@ check('recovery complete refusal is plain', /recovery-incomplete/.test(server)
 check('parked items all closable', /\/owner\/parked-close/.test(server)
   && /duplicateHoldEntries/.test(server) && /reverifyParkEntries/.test(server)
   && /Reject and close/.test(server));
-check('staging not_found listed and closable', /Not found in source/.test(server)
+check('staging not_found listed and closable', /Directory bookkeeping, no action needed/.test(server)
   && /staging-close-not-found/.test(server) && /stagingRejectNotFound/.test(server));
 check('caps filter before limiting', /parkedKeys/.test(server) && /clusterOpen/.test(server)
   && /variantOpen/.test(server) && /rvFlaggedOpen/.test(server));

@@ -158,8 +158,8 @@ function makeQuery(db) {
   // Rendering / route invariants
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const reverify = fs.readFileSync(path.join(__dirname, '..', 'lib', 'reverify.js'), 'utf8');
-  check('needs-you counts open lengths + not-found', /clusterOpen\.length \+ variantOpen\.length/.test(server)
-    && /rvFlaggedOpen\.length \+ stagingPendingTotal \+ stagingNotFoundTotal/.test(server)
+  check('needs-you counts genuine only, not bookkeeping', /clusterOpen\.length \+ variantOpen\.length/.test(server)
+    && /rvFlaggedOpen\.length \+ stagingPendingTotal;/.test(server)
     && !/countCards\(/.test(server));
   check('capped subqueues never read all clear', /needCount > 0 \|\| cappedSubqueues/.test(server)
     && /more may sit beyond the caps/.test(server));
