@@ -94,7 +94,7 @@ app.use((req, res, next) => {
     // nothing loads images from googletagmanager. Do not "fix" this
     // by widening img-src unless a GTM container is ever added.
     "img-src 'self' https://www.google-analytics.com",
-    "style-src 'self'",
+    `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'none'",
     "frame-ancestors 'none'",
     "base-uri 'self'",
@@ -8293,7 +8293,7 @@ app.get('/owner/login', (req, res) => res.send(page('Owner sign-in', `<section c
       <button type="submit">Open the vault</button>
     </form>
     <p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>
-  </section>`, `<style>.vault{max-width:520px;margin:56px auto 72px;padding:42px 38px 34px;text-align:center;background:linear-gradient(160deg,#3d0d16,#6e1a26 55%,#521219);color:#faf6ec;border:1px solid #b28a2e;border-radius:24px;box-shadow:0 30px 70px -24px rgb(43 10 16/.65),inset 0 1px 0 rgb(230 214 164/.35);box-sizing:border-box;overflow-wrap:anywhere}
+  </section>`, `<style nonce="${(cspStore.getStore() || {}).nonce || ''}">.vault{max-width:520px;margin:56px auto 72px;padding:42px 38px 34px;text-align:center;background:linear-gradient(160deg,#3d0d16,#6e1a26 55%,#521219);color:#faf6ec;border:1px solid #b28a2e;border-radius:24px;box-shadow:0 30px 70px -24px rgb(43 10 16/.65),inset 0 1px 0 rgb(230 214 164/.35);box-sizing:border-box;overflow-wrap:anywhere}
 .vault-door{position:relative;width:132px;height:132px;margin:0 auto 24px;border-radius:50%;background:radial-gradient(circle at 38% 32%,#8a2a35,#521219 68%);border:6px solid #b28a2e;box-shadow:inset 0 0 0 4px #3d0d16,inset 0 0 34px rgb(0 0 0/.55),0 14px 30px rgb(0 0 0/.35)}
 .vault-wheel{position:absolute;inset:30px;border:5px solid #c9a44a;border-radius:50%}
 .vault-wheel::before,.vault-wheel::after{content:"";position:absolute;left:50%;top:50%;width:64px;height:5px;background:#c9a44a;border-radius:3px;transform:translate(-50%,-50%)}
@@ -8313,6 +8313,7 @@ app.get('/owner/login', (req, res) => res.send(page('Owner sign-in', `<section c
 .vault-form button:hover{background:linear-gradient(180deg,#f2e2ae,#d4af5e)}
 .vault-note{margin:20px 0 0;color:#e8d8c8;font-size:14px;line-height:1.55}
 @media(max-width:639px){.vault{margin:28px auto 48px;padding:32px 22px 28px}.vault h1{font-size:36px}.vault-door{width:112px;height:112px}}</style>`)));
+
 app.post('/owner/login', ownerCsrf, async (req, res) => {
   if (!OWNER_SECRET) return res.status(403).send(page('Forbidden', '<h1>Owner moderation is not configured.</h1>'));
   const ip = realClientIp(req);
