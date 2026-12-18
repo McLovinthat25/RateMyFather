@@ -3056,12 +3056,34 @@ app.get('/api/search/suggest', async (req, res) => {
   if (String(req.query.q || '').trim().toLowerCase() === 'owner') {
     return res.json({ owner: { href: '/owner/login', label: 'Owner sign-in', detail: 'Moderation and verification' }, ...empty });
   }
-  const rawWords = String(req.query.q || '').slice(0, 80).trim().split(/\s+/).filter(Boolean)
+  const rawQuery = String(req.query.q || '').slice(0, 80).trim();
+  const rawWords = rawQuery.split(/\s+/).filter(Boolean)
     .filter((t) => !/^\d{5}$/.test(t)).slice(0, 6);
   const SUGGEST_STOPWORDS = new Set(['the', 'and', 'for', 'with', 'from']);
   const words = rawWords.map(searchNormWord).filter((w) => w.length >= 2 && !SUGGEST_STOPWORDS.has(w));
-  if (!words.length) return res.json(empty);
-  const cacheKey = words.join(' ');
+  // Place suggestions for the two query shapes the word matcher
+  // cannot see (Dec 18, 2026 search-miss follow-through): a state
+  // named outright ("alabama", "AL", or a state-name prefix while
+  // typing) and a 5-digit ZIP. Both used to suggest nothing at all
+  // even though the submitted search works, which reads as "not
+  // listed" in the dropdown. Counts are the same primary population
+  // the city places below use, so the number on the row is the
+  // number the destination page shows.
+  const zipHit = (rawQuery.match(/\b\d{5}\b/) || [])[0] || null;
+  const zipArea = zipHit ? areaForZip(zipHit) : null;
+  let stateHits = [];
+  if (!zipHit && rawWords.length) {
+    const joined = rawWords.map(searchNormWord).join(' ');
+    if (rawWords.length === 1 && /^[A-Z]{2}$/.test(rawWords[0]) && STATE_NAMES[rawWords[0]]) {
+      stateHits = [rawWords[0]];
+    } else if (joined.length >= 3) {
+      stateHits = Object.entries(STATE_NAMES)
+        .filter(([, nm]) => nm.toLowerCase() === joined || nm.toLowerCase().startsWith(joined + ' ') || (joined.length >= 4 && nm.toLowerCase().startsWith(joined)))
+        .map(([code]) => code).slice(0, 2);
+    }
+  }
+  if (!words.length && !zipArea && !stateHits.length) return res.json(empty);
+  const cacheKey = words.join(' ') + '|' + (zipHit || '') + '|' + stateHits.join(',');
   const hit = suggestCache.get(cacheKey);
   if (hit && Date.now() - hit.at < 60 * 1000) return res.json(hit.payload);
   try {
@@ -3119,7 +3141,7 @@ app.get('/api/search/suggest', async (req, res) => {
         relExpr += ` + (CASE WHEN (${nameAll}) THEN 6 ELSE 0 END)`;
       }
     }
-    const priestRows = (await pool.query(
+    const priestRows = !words.length ? [] : (await pool.query(
       `SELECT id, name, parish, city, state, life_status, verification_status, vf_assignment_current, vf_source_date, vf_current_as_of, vf_evidence_basis, vf_current_label, vf_life_verified, assignment_location_type, user_added FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND (${matchParts.join(' OR ')}) ORDER BY ${relExpr} DESC, name, id LIMIT 6`,
       params)).rows;
     // Secondary group from the same name lookup browse uses: a man
@@ -3129,10 +3151,27 @@ app.get('/api/search/suggest', async (req, res) => {
     try { otherRows = (await secondaryNameLookup(rawWords, 3)).rows; }
     catch (e) { console.error('suggest secondary lookup failed', e.message); }
     const cityRows = await cityPromise;
+    const placeRows = [];
+    for (const code of stateHits) {
+      try {
+        const n = (await pool.query(
+          `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND UPPER(state) = $1`,
+          [code])).rows[0].n;
+        placeRows.push({ label: `${STATE_NAMES[code]} (state)`, n, href: `/browse?state=${code}` });
+      } catch (e) { console.error('search suggest state place failed', e.message); }
+    }
+    if (zipArea) {
+      try {
+        const n = (await pool.query(
+          `SELECT COUNT(*)::int AS n FROM priests WHERE status='approved' AND ${CURRENT_US_PARISH_SQL} AND city ILIKE $1 AND state = $2`,
+          [searchLikeEscape(zipArea.city), zipArea.state])).rows[0].n;
+        placeRows.push({ label: `${zipArea.city}, ${zipArea.state} area (ZIP ${zipHit})`, n, href: `/browse?q=${zipHit}` });
+      } catch (e) { console.error('search suggest zip place failed', e.message); }
+    }
     const payload = {
       priests: priestRows.map((p) => ({ id: p.id, name: displayName(p), detail: assignmentText(p) })),
       otherPriests: otherRows.map((p) => ({ id: p.id, name: displayName(p), detail: `${secondaryPopulationLabel(p)} — ${assignmentText(p)}` })),
-      places: cityRows.map((c) => ({ label: `${c.city}, ${c.state}`, n: c.n, href: `/browse?state=${encodeURIComponent(c.state)}&city=${encodeURIComponent(c.city)}` })),
+      places: [...placeRows, ...cityRows.map((c) => ({ label: `${c.city}, ${c.state}`, n: c.n, href: `/browse?state=${encodeURIComponent(c.state)}&city=${encodeURIComponent(c.city)}` }))].slice(0, 4),
     };
     if (suggestCache.size >= 300) suggestCache.delete(suggestCache.keys().next().value);
     suggestCache.set(cacheKey, { at: Date.now(), payload });
@@ -3958,6 +3997,36 @@ app.get('/browse', async (req, res) => {
         state = last;
         rawWords = rawWords.slice(0, rawWords.length - 1);
       }
+    }
+    // A bare state code typed in capitals ("AL", "MN") is the state,
+    // not a two-letter surname: it used to return the one priest whose
+    // surname starts with those letters. Capitals only, so a lowercase
+    // name search ("al") keeps its surname behaviour, and the same
+    // ambiguous-code exclusions as the trailing-code rule apply. The
+    // secondary name lookup above still runs on the typed word, so a
+    // man actually named Al remains findable in the labelled section.
+    if (!state && rawWords.length === 1 && /^[A-Z]{2}$/.test(rawWords[0])
+      && STATE_NAMES[rawWords[0]] && !['IN', 'OR', 'ME', 'AM', 'AS', 'AT', 'HI', 'OK', 'ID'].includes(rawWords[0])) {
+      state = rawWords[0];
+      rawWords = [];
+    }
+  }
+  // Filler words a visitor naturally types around the real query
+  // ("priests in Alabama", "Father Smith", "Catholic priests near
+  // Erie") are not name, parish, or city words: left in, "priests in
+  // Alabama" matched nobody at all, because no field contains the
+  // word "priests" and the state filter then had nothing to show.
+  // Strip them before the word matching and place-phrase logic, but
+  // only when something searchable remains (a word, a state, or a
+  // ZIP), so a bare "church" or "father" keeps its old behaviour
+  // instead of silently becoming the whole directory.
+  {
+    const FILLER = new Set(['priest', 'priests', 'father', 'fathers', 'fr', 'reverend', 'rev',
+      'catholic', 'church', 'parish', 'parishes', 'mass', 'masses',
+      'in', 'near', 'at', 'a', 'an', 'the']);
+    const kept = rawWords.filter((w) => !FILLER.has(searchNormWord(w)));
+    if (kept.length !== rawWords.length && (kept.length || state || /^\d{5}$/.test(zip))) {
+      rawWords = kept;
     }
   }
   if (state) {
