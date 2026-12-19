@@ -32,7 +32,7 @@ ok(server.includes('speak of the priest with respect'), 'form rules: respect');
 for (const phrase of ['Purpose and respect', 'voluntary service', 'What you promise when you submit',
   'Prohibited content', 'paid, incentivized, or coordinated reviews',
   'Notices, corrections, and right of reply', 'within 2 business days and decide them within 10 days',
-  'Copyright', 'provided as is', 'indemnify', 'severability', 'does not claim that the site or its owner is immune']) {
+  'Copyright', 'provided as is', 'indemnify', 'severability', 'does not claim that the site or its owner is immune', 'temporarily hidden while it is reviewed', 'does not create, buy, sell, or incentivize reviews', 'Our own words and calculations', 'repeat infringers', 'valid legal process', 'not a promise of absolute anonymity', 'counter notice']) {
   ok(server.includes(phrase), 'terms: ' + phrase);
 }
 // Moderation page dignity lead.
