@@ -19,7 +19,7 @@ ok(!copy.MASS_HOMILY_GUIDE_HTML.includes('how likable he seemed'), 'intro: warmt
 for (const bad of ["'Off-putting'", "'Lost me'", "'Forgettable'", "'Run down'", 'Cold or off-putting']) {
   ok(!server.includes(bad), 'anchor removed: ' + bad);
 }
-for (const good of ['Hard to connect', 'Hard to follow', 'Reserved']) ok(server.includes(good), 'anchor: ' + good);
+for (const good of ['Hard to connect', 'Hard to follow', 'Hard to approach', 'Deeply welcoming', 'Warmth']) ok(server.includes(good), 'anchor: ' + good);
 ok(!server.includes('1 is not likable'), 'how page likability softened');
 
 // Reviewer commitment at the point of submission.
@@ -37,9 +37,31 @@ for (const phrase of ['Purpose and respect', 'voluntary service', 'What you prom
 }
 // Moderation page dignity lead.
 ok(server.includes('Respect first.'), 'moderation: respect lead');
-ok(server.includes('suppressed from being re-added'), 'moderation: voluntary removal');
+ok(server.includes('not re-added unless he asks to return'), 'moderation: voluntary removal');
 // Updated date on info pages.
 ok(server.includes('Last updated: December 19, 2026.'), 'status date updated');
+
+
+// Iteration edge cases: prohibited categories must not auto-approve.
+const { screenReview } = require(path.join(root, 'lib/screening.js'));
+for (const text of [
+  'He is homosexual', 'He has early Parkinson disease', 'He broke the seal of confession',
+  'He charges $500 for a baptism', 'He plagiarized his homily',
+  'The parish paid me for a five star review', 'Our pastor asked us all to give him five stars',
+  'He is a fake priest', 'His accent is so thick nobody could follow',
+  'Walking fossil, comb-over deserves its own pew', 'I am Father John, thank you',
+  'There will be a bomb at Sunday Mass tomorrow', 'I will kill myself after Mass',
+  'Wrong Father Smith, this is a different man with the same name'
+]) ok(screenReview(text, '').outcome !== 'approve', 'screening holds: ' + text);
+ok(screenReview('Warm homily, I felt welcomed and could follow it.', '').outcome === 'approve', 'clean respectful review approves');
+for (const phrase of ['Identity, mistaken listings, and notice integrity', 'knowingly false, duplicate, or coercive notice',
+  'minimal suppression record', 'Category:', 'Exact words or listing at issue', 'good faith',
+  'Your reference is', 'Wrong priest or mistaken identity', 'You are acting on', 'If this is not the priest you mean']) {
+  ok(server.includes(phrase), 'iteration: ' + phrase);
+}
+const reviewCopy = fs.readFileSync(path.join(root, 'lib/review-copy.js'), 'utf8');
+ok(reviewCopy.includes('988'), 'crisis signposting');
+ok(!server.includes('A real shepherd'), 'vocation judgment anchor removed');
 
 if (fail) { console.error(fail + ' failures'); process.exit(1); }
 console.log('test-respect-legal-dec19: all checks passed');

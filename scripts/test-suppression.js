@@ -106,7 +106,7 @@ function makeQuery(db, writes) {
   check('add-priest insert guarded', server.includes('findSuppressedMatch((t, q) => pool.query(t, q), { name, parish, city, state, zip: zip || null }, null, { strongOnly: true })'));
   check('auto-verify add guarded', (auto.match(/findSuppressedMatch/g) || []).length >= 3);
   check('legal and correction forms ask email for confirmation',
-    (server.match(/Email for confirmation \(optional, never published\)/g) || []).length === 2);
+    server.includes('Email for confirmation (optional, never published)') && server.includes('Email for acknowledgement (never published'));
   check('owner wording distinguishes opt-out', !server.includes("'Removed from ministry'"));
 
   console.log(failures ? `\n${failures} FAILURES` : '\nSUPPRESSION TEST PASS');
