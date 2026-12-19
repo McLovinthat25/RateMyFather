@@ -4870,21 +4870,21 @@ const ANCHORS = {
     5: { label: 'Very quick', text: 'Very quick, under 45 minutes on a Sunday.' },
   },
   homily: {
-    1: { label: 'Lost me', text: 'Lost me entirely, or I could not follow it.' },
-    2: { label: 'Forgettable', text: 'Thin or wandering, little to take home.' },
+    1: { label: 'Hard to follow', text: 'I had trouble following it.' },
+    2: { label: 'Hard to retain', text: 'I took little away from it.' },
     3: { label: 'Solid', text: 'Clear and faithful, it did the job.' },
     4: { label: 'Memorable', text: 'Good preaching, I kept thinking about it after Mass.' },
     5: { label: 'Shapes my week', text: 'Preaching that shapes how I live the week.' },
   },
   likability: {
-    1: { label: 'Off-putting', text: 'Cold or off-putting in person.' },
-    2: { label: 'Distant', text: 'Distant, hard to warm to.' },
+    1: { label: 'Hard to connect', text: 'I found him hard to connect with.' },
+    2: { label: 'Reserved', text: 'Reserved, hard to warm to.' },
     3: { label: 'Pleasant', text: 'Pleasant enough, no strong impression either way.' },
     4: { label: 'Warm', text: 'Warm and easy to talk to, I would seek him out.' },
     5: { label: 'A real shepherd', text: 'A priest I would cross town to see, a real shepherd.' },
   },
   church_beauty: {
-    1: { label: 'Run down', text: 'Plain or run down, nothing that lifts the eye.' },
+    1: { label: 'Simple', text: 'Plain and simple, little that lifts the eye.' },
     2: { label: 'Modest', text: 'Serviceable, but little beauty to it.' },
     3: { label: 'Pleasant', text: 'A decent church, some things worth looking at.' },
     4: { label: 'Beautiful', text: 'A beautiful church, the space itself helps prayer.' },
@@ -5004,14 +5004,16 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p><label for="f-mass_context">Mass context (optional):</label> <input id="f-mass_context" name="mass_context" maxlength="120" placeholder="e.g. Sunday 10am Mass" value="${esc(val('mass_context'))}"></p>
       ${MASS_HOMILY_LEAVE_OUT_HTML}
       <div class="small"><p>Written review rules:</p><ul>
-        <li>Keep it to your own experience and opinion.</li>
+        <li>Keep it to your own firsthand experience and opinion, and speak of the priest with respect.</li>
+        <li>No mockery, harassment, or comments on appearance, accent, age, or health.</li>
+        <li>Do not present unverified claims as fact.</li>
         <li>Do not include phone numbers, email addresses, or bad language.</li>
       </ul><p>Reviews that break these rules may be refused, held for moderation, or removed. See the <a href="/moderation">Content &amp; Moderation Policy</a>.</p></div>
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors, 'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors, 'body')}</p>
       </details>
       ${abuseReportHtml(false)}
       <p class="small">Reviews are anonymous. No name or email is collected, and nothing you type here can identify you unless you put it in the review text yourself.</p>
-      <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older and this review is my own honest opinion. (required)</label>${fieldErrorHtml(errors, 'attest')}</p>
+      <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I confirm I am 18 or older, this is my own firsthand honest opinion, it contains no false statement of fact, and I agree to the Terms of Use and Content &amp; Moderation Policy. (required)</label>${fieldErrorHtml(errors, 'attest')}</p>
       <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">Rate all 3 to submit · ${['pace','homily','likability'].filter((k) => val(k)).length} of 3 rated</span><button type="submit" class="btn btn--review">Submit review</button></p>
     </form>
   </section>`;
@@ -5705,7 +5707,7 @@ function operatorLineHtml() {
   return `<p>${who} It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 function statusLineHtml() {
-  return `<p class="small">Last updated: December 8, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
+  return `<p class="small">Last updated: December 19, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 // One serious-concern source (lib/review-copy.js) for form, report,
 // contact, moderation, How, held copy and chat.
@@ -7092,7 +7094,7 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <div class="how-cats">
     <div class="how-cat-card card--ruled"><h2>Pace of Mass</h2><p><strong>Pace of Mass measures speed only.</strong> 5 is brisk and quick, 1 is very slow. Pace of Mass is not a quality grade: a slow Mass is not a bad Mass.</p></div>
     <div class="how-cat-card card--ruled"><h2>Homily</h2><p><strong>Homily performance:</strong> 1 is poor, 5 is excellent.</p></div>
-    <div class="how-cat-card card--ruled"><h2>Likability</h2><p><strong>Likability:</strong> 1 is not likable, 5 is very likable.</p></div>
+    <div class="how-cat-card card--ruled"><h2>Likability</h2><p><strong>Likability:</strong> how warmly he came across to you, from hard to connect with to a real shepherd. It describes your experience, never his holiness or worth.</p></div>
   </div>
   <section class="how-section"><h2>A Mass and homily guide</h2>${MASS_HOMILY_GUIDE_HTML}${SERIOUS_CONCERN_HTML}</section>
   <section class="how-section"><h2>What the stars mean</h2>
@@ -7131,19 +7133,32 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <p>Reviews are anonymous. No name or email is collected. For abuse prevention only, the site stores a hashed token derived from request data (see Privacy Policy).</p></section>
   <section class="how-section"><h2>Opinions, not verified facts</h2>
   <p>Reviews are user opinions, not verified facts. The site does not verify or endorse them. If you believe a review is unlawful or about you, use the <a href="/legal">Legal notices</a> page or the correction form on the priest's profile.</p></section><section class="how-section"><h2>Find your Father</h2><p><a class="btn" href="/browse">Search current US parish priests</a></p></section></div>`, '', { canonical: '/how', description: 'How RateMyFather ratings work: overall is homily and likability, pace of Mass is speed only, rankings weight small samples, reviews are screened.' })));
-app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<p>Reviews are user-generated opinions. They are the individual reviewer's own opinion, not statements of fact, not verified by RateMyFather, and not endorsed by RateMyFather. A rating reflects one person's experience, not a finding about a priest.</p>
-  <p>By submitting a review, you confirm you are 18 or older and that the review is your own honest opinion. You are responsible for what you submit. You must not submit private contact details, unverified factual allegations about identifiable people, or content you do not have the right to post.</p>
-  <p>RateMyFather is not liable for user-submitted content. The site hosts reviews as a platform for user opinions; it does not adopt, verify, or stand behind them.</p>
-  <p>The owner may approve, hold, reject, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to stay published.</p>
-  <p>If you believe content is unlawful, inaccurate, or about you, you can submit a legal notice or a correction. Use the <a href="/legal">Legal notices</a> page to submit a legal notice, or the "Correction, right of reply, or removal request" form on a priest's profile. The Legal notices link is in the footer of every page; the correction form is on the priest's profile.</p>
-  <p>No paid placement: no priest, parish, or diocese can pay for placement, ranking, or promotion on this site.</p>
-  <p>This site does not claim that the site or its owner is immune from suit.</p>
+app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose and respect</h2>
+  <p>RateMyFather is a Mass and homily guide. Reviews describe one visitor's firsthand experience of the pace of Mass, the homily, and how warmly a priest came across. A rating is not a judgment of a priest's holiness, vocation, character, fitness for ministry, or worth, and nothing on this site should be read that way. Priests are to be spoken of with respect. This is a voluntary service: a priest who asks to be removed is removed, and suppressed from being re-added.</p>
+  <h2>Reviews are opinions</h2>
+  <p>Reviews are user-generated opinions. They are the individual reviewer's own opinion, not statements of fact, not verified by RateMyFather, and not endorsed by RateMyFather. Averages are arithmetic over small numbers of opinions, shown with their review counts. They are not findings about a priest.</p>
+  <h2>What you promise when you submit</h2>
+  <p>By submitting a review or any other content, you confirm you are 18 or older, the content is your own firsthand honest opinion, and it contains no false statement of fact. You are responsible for what you submit. You grant RateMyFather a non-exclusive, royalty-free license to display, reproduce, and moderate your submission on this site. You may ask for your own submission to be removed through the Legal notices page.</p>
+  <h2>Prohibited content</h2>
+  <p>You must not submit: false or unverified factual allegations about an identifiable person; private contact details or other personal information; threats, harassment, slurs, or mockery, including comments on appearance, accent, ethnicity, age, health, or disability; sexual content or bad language; impersonation; advertising, links, spam, or copied text you do not have the right to post; paid, incentivized, or coordinated reviews; or a review of a priest whose Mass you have not attended. Serious concerns about crime or abuse do not belong in a review. Contact law enforcement or the diocese through proper channels.</p>
+  <h2>Moderation and removal</h2>
+  <p>The owner may approve, hold, reject, edit for length or clarity where the meaning is unchanged, or remove any content at any time, for any reason, under the Content and Moderation Policy. Nothing on this site is guaranteed to be published or to stay published. RateMyFather has no obligation to monitor content, and moderation decisions are final subject to the appeal process on the moderation page.</p>
+  <h2>Notices, corrections, and right of reply</h2>
+  <p>If you believe content is unlawful, inaccurate, or about you, use the <a href="/legal">Legal notices</a> page or the "Correction, right of reply, or removal request" form on the priest's profile. To help us act quickly, identify the page address, the exact words at issue, why you believe they are unlawful or inaccurate, and a contact address. We acknowledge legal notices, replies, and removal requests within 2 business days and decide them within 10 days. A notice does not by itself remove content, but a priest's own removal request is honored as stated above.</p>
+  <h2>Copyright</h2>
+  <p>If you believe material on this site infringes your copyright, send a notice through the Legal notices page identifying the work, the page address, and your contact details. Material found to infringe will be removed.</p>
+  <h2>No paid placement</h2>
+  <p>No priest, parish, or diocese can pay for placement, ranking, promotion, or removal of a review on this site.</p>
+  <h2>Disclaimer and limitation</h2>
+  <p>The site and its directory information are provided as is, without warranties of accuracy, completeness, or fitness for a particular purpose. Assignments change, and a listing may be out of date. To the fullest extent permitted by law, RateMyFather is not liable for user-submitted content or for indirect or consequential damages arising from use of the site. Nothing in these terms limits liability that cannot be limited by law, and this site does not claim that the site or its owner is immune from suit.</p>
+  <h2>Your responsibility</h2>
+  <p>To the fullest extent permitted by law, you agree to indemnify RateMyFather against claims arising from content you submit in breach of these terms.</p>
   <h2>Who operates this site</h2>
   ${operatorLineHtml()}
-  <h2>Governing law</h2>
-  <p>These terms are governed by the laws of the State of New York, without regard to its conflict of law rules.</p>
+  <h2>Governing law and severability</h2>
+  <p>These terms are governed by the laws of the State of New York, without regard to its conflict of law rules. If any part of these terms is held unenforceable, the rest remains in effect.</p>
   <h2>Changes to these terms</h2>
-  <p>We may update these terms. The date at the top of this page shows the latest change.</p>`, { canonical: '/terms', statusLine: true, description: 'Terms of Use for RateMyFather: reviews are anonymous parishioner opinions, and the rules for ratings, moderation, corrections, and removals.' })));
+  <p>We may update these terms. The date at the top of this page shows the latest change. Continued use of the site after a change means you accept the updated terms.</p>`, { canonical: '/terms', statusLine: true, description: 'Terms of Use for RateMyFather: a respectful Mass and homily guide, reviews are anonymous opinions, rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points, how many questions you answered correctly, and how long the round took. No account, no email.</li>
@@ -7219,7 +7234,8 @@ app.get('/moderation', async (req, res) => {
     <li>Priest or parish responses published: ${r.responses}</li>
   </ul>`;
   } catch (e) { console.error('moderation counts failed', e.message); }
-  res.send(infoPage('Content & Moderation Policy', `<p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
+  res.send(infoPage('Content & Moderation Policy', `<p><strong>Respect first.</strong> Priests have given their lives to ministry. Reviews here describe a visitor's experience of Mass and a homily. They are not judgments of holiness, vocation, character, or worth, and content that mocks, harasses, or demeans a priest is not welcome. A priest who asks to be removed is removed and suppressed from re-adding. This is a voluntary service.</p>
+  <p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
   <p>Star-only and clearly clean reviews may auto-approve. Borderline reviews wait for a human owner decision. Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Reviews with private contact details, links, or advertising are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. 24-hour spikes (10 or more per priest) are force-held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted through moderation.</p>
   <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>

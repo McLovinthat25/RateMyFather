@@ -34,7 +34,7 @@ for (const [body, reason] of [['That was a damn boring homily.','profanity'],['C
   const r = submit(body); ok(r.status === 'refused' && r.screen.reason === reason, reason);
   ok(/Nothing was published and nothing is held/.test(r.html) && !/being reviewed/.test(r.html), 'refused distinct');
 }
-for (const phrase of ['Mass and homily guide','pace of Mass','homily','likable','unverified allegations','personal grievances','investigation or cover-up claims','private details','record or character']) ok(copy.MASS_HOMILY_GUIDE_HTML.includes(phrase), phrase);
+for (const phrase of ['Mass and homily guide','pace of Mass','homily','warmly','unverified allegations','personal grievances','investigation or cover-up claims','private details','record or character']) ok(copy.MASS_HOMILY_GUIDE_HTML.includes(phrase), phrase);
 for (const phrase of ['Serious concern?','cannot investigate or forward complaints','immediate danger','emergency services','local law enforcement or child protection first','victim assistance coordinator','safe environment office','official channels of the parish or diocese','https://www.usccb.org/topics/catholic-safeguards/resources']) ok(copy.SERIOUS_CONCERN_HTML.includes(phrase), phrase);
 ok(!/<form|<input|<textarea|mailto:|\?priest|\?name/.test(copy.SERIOUS_CONCERN_HTML), 'signposting only, no intake or prefill');
 const server = fs.readFileSync(__dirname + '/../server.js', 'utf8');

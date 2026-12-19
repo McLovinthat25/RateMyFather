@@ -62,7 +62,7 @@ ok(server.includes('if (!STATE_NAMES[stateRaw])'), 'server rejects non-state cod
 ok(!server.includes('name="state" maxlength="2"'), 'free-text state input gone');
 ok(server.includes("${required ? ' <span class=\"small\">(required)</span>' : ''}"),
   'required star groups carry a visible (required) marker');
-ok(server.includes('honest opinion. (required)</label>'), 'attestation carries (required)');
+ok(server.includes('agree to the Terms of Use and Content &amp; Moderation Policy. (required)</label>'), 'attestation carries (required)');
 ok(css.includes('.rate-form input[type="checkbox"]{width:24px;height:24px'),
   'attestation checkbox is 24px');
 ok(css.includes('label:has(>input[type="checkbox"])') && css.includes('min-height:44px'),
