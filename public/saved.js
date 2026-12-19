@@ -80,7 +80,7 @@
       '<a class="priest-link" href="/priest/' + p.id + '">' + scoreBox +
       '<span class="priest-main"><span class="priest-name">' + esc(p.name) + '</span>' +
       '<span class="assign">' + (assignText || 'Listing details not available') + '</span>' +
-      stars + (p.user_added ? '<span class="badge">User-added profile</span>' : '') +
+      stars + (p.user_added ? '<span class="badge">Community-added profile</span>' : '') +
       (!p.user_added && p.verified ? '<span class="badge badge-verified">Assignment verified</span>' : '') +
       (p.hasNewReviews ? '<span class="badge">New review' + (p.newReviewCount === 1 ? '' : 's') + ' since you last looked</span>' : '') + scores +
       '</span><span class="chevron" aria-hidden="true">&rsaquo;</span></a>' +

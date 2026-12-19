@@ -1427,7 +1427,7 @@ function priestCard(p, st) {
       <span class="priest-name" title="${esc(displayName(p))}">${esc(displayName(p))}</span>
       <span class="assign" title="${esc(assignmentText(p))}">${assignment(p)}</span>
       ${avg == null ? '' : starsHtml(avg)}
-      ${p.user_added ? '<span class="badge">User-added profile</span>' : ''}
+      ${p.user_added ? '<span class="badge">Community-added profile</span>' : ''}
       ${populationBadge(p)}
       ${avgLine(st)}
     </span>
@@ -2473,7 +2473,7 @@ app.get('/og/priest/:id.png', async (req, res) => {
       : p.life_status === 'bishop' ? 'Bishop listing'
       : isVerifiedCurrent(p) ? 'Verified current assignment'
       : (p.life_status && p.life_status !== 'active') ? 'Historical listing'
-      : p.user_added ? 'User-added profile' : '2017 listing, not verified current';
+      : p.user_added ? 'Community-added profile' : '2017 listing, not verified current';
     const place = [[p.parish ? cleanLocationName(p.parish) : '', [p.city, p.state].filter(Boolean).join(', ')].filter(Boolean).join(', '), qualifier].filter(Boolean).join(' - ');
     const png = ogPng([[ogAscii(displayName(p)), 66, [250,246,236], 8], [ogAscii(place), 34, [230,214,164], 6], [score, 44, [201,164,74], 6]]);
     res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -5139,7 +5139,7 @@ app.get('/priest/:id', async (req, res) => {
   // No separate Source row for directory profiles: the listing-status
   // sentence and its deduped source list already say it (P1-8).
   // User-added profiles have no verification block, so they keep one.
-  if (p.user_added) factRows.push('<div><dt>Source</dt><dd>Submitted by a visitor and approved through moderation. This profile was not taken from the 2017 Official Catholic Directory.</dd></div>');
+  if (p.user_added) factRows.push('<div><dt>Source</dt><dd>Added by a visitor who knew this priest and approved through moderation. This profile was not taken from the 2017 Official Catholic Directory.</dd></div>');
   // Verification status from the sweep columns (user-added profiles have
   // no sweep row, so they get no verification claim at all). The facts
   // list comes from verification_facts; the raw source/note columns
@@ -5300,7 +5300,7 @@ app.get('/priest/:id', async (req, res) => {
         ${safeHttpsUrl(p.website_url) ? `<p class="profile-website">Website: <a class="tap-link" href="${esc(safeHttpsUrl(p.website_url))}" target="_blank" rel="noopener noreferrer">${esc(p.website_label || safeHttpsUrl(p.website_url))} <span aria-hidden="true">&#8599;</span></a></p>` : ''}
         ${/\[[A-Z]{1,3}\]/.test(p.parish || '') ? '<p class="small">The bracket codes in this listing (such as [A] or [CC]) are shorthand printed in the 2017 directory itself. They are shown exactly as printed.</p>' : ''}
         ${lifeStatusHtml(p)}
-        ${p.user_added ? '<p><span class="badge">User-added profile</span></p><p class="small">Submitted by a visitor and approved through moderation. The assignment is not verified unless a verified badge below says so.</p>' : ''}
+        ${p.user_added ? '<p><span class="badge">Community-added profile</span></p><p class="small">Added by a visitor who knew this priest and approved through moderation. The assignment is not verified unless a verified badge below says so.</p>' : ''}
         ${verif.badge ? `<p>${verif.badge}</p>` : ''}
         </div>
         ${scoreBoxLg}
@@ -5499,7 +5499,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
 function addPriestFormHtml(values = {}, errors = []) {
   const v = (k) => esc(values[k] == null ? '' : String(values[k]));
   return `<h1>Add a priest</h1>
-  <p>Submitted priests are held for moderation before going public. Approved user-added priests are marked as user-added.</p>
+  <p>Submitted priests are held for moderation before going public. Approved community-added priests are marked as community-added.</p>
   <form action="/add-priest" method="post">${formGuardFields()}
     ${formErrorsHtml(errors)}
     <p><label for="f-name">Name (required):</label> <input id="f-name" name="name" required maxlength="200" value="${v('name')}"${fieldAria(errors, 'name')}>${fieldErrorHtml(errors, 'name')}</p>
@@ -7042,7 +7042,7 @@ app.get('/about', async (req, res) => {
     statsCellsTable = `<table class="about-stats"><caption>Directory records by population. The first row is the headline directory; every other record is in exactly one separate row, and the rows sum to the full-directory total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + pop.cells.map((c) => `<tr data-cell="${c.key}" data-count="${c.count}"><th scope="row">${esc(c.label)}</th><td>${fmt(c.count)}</td><td>${esc(c.definition)}</td></tr>`).join('')
       + `<tr data-cell="total" data-count="${pop.sum}"><th scope="row">Full directory total</th><td>${fmt(pop.sum)}</td><td>Every approved record except removed, opted-out, and laicized records, which are never shown or counted here.</td></tr></tbody></table>`;
-    statsPara = `<p><strong>${fmt(mainCount)} current verified US parish priests</strong> are the headline directory: ${mainPct}% of ${US_PARISH_DENOMINATOR.label}, including ${fmt(territoryCount)} in US territories (the rest in the 50 states and DC). Browse, search, and rankings open on those priests only. Every other record below is kept in its own labelled group and never counted in that number. We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} approved priest records: ${fmt(r.total - r.user_added_count)} from the 2017 Official Catholic Directory and ${fmt(r.user_added_count)} user-added profiles approved through moderation. The browse directory lists ${fmt(r.browse)} of them: mainly records not found to have retired, left ministry, or died, plus ${fmt(r.resolved_in_browse)} checked records that stay listed under the current browse rules (for example bishops when bishop browse is on, and updated assignments). A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
+    statsPara = `<p><strong>${fmt(mainCount)} current verified US parish priests</strong> are the headline directory: ${mainPct}% of ${US_PARISH_DENOMINATOR.label}, including ${fmt(territoryCount)} in US territories (the rest in the 50 states and DC). Browse, search, and rankings open on those priests only. Every other record below is kept in its own labelled group and never counted in that number. We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} approved priest records: ${fmt(r.total - r.user_added_count)} from the 2017 Official Catholic Directory and ${fmt(r.user_added_count)} community-added profiles approved through moderation. The browse directory lists ${fmt(r.browse)} of them: mainly records not found to have retired, left ministry, or died, plus ${fmt(r.resolved_in_browse)} checked records that stay listed under the current browse rules (for example bishops when bishop browse is on, and updated assignments). A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
       + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
@@ -7061,7 +7061,7 @@ app.get('/about', async (req, res) => {
   <p>You can also rate the church building itself, from 1 (plain) to 5 (stunning). That rating is about the building, not the priest. It lives in its own box on the profile, and it never affects the priest's score, averages, or rankings. A priest is never punished because their church is not beautiful.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>Where the profiles come from</h2>
-  <p>Most priest profiles come from the 2017 Official Catholic Directory Priests Index; a small number are user-added profiles approved through moderation and labelled as such. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
+  <p>Most priest profiles come from the 2017 Official Catholic Directory Priests Index; a small number are community-added profiles, submitted by visitors who knew the priest, approved through moderation and labelled as such. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
   ${statsPara}${statsCellsTable}${statsTable}<p>Search &amp; Browse opens on current US parish priests only, which is why its opening count is the headline number above, not the full or browse directory. A name search also shows other and historical listings in their own labelled section below the results, and the Assignment filter there can open those listings, or the full mixed browse directory, explicitly.</p></section>
   <div class="rule" aria-hidden="true"><span></span></div>
   <section class="about-section"><h2>If something is wrong</h2>
