@@ -5176,6 +5176,15 @@ app.get('/priest/:id', async (req, res) => {
   // which is also the only place the review guard cookie is planted;
   // the profile links to it instead of embedding the form, so merely
   // viewing a profile sets no cookie.
+  // Prayer invitation (Dec 20, 2026, after Fr. Gill's letter): the
+  // shepherds need our prayers too. A quiet invitation only, no
+  // button, counter, or tracking, and never tied to a rating.
+  const praySection = `  <section class="rate-section" aria-labelledby="pray-heading">
+    <div class="section-head">
+      <h2 id="pray-heading">Keep this priest in your prayers</h2>
+      <p class="lede">Before you rate a visit, consider saying a prayer for ${esc(displayName(p))} today. Priests carry a difficult and often lonely vocation, and the shepherds need our prayers too.</p>
+    </div>
+  </section>`;
   const rateSection = !canReview(p)
     ? `<p class="notice">New ratings are closed for this priest.</p>`
     : `  <section class="rate-section">
@@ -5336,6 +5345,7 @@ app.get('/priest/:id', async (req, res) => {
   <details class="about-listing"><summary>About this listing</summary><dl class="profile-facts">${factRows.join('')}</dl></details>
   ${churchHtml}
   ${massTimesHtml(p)}
+  ${praySection}
   ${rateSection}
   ${responsesHtml}
   ${relatedHtml}`, '', { canonical: `/priest/${p.id}`, fullTitle: profileTitle, description: profileDesc, ogType: 'profile', ogImage: `${SITE_URL}/og/priest/${p.id}.png`, jsonLd: profileLd, noindex: profileNoindex || undefined, gaEvent: 'profile_view', gaLabel: String(p.id) }));
