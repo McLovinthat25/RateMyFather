@@ -5332,7 +5332,7 @@ app.get('/priest/:id', async (req, res) => {
         <p>${saveBtn(p, 'Save this priest')}</p>
         <p>${shareBtnHtml({ label: 'Share this profile', path: `/priest/${p.id}`, medium: 'profile', text: `${displayName(p)} — ratings and reviews from the pews on RateMyFather`, title: profileTitle })}</p>
       </div>
-      <p class="small profile-secondary-actions"><a href="/priest/${p.id}/correct">Are you this priest? Respond or request a correction</a></p>
+      <p class="small profile-secondary-actions"><a href="/priest/${p.id}/correct">Are you this priest? Respond, request a correction, or request removal</a></p>
       <div class="rule" aria-hidden="true"><span></span></div>
     </div>
   </article>
@@ -5547,6 +5547,7 @@ function correctionFormHtml(priestOrId, values = {}, errors = []) {
   return `<h1>Correction, right of reply, or removal request</h1>
   ${priest ? `<p class="notice">You are acting on <strong>${esc(displayName(priest))}</strong>${priest.parish ? `, listed at <strong>${esc(priest.parish)}</strong>` : ''}${priest.city ? `, ${esc(priest.city)}${priest.state ? `, ${esc(priest.state)}` : ''}` : ''}. If this is not the priest you mean, stop and search again.</p>` : ''}
   <p>Use this form for a correction to a listing, a right of reply to a review, or a removal request. Submissions go to the moderation queue. Any contact details you provide are never published.</p>
+  <p><strong>If you are this priest and want your profile removed:</strong> choose &ldquo;Removal request&rdquo; below. No reason is needed. This is a voluntary service, so a priest&rsquo;s own removal request is honored, his profile and reviews are unpublished, and he is not re-added unless he asks to return. Please leave an email address so we can confirm it is you and confirm the removal; we may verify through an official parish or diocese contact route where reasonably possible, and we never ask for identity documents.</p>
   <p>How it works: the owner reads every request, checks corrections against current diocese or parish sources, and verifies a priest's or parish's identity before publishing a reply. A published reply appears on the profile. Targets and the full process are in the <a href="/moderation">Content &amp; Moderation Policy</a>.</p>
   <form action="/correction" method="post">${formGuardFields()}
     ${formErrorsHtml(errors)}
@@ -5650,8 +5651,9 @@ app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res)
 app.get('/priest/:id/correct', async (req, res) => {
   const hit = (await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [req.params.id])).rows[0];
   if (!hit) return sendErrorPage(res, 404, notFoundPage());
+  const type = ['correction', 'reply', 'removal'].includes(req.query.type) ? req.query.type : 'correction';
   return res.send(page('Correction or removal request',
-    correctionFormHtml(hit), '', { canonical: `/priest/${esc(req.params.id)}/correct`, noindex: true, description: 'Correction, right of reply, or removal request for a RateMyFather priest profile.' }));
+    correctionFormHtml(hit, { type }), '', { canonical: `/priest/${esc(req.params.id)}/correct`, noindex: true, description: 'Correction, right of reply, or removal request for a RateMyFather priest profile.' }));
 });
 app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const priestId = numOrNull(req.body.priest_id);
