@@ -87,7 +87,7 @@ async function main() {
   const longParish = 'Our Lady of Perpetual Help and Saint Anthony of Padua Catholic Church';
   const d1 = H.metaDescription(
     `Ratings and reviews for ${longName} of ${longParish} in Springfield, IL on RateMyFather.`,
-    ['No reviews yet. Be the first to rate him from the pews.']);
+    ['No reviews yet. Share the first Mass experience from the pews.']);
   check('meta worst-case profile <=155', d1.length <= 155, `${d1.length} ${d1}`);
   check('meta drops optional clause before truncating name', d1.includes(longName) && !d1.includes('No reviews yet'));
   const d2 = H.metaDescription(

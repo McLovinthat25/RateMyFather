@@ -154,7 +154,7 @@ async function main() {
   const actionsAt = serverSrc.indexOf('profile-actions', profileAt);
   const factsAt = serverSrc.indexOf('profile-facts', profileAt);
   check('profile: summary before actions before facts', profileAt > 0 && actionsAt > profileAt && factsAt > actionsAt);
-  check('profile: rating summary real h2', serverSrc.includes('<h2 id="rating-summary-heading">Ratings</h2>'));
+  check('profile: rating summary real h2', serverSrc.includes('<h2 id="rating-summary-heading">What visitors shared</h2>'));
   check('profile: honesty copy inside summary', serverSrc.slice(profileAt, actionsAt).includes('DISCLAIMER') && serverSrc.slice(profileAt, actionsAt).includes('Pace of Mass measures speed only'));
 
   // ---- HTTP against dead DB ----

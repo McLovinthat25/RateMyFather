@@ -63,7 +63,7 @@ const reviewCopy = fs.readFileSync(path.join(root, 'lib/review-copy.js'), 'utf8'
 ok(reviewCopy.includes('988'), 'crisis signposting');
 ok(!server.includes('A real shepherd'), 'vocation judgment anchor removed');
 // Formal removal path is explicit on the profile and the form (Dec 20).
-for (const phrase of ['Respond, request a correction, or request removal',
+for (const phrase of ['Your voice belongs here too', 'correct?type=removal',
   'If you are this priest and want your profile removed',
   'No reason is needed', 'not re-added unless he asks to return',
   "['correction', 'reply', 'removal'].includes(req.query.type)"]) {
