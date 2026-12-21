@@ -172,8 +172,8 @@ function makeQuery(db) {
     && /deps\.reviews > 0/.test(server));
   check('staging approve blocker labelled, dead button dropped', /approveBlocker/.test(server)
     && /Approve unavailable/.test(server));
-  check('duplicate both-current merge unavailable labelled', /variantCurrent/.test(server)
-    && /Merge is unavailable here/.test(server));
+  check('duplicate both-current merge offers explicit assignment choice', /variantCurrent/.test(server)
+    && /keep that assignment/.test(server) && /keep_assignment/.test(server));
   check('legal packet stays labelled with reopen', /Kept unpublished — your ruling/.test(server)
     && /legal-reopen-ruling/.test(server));
   check('no destructive mode defaults in routes', !/mode\) \? req\.body\.mode : 'reject'/.test(server)

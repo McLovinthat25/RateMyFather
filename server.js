@@ -8765,6 +8765,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   } catch (e) { /* staging absent */ }
   const priestIds = new Set();
   pendingCorrections.forEach((r) => { if (r.priest_id) priestIds.add(Number(r.priest_id)); });
+  pendingLegal.forEach((r) => { if (r.target_priest_id) priestIds.add(Number(r.target_priest_id)); });
   pendingReports.forEach((r) => { if (r.priest_id) priestIds.add(Number(r.priest_id)); });
   pendingReviews.forEach((r) => priestIds.add(Number(r.priest_id)));
   pendingPriests.forEach((p) => priestIds.add(Number(p.id)));
@@ -8919,6 +8920,19 @@ app.get('/owner', requireOwner, async (req, res) => {
   const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
   const parkBtn = (key, label) => `<form action="/owner/park" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(label)}"><button type="submit" aria-label="Park ${esc(label)}">Park it</button></form>`;
   const checkNowBtn = (kind, id, label) => `<form action="/owner/check-now" method="post" class="inline-form"><input type="hidden" name="kind" value="${kind}"><input type="hidden" name="id" value="${id}"><button type="submit" aria-label="Check ${esc(label)} now (item stays unless the checker settles it)">Check now (stays unless settled)</button></form>`;
+  // Permanent fix row (Dec 21, 2026): every priest issue card
+  // carries one-click rulings that apply the life status AND
+  // close the linked item in the same action, so a button press
+  // always makes the card go away. Undo lives in Activity.
+  const rulingBtns = (p, ctx) => {
+    if (!p || ['removed', 'opted_out', 'laicized'].includes(p.life_status)) return '';
+    const hidden = Object.entries(ctx || {}).filter(([, v]) => v != null)
+      .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}">`).join('');
+    const btn = (mode, label) => `<form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="${mode}"><button type="submit" aria-label="${label}: ${esc(p.name)} (closes this item)">${label}</button></form>`;
+    return `<div class="owner-actions owner-rulings"><span class="small"><strong>Permanent fix (closes this item):</strong></span>
+    <form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="deceased"><label class="sr-only" for="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}">Death date for ${esc(p.name)} (optional)</label><input type="date" id="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}" name="death_date" aria-label="Death date (optional)"> <button type="submit" aria-label="Mark ${esc(p.name)} deceased (closes this item)">Mark deceased</button></form>
+    ${btn('retired', 'Mark retired')} ${btn('moved-out', 'Mark moved out')} ${btn('remove', 'Remove profile')}</div>`;
+  };
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   if (priestIds.size) {
@@ -9070,6 +9084,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-verdict">${verdict}</p>
     <div class="owner-actions">${approveOk ? dec('approve', 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
     <details class="owner-more"><summary>More</summary>${dec('delete', 'Delete review entirely')}</details></div>
+    ${rulingBtns(p, { review_id: r.id })}
     </article>`;
   };
   const abuseRows = abuseFlagged.map(reviewCard).join('');
@@ -9107,6 +9122,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish as owner approved</button></div>
     </form>
     <div class="owner-actions">${act('priest-reject-owner', p.id, null, `Reject ${p.name}`)}Reject</button></form> ${parkBtn(`add:${p.id}`, `add ${p.name}`)} ${checkNowBtn('add', p.id, p.name)}</div>
+    ${rulingBtns(p, { add_id: p.id })}
     </article>`;
   }).join('');
 
@@ -9129,6 +9145,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${submittedLine(r)}</p>
     <p class="owner-verdict">${verdict}</p>
     <div class="owner-actions">${rev && rev.status === 'approved' ? `${act('report-review-reject', r.id, 'owner-apply-btn', `Reject reported review of ${p ? p.name : 'this priest'} and close report`)}Reject review and close report</button></form> ` : ''}${act('report-keep', r.id, rev && rev.status === 'approved' ? null : 'owner-apply-btn', `Close report about ${p ? p.name : 'a review'}`)}${!rev ? 'Close report' : rev.status === 'approved' ? 'Keep review and close report' : rev.status === 'pending' ? 'Close report (review stays held)' : 'Close report (review stays rejected)'}</button></form> ${parkBtn(`report:${r.id}`, `report about ${p ? p.name : 'a review'}`)}</div>
+    ${rulingBtns(p, { report_id: r.id })}
     </article>`;
   }).join('');
 
@@ -9164,6 +9181,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish response</button></div>
       </form>` : `<blockquote class="owner-quote">${esc(r.details)}</blockquote>`}
       <div class="owner-actions">${act('reply-close', r.id, null, `Close reply from ${p ? p.name : 'this priest'} without publishing`)}Keep unpublished and close</button></form> ${parkBtn(`correction:${r.id}`, `reply from ${p ? p.name : 'a priest'}`)}</div>
+      ${rulingBtns(p, { correction_id: r.id })}
       </article>`;
     }
     if (r.type === 'removal') {
@@ -9217,6 +9235,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="${whatLine ? '' : 'owner-apply-btn'}">Apply requested change as owner approved</button></div>
     </form>` : ''}
     <div class="owner-actions">${act('correction-reject', r.id, corrApplyOk ? null : 'owner-apply-btn', `Reject correction for ${p ? p.name : 'this priest'}`)}Reject request</button></form> ${act('correction-close', r.id, null, `Close correction for ${p ? p.name : 'this priest'} without applying`)}Close without applying</button></form> ${parkBtn(`correction:${r.id}`, `correction for ${p ? p.name : 'a priest'}`)} ${corrApplyOk ? checkNowBtn('correction', r.id, `correction for ${p ? p.name : 'a priest'}`) : ''} ${corrApplyOk ? ownerVerifyForm(r.priest_id, p.name) : ''}</div>
+    ${rulingBtns(p, { correction_id: r.id })}
     </article>`;
   }).join('');
 
@@ -9232,7 +9251,8 @@ app.get('/owner', requireOwner, async (req, res) => {
     <blockquote class="owner-quote">${esc(r.details)}</blockquote>
     <p class="owner-meta small">${submittedLine(r)}${state}${due}</p>${contactLine(r)}
     <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
-    <div class="owner-actions">${dec('close', 'Close notice', 'owner-apply-btn')} ${dec('hold', 'Hold for counsel')} ${dec('action-taken', 'Mark action taken')} ${parkBtn(`legal:${r.id}`, 'legal notice')}</div>
+    <div class="owner-actions">${dec('close', 'Close notice', 'owner-apply-btn')} ${dec('hold', 'Hold for counsel')} ${dec('action-taken', 'Mark action taken (stays in Parked)')} ${parkBtn(`legal:${r.id}`, 'legal notice')}</div>
+    ${r.target_priest_id ? rulingBtns(priestById(r.target_priest_id), { legal_id: r.id }) : ''}
     </article>`;
   }).join('');
 
@@ -9263,14 +9283,16 @@ app.get('/owner', requireOwner, async (req, res) => {
     const pb = priestById(pr.b_id);
     const na = variantReviewCounts.get(Number(pr.a_id)) || 0;
     const nb = variantReviewCounts.get(Number(pr.b_id)) || 0;
-    const dec = (mode, label, cls, survivor) => `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="a_id" value="${pr.a_id}"><input type="hidden" name="b_id" value="${pr.b_id}"><input type="hidden" name="mode" value="${mode}">${survivor ? `<input type="hidden" name="survivor_id" value="${survivor}">` : ''}<button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    const dec = (mode, label, cls, survivor, keepAssign) => `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="a_id" value="${pr.a_id}"><input type="hidden" name="b_id" value="${pr.b_id}"><input type="hidden" name="mode" value="${mode}">${survivor ? `<input type="hidden" name="survivor_id" value="${survivor}">` : ''}${keepAssign ? `<input type="hidden" name="keep_assignment" value="${survivor}">` : ''}<button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
     return `<article class="owner-item">
     <h3>Possible duplicate — ${esc(pr.a_name)} / ${esc(pr.b_name)}</h3>
     <p class="owner-priest">${priestLine(pa)} &middot; ${na} approved review${na === 1 ? '' : 's'}</p>
     <p class="owner-priest">${priestLine(pb)} &middot; ${nb} approved review${nb === 1 ? '' : 's'}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> The names look like variant spellings of one man, but no official source links them. A merge moves reviews and records to the surviving profile and unpublishes the other; it is backed up and can be undone below.</p>
-    <p class="owner-verdict"><strong>Recommendation: hold</strong> unless you have transfer evidence. ${variantCurrent.has(Number(pr.a_id)) && variantCurrent.has(Number(pr.b_id)) ? 'Merge is unavailable here: both profiles carry a current assignment, so which one stands must be settled first. Hold it, or rule Do not merge to close it.' : 'Merge only if you are sure they are one man.'}</p>
-    <div class="owner-actions">${dec('hold', 'Hold for evidence', 'owner-apply-btn')} ${dec('not-merge', 'Do not merge')} ${variantCurrent.has(Number(pr.a_id)) && variantCurrent.has(Number(pr.b_id)) ? '' : `${dec('merge', `Merge into ${esc(pr.a_name)}`, null, pr.a_id)} ${dec('merge', `Merge into ${esc(pr.b_name)}`, null, pr.b_id)}`}</div>
+    <p class="owner-verdict"><strong>Recommendation: hold</strong> unless you have transfer evidence. ${variantCurrent.has(Number(pr.a_id)) && variantCurrent.has(Number(pr.b_id)) ? 'Both profiles carry a current assignment. Merge into the profile whose assignment should stand; the other assignment is superseded, backed up, and undoable.' : 'Merge only if you are sure they are one man.'}</p>
+    <div class="owner-actions">${dec('hold', 'Hold for evidence', 'owner-apply-btn')} ${dec('not-merge', 'Do not merge')} ${variantCurrent.has(Number(pr.a_id)) && variantCurrent.has(Number(pr.b_id))
+      ? `${dec('merge', `Merge into ${esc(pr.a_name)}, keep that assignment`, null, pr.a_id, true)} ${dec('merge', `Merge into ${esc(pr.b_name)}, keep that assignment`, null, pr.b_id, true)}`
+      : `${dec('merge', `Merge into ${esc(pr.a_name)}`, null, pr.a_id)} ${dec('merge', `Merge into ${esc(pr.b_name)}`, null, pr.b_id)}`}</div>
     </article>`;
   }).join('');
 
@@ -9282,7 +9304,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <h3>Interrupted checker change — ${esc(l.priest_name || (p ? p.name : 'a priest'))}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
     <p class="owner-why"><strong>Why it needs you:</strong> A checker change was interrupted (${esc(l.status)}) and recovery could not settle it safely.${rec && rec.note ? ` ${esc(rec.note)}` : ''}</p>
-    <div class="owner-actions">${dec('rollback', 'Roll back to before-state', 'owner-apply-btn')} ${dec('complete', 'Complete if it fully landed')} ${dec('park', 'Park it')} ${dec('close', 'Close as-is')}</div>
+    <div class="owner-actions">${dec('rollback', 'Roll back to before-state', 'owner-apply-btn')} ${dec('complete', 'Complete if it fully landed (stays if not)')} ${dec('park', 'Park it')} ${dec('close', 'Close as-is')}</div>
     </article>`;
   }).join('');
 
@@ -9306,6 +9328,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="owner-apply-btn">Apply official-source position as entered</button></div>
     </form>
     <div class="owner-actions">${dec('keep', 'Keep current listing')} ${dec('park', 'Park it')}</div>
+    ${rulingBtns(p, { reverify_id: l.id })}
     </article>`;
   }).join('');
 
@@ -9375,6 +9398,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-why"><strong>Staged decision:</strong> ${esc(decisionLabel)}${proposed ? ` &middot; proposed listing: ${esc(proposed)}` : ''}${st.new_role ? ` &middot; role: ${esc(st.new_role)}` : ''}${st.death_date ? ` &middot; death date: ${esc(dateStr(st.death_date))}` : ''} &middot; run ${esc(st.run_id)}</p>
     ${evidence}
     <p class="owner-verdict">${verdict}</p>
+    ${rulingBtns(p, { staging_id: st.id })}
     <form action="/owner/staging-decision/${st.id}" method="post">
     <details class="owner-more"><summary>Edit fields before publishing</summary>
     <div class="owner-edit">
@@ -9854,6 +9878,10 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
         <button type="submit" class="owner-apply-btn">Apply edit as owner approved (row stays unless score drops)</button>
         </form></details>
         ${(r.dup_ids || []).map((id) => { const m = dupMap.get(Number(id)); return m ? `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="merge"><input type="hidden" name="survivor_id" value="${r.id}"><button type="submit">Merge ${esc(m.name)} into this profile</button></form> <form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="not-merge"><button type="submit">Do not merge with ${esc(m.name)}</button></form>` : ''; }).join(' ')}
+        <span class="small"><strong>Permanent fix:</strong></span>
+        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="deceased"><input type="date" name="death_date" aria-label="Death date for ${esc(r.name)} (optional)"> <button type="submit" aria-label="Mark ${esc(r.name)} deceased">Mark deceased</button></form>
+        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="retired"><button type="submit" aria-label="Mark ${esc(r.name)} retired">Mark retired</button></form>
+        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="remove"><button type="submit" aria-label="Remove profile of ${esc(r.name)}">Remove profile</button></form>
         ${ownerVerifyForm(r.id, r.name, here)}
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><label class="sr-only" for="dq-note-${r.id}">Dismiss note for ${esc(r.name)} (optional)</label><input type="text" id="dq-note-${r.id}" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit" aria-label="Dismiss ${esc(r.name)} from the data-quality queue">Dismiss</button></form>
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn" aria-label="Defer ${esc(r.name)} in the data-quality queue">Defer — park it, decide later</button></form></li>`;
@@ -10078,6 +10106,8 @@ ownerActionRoute('/owner/reverify-ruling/:id', (req) => ownerActions.reverifyRul
   String((req.body || {}).mode || ''), req.body || {}));
 ownerActionRoute('/owner/staging-decision/:id', (req) => ownerActions.stagingDecision(ownerQ, Number(req.params.id),
   String((req.body || {}).mode || ''), req.body || {}));
+ownerActionRoute('/owner/priest-ruling/:id', (req) => ownerActions.priestRuling(ownerQ, Number(req.params.id),
+  String((req.body || {}).mode || ''), req.body || {}), (req) => ownerReturnTo(req));
 const PARK_KEY_RE = /^(?:(?:review|add|report|correction|legal|recovery|reverify):\d+|cluster:\d+:\d\/\d\/\d|duplicate:\d+:\d+)$/;
 ownerActionRoute('/owner/park', async (req) => {
   const key = String(req.body.key || '');
