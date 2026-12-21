@@ -2298,9 +2298,9 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     .map((s) => `<span class="vault-spark ${s}"></span>`).join('');
   const inner = `<section class="vault${unlocked ? ' vault--unlocked' : ''}${error ? ' vault--error' : ''}" aria-labelledby="vault-title">
     <h1 id="vault-title" class="sr-only">${unlocked ? 'Welcome back' : 'Owner sign-in'}</h1>
-    <div class="vault-scene" aria-hidden="true">
+    <div class="vault-scene" aria-hidden="true"><span class="vault-shadow"></span><span class="vault-frame"></span>
       <div class="vault-interior"><span class="vault-check"></span></div>
-      <div class="vault-door"><span class="vault-hinge h1"></span><span class="vault-hinge h2"></span>${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span></div>
+      <span class="vault-hinge h1"></span><span class="vault-hinge h2"></span><div class="vault-door">${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span><span class="vault-sweep"></span></div>
       ${sparks}
     </div>
     <p class="vault-kicker">RateMyFather &middot; Owner only</p>
@@ -2318,53 +2318,67 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     </form>
     <p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>`}
   </section>`;
-  const head = `${unlocked ? '<meta http-equiv="refresh" content="2;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:520px;margin:56px auto 72px;padding:42px 38px 34px;text-align:center;background:linear-gradient(160deg,#3d0d16,#6e1a26 55%,#521219);color:#faf6ec;border:1px solid #b28a2e;border-radius:24px;box-shadow:0 30px 70px -24px rgb(43 10 16/.65),inset 0 1px 0 rgb(230 214 164/.35);box-sizing:border-box;overflow-wrap:anywhere}
-.vault-scene{position:relative;width:230px;height:230px;margin:6px auto 30px;perspective:900px;filter:drop-shadow(0 26px 28px rgb(0 0 0/.45))}
-.vault-interior{position:absolute;inset:9px;border-radius:50%;background:radial-gradient(circle,#fff3c4,#c9a44a 46%,#6e1a26 80%);box-shadow:inset 0 0 34px rgb(0 0 0/.45);display:grid;place-items:center}
-.vault-check{width:52px;height:30px;border-left:10px solid #521219;border-bottom:10px solid #521219;border-radius:3px;transform:rotate(-45deg) translate(5px,-7px);opacity:0;transition:opacity .3s ease .6s}
-.vault-door{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 38% 32%,#9a3542,#6e1a26 52%,#3d0d16 84%);border:7px solid #b28a2e;box-shadow:inset 0 0 0 5px #521219,inset 0 0 0 9px rgb(201 164 74/.55),inset 0 0 42px rgb(0 0 0/.6),0 18px 34px rgb(0 0 0/.4);transform-origin:7% 50%;transition:transform .85s cubic-bezier(.22,.9,.28,1) .38s}
-.vault-hinge{position:absolute;left:-5px;width:24px;height:32px;background:linear-gradient(90deg,#8a6a1f,#e6d6a4,#b28a2e);border:1px solid #6e5212;border-radius:6px;box-shadow:0 2px 6px rgb(0 0 0/.45);z-index:3}
-.vault-hinge.h1{top:21%}.vault-hinge.h2{bottom:21%}
-.vault-wheel{position:absolute;inset:57px;border:6px solid #c9a44a;border-radius:50%;box-shadow:0 3px 10px rgb(0 0 0/.4),inset 0 0 18px rgb(0 0 0/.35);transition:transform .9s cubic-bezier(.2,.8,.25,1)}
-.vault:focus-within .vault-wheel{transform:rotate(28deg)}
-.vault-wheel::before,.vault-wheel::after,.vault-spoke{content:"";position:absolute;left:50%;top:50%;width:102px;height:7px;margin:-3px 0 0 -51px;background:#c9a44a;border-radius:3px}
+  const head = `${unlocked ? '<meta http-equiv="refresh" content="2;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:560px;margin:44px auto 64px;padding:46px 42px 36px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#7d2231 0%,#521219 46%,#2e0810 100%);color:#faf6ec;border:1px solid #c9a44a;border-radius:26px;box-shadow:0 40px 90px -28px rgb(43 10 16/.75),inset 0 1px 0 rgb(242 226 174/.45),inset 0 0 0 6px rgb(0 0 0/.18),inset 0 0 0 7px rgb(201 164 74/.35);box-sizing:border-box;overflow-wrap:anywhere}
+.vault::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 42% at 50% 30%,rgb(242 226 174/.20),transparent 70%);pointer-events:none}
+.vault-scene{position:relative;width:min(308px,78vw);aspect-ratio:1;margin:4px auto 34px;perspective:1100px;animation:vault-arrive .9s cubic-bezier(.2,.8,.25,1) both}
+@keyframes vault-arrive{from{opacity:0;transform:translateY(14px) scale(.965)}to{opacity:1;transform:none}}
+.vault-shadow{position:absolute;left:8%;right:8%;bottom:-26px;height:34px;border-radius:50%;background:radial-gradient(50% 50% at 50% 50%,rgb(0 0 0/.55),transparent 72%);filter:blur(3px)}
+.vault-frame{position:absolute;inset:-13px;border-radius:50%;background:conic-gradient(from 210deg,#8a6a1f,#e6d6a4 12%,#6e5212 26%,#c9a44a 42%,#5c430d 58%,#e6d6a4 74%,#8a6a1f 88%,#6e5212);box-shadow:0 24px 44px rgb(0 0 0/.55),inset 0 2px 3px rgb(255 243 196/.7),inset 0 -6px 12px rgb(0 0 0/.55)}
+.vault-frame::after{content:"";position:absolute;inset:9px;border-radius:50%;background:#2e0810;box-shadow:inset 0 0 0 2px rgb(230 214 164/.5),inset 0 10px 24px rgb(0 0 0/.8)}
+.vault-interior{position:absolute;inset:4px;border-radius:50%;background:radial-gradient(circle at 50% 44%,#fff8dc,#f2e2ae 30%,#c9a44a 58%,#7d2231 92%);box-shadow:inset 0 0 44px rgb(82 18 25/.65);display:grid;place-items:center;overflow:hidden}
+.vault-interior::before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg,transparent 0 14deg,rgb(255 248 220/.5) 18deg,transparent 26deg 44deg,rgb(255 248 220/.4) 50deg,transparent 60deg 84deg,rgb(255 248 220/.5) 90deg,transparent 100deg 128deg,rgb(255 248 220/.35) 134deg,transparent 146deg 176deg,rgb(255 248 220/.5) 182deg,transparent 192deg 224deg,rgb(255 248 220/.4) 230deg,transparent 240deg 272deg,rgb(255 248 220/.5) 278deg,transparent 288deg 320deg,rgb(255 248 220/.35) 326deg,transparent 338deg);opacity:0}
+.vault--unlocked .vault-interior::before{animation:vault-rays 1.6s ease-out .35s both}
+@keyframes vault-rays{from{opacity:0;transform:rotate(-14deg) scale(.8)}to{opacity:1;transform:rotate(6deg) scale(1)}}
+.vault-check{position:relative;width:64px;height:36px;border-left:12px solid #521219;border-bottom:12px solid #521219;border-radius:4px;transform:rotate(-45deg) translate(6px,-8px);opacity:0;transition:opacity .3s ease .65s;filter:drop-shadow(0 2px 2px rgb(255 248 220/.6))}
+.vault-door{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 36% 28%,#b04a58 0%,#7d2231 34%,#521219 68%,#320a12 100%);border:6px solid #a07c24;box-shadow:inset 0 0 0 4px #3d0d16,inset 0 0 0 7px rgb(230 214 164/.65),inset 0 0 0 13px rgb(0 0 0/.12),inset 0 0 0 15px rgb(201 164 74/.4),inset -18px -22px 44px rgb(0 0 0/.55),inset 14px 16px 34px rgb(255 214 190/.16),0 20px 38px rgb(0 0 0/.5);transform-origin:6% 50%;transition:transform .95s cubic-bezier(.22,.9,.28,1) .42s;overflow:hidden}
+.vault-door::before{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgb(255 255 255/.035) 0deg 1deg,transparent 1deg 3deg);mix-blend-mode:overlay}
+.vault-door::after{content:"";position:absolute;inset:15%;border-radius:50%;border:2px solid rgb(230 214 164/.28);box-shadow:inset 0 0 30px rgb(0 0 0/.35),0 1px 0 rgb(255 243 196/.18)}
+.vault-sweep{position:absolute;top:-30%;bottom:-30%;left:-45%;width:38%;background:linear-gradient(100deg,transparent,rgb(255 243 196/.30),transparent);transform:rotate(12deg);animation:vault-sweep 1.5s ease-out .45s both;pointer-events:none;z-index:4}
+@keyframes vault-sweep{from{left:-45%}to{left:118%}}
+.vault-hinge{position:absolute;left:-14px;width:32px;height:50px;background:linear-gradient(90deg,#5c430d,#c9a44a 38%,#f2e2ae 52%,#8a6a1f);border:1px solid #4a3608;border-radius:8px;box-shadow:0 4px 10px rgb(0 0 0/.55),inset 0 1px 0 rgb(255 248 220/.8);z-index:3}
+.vault-hinge::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:5px;margin-left:-2px;border-radius:3px;background:rgb(74 54 8/.55)}
+.vault-hinge.h1{top:19%}.vault-hinge.h2{bottom:19%}
+.vault-wheel{position:absolute;inset:21%;border:9px solid #c9a44a;border-radius:50%;background:radial-gradient(circle,rgb(0 0 0/.16),transparent 68%);box-shadow:0 6px 16px rgb(0 0 0/.5),inset 0 2px 3px rgb(255 248 220/.75),inset 0 -5px 9px rgb(74 54 8/.65),inset 0 0 26px rgb(0 0 0/.4);transition:transform 1s cubic-bezier(.2,.8,.25,1);z-index:2}
+.vault:focus-within .vault-wheel{transform:rotate(32deg)}
+.vault-wheel::before,.vault-wheel::after,.vault-spoke{content:"";position:absolute;left:50%;top:50%;width:103%;height:10px;margin:-5px 0 0 -51.5%;background:linear-gradient(180deg,#f2e2ae,#c9a44a 45%,#8a6a1f);border-radius:6px;box-shadow:0 3px 6px rgb(0 0 0/.45)}
 .vault-wheel::after{transform:rotate(90deg)}.vault-spoke.sp2{transform:rotate(45deg)}.vault-spoke.sp3{transform:rotate(-45deg)}
-.vault-hub{position:absolute;left:50%;top:50%;width:24px;height:24px;margin:-12px 0 0 -12px;background:radial-gradient(circle at 38% 32%,#f2e2ae,#b28a2e 72%);border:3px solid #8a6a1f;border-radius:50%;z-index:1;box-sizing:border-box}
-.vault-marker{position:absolute;top:-10px;left:calc(50% - 7px);width:14px;height:14px;background:#faf6ec;border:3px solid #8a6a1f;border-radius:50%;box-sizing:border-box;z-index:1}
-.vault-bolt{position:absolute;width:16px;height:16px;background:radial-gradient(circle at 35% 30%,#f2e2ae,#b28a2e 70%);border-radius:50%;box-shadow:0 1px 3px rgb(0 0 0/.5)}
-.vault-bolt.b1{top:13px;left:calc(50% - 8px)}.vault-bolt.b2{bottom:13px;left:calc(50% - 8px)}.vault-bolt.b3{left:13px;top:calc(50% - 8px)}.vault-bolt.b4{right:13px;top:calc(50% - 8px)}
-.vault-bolt.b5{top:16%;left:16%}.vault-bolt.b6{top:16%;right:16%}.vault-bolt.b7{bottom:16%;left:16%}.vault-bolt.b8{bottom:16%;right:16%}
-.vault-spark{position:absolute;left:50%;top:50%;width:9px;height:9px;border-radius:50%;background:#f2e2ae;box-shadow:0 0 12px 3px rgb(230 214 164/.8);opacity:0;pointer-events:none}
-.vault-spark.s1{--dx:-104px;--dy:-72px}.vault-spark.s2{--dx:104px;--dy:-66px}.vault-spark.s3{--dx:-116px;--dy:26px}.vault-spark.s4{--dx:116px;--dy:34px}.vault-spark.s5{--dx:-52px;--dy:-112px}.vault-spark.s6{--dx:58px;--dy:104px}
-.vault--unlocked .vault-door{transform:rotateY(-74deg)} .vault--unlocked .vault-interior{animation:vault-glow 1.4s ease-out both}
+.vault-hub{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;background:radial-gradient(circle at 36% 30%,#fff3c4,#e6d6a4 34%,#b28a2e 72%,#6e5212);border:3px solid #6e5212;border-radius:50%;z-index:1;box-sizing:border-box;box-shadow:0 4px 10px rgb(0 0 0/.5),inset 0 -4px 7px rgb(74 54 8/.6)}
+.vault-hub::after{content:"";position:absolute;left:50%;top:50%;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:#521219;box-shadow:inset 0 1px 2px rgb(0 0 0/.8),0 1px 0 rgb(255 248 220/.5)}
+.vault-marker{position:absolute;top:-15px;left:calc(50% - 9px);width:18px;height:18px;background:radial-gradient(circle at 38% 32%,#ffffff,#f2e2ae 60%,#c9a44a);border:3px solid #6e5212;border-radius:50%;box-sizing:border-box;z-index:1;box-shadow:0 3px 7px rgb(0 0 0/.5)}
+.vault-bolt{position:absolute;width:21px;height:21px;background:radial-gradient(circle at 34% 28%,#fff8dc,#e6d6a4 38%,#b28a2e 74%,#6e5212);border:1px solid rgb(74 54 8/.7);border-radius:50%;box-shadow:0 3px 6px rgb(0 0 0/.55),inset 0 -3px 5px rgb(74 54 8/.55);z-index:2;box-sizing:border-box}
+.vault-bolt.b1{top:15px;left:calc(50% - 10px)}.vault-bolt.b2{bottom:15px;left:calc(50% - 10px)}.vault-bolt.b3{left:15px;top:calc(50% - 10px)}.vault-bolt.b4{right:15px;top:calc(50% - 10px)}
+.vault-bolt.b5{top:15.5%;left:15.5%}.vault-bolt.b6{top:15.5%;right:15.5%}.vault-bolt.b7{bottom:15.5%;left:15.5%}.vault-bolt.b8{bottom:15.5%;right:15.5%}
+.vault-spark{position:absolute;left:50%;top:50%;width:10px;height:10px;border-radius:50%;background:#fff3c4;box-shadow:0 0 14px 4px rgb(230 214 164/.85);opacity:0;pointer-events:none;z-index:5}
+.vault-spark.s1{--dx:-138px;--dy:-94px}.vault-spark.s2{--dx:138px;--dy:-86px}.vault-spark.s3{--dx:-152px;--dy:34px}.vault-spark.s4{--dx:152px;--dy:44px}.vault-spark.s5{--dx:-68px;--dy:-146px}.vault-spark.s6{--dx:76px;--dy:138px}
+.vault--unlocked .vault-door{transform:rotateY(-74deg)} .vault--unlocked .vault-interior{animation:vault-glow 1.5s ease-out both}
 .vault--unlocked .vault-check{opacity:1}
-.vault--unlocked .vault-wheel{animation:vault-spin 1s cubic-bezier(.15,.75,.25,1) both}
+.vault--unlocked .vault-wheel{animation:vault-spin 1.05s cubic-bezier(.15,.75,.25,1) both}
 .vault--unlocked .vault-bolt{animation:vault-bolt .45s ease-in both}
 .vault--unlocked .vault-bolt.b2{animation-delay:.06s}.vault--unlocked .vault-bolt.b3{animation-delay:.12s}.vault--unlocked .vault-bolt.b4{animation-delay:.18s}.vault--unlocked .vault-bolt.b5{animation-delay:.09s}.vault--unlocked .vault-bolt.b6{animation-delay:.15s}.vault--unlocked .vault-bolt.b7{animation-delay:.21s}.vault--unlocked .vault-bolt.b8{animation-delay:.27s}
-.vault--unlocked .vault-spark{animation:vault-spark .85s ease-out .5s both}
+.vault--unlocked .vault-spark{animation:vault-spark .9s ease-out .55s both}
 .vault--error .vault-door{animation:vault-shake .4s ease-in-out}
-@keyframes vault-spin{from{transform:rotate(0)}55%{transform:rotate(900deg)}78%{transform:rotate(1062deg)}92%{transform:rotate(1074deg)}100%{transform:rotate(1080deg)}} @keyframes vault-glow{0%{filter:brightness(.7)}45%{filter:brightness(1.35)}100%{filter:brightness(1.08)}}
-@keyframes vault-bolt{40%{transform:scale(1.15)}to{transform:scale(.25);opacity:.25}}
+@keyframes vault-spin{from{transform:rotate(0)}55%{transform:rotate(900deg)}78%{transform:rotate(1062deg)}92%{transform:rotate(1074deg)}100%{transform:rotate(1080deg)}} @keyframes vault-glow{0%{filter:brightness(.7)}45%{filter:brightness(1.4)}100%{filter:brightness(1.1)}}
+@keyframes vault-bolt{40%{transform:scale(1.18)}to{transform:scale(.25);opacity:.25}}
 @keyframes vault-spark{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}25%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1)}}
 @keyframes vault-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}55%{transform:translateX(6px)}80%{transform:translateX(-3px)}}
-.vault-kicker{margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.16em;text-transform:uppercase}
-.vault-sub{margin:0 auto 26px;max-width:38ch;color:#f1e3d3;line-height:1.55}
-.vault-status{margin:0 auto 10px;color:#faf6ec;font-size:21px;font-weight:800;line-height:1.4}
-.vault-continue{margin:0 0 8px}.vault-continue a{color:#e6d6a4;font-weight:700;text-underline-offset:3px;padding:6px 2px}
-.vault .notice{background:#faf6ec;color:#521219;border-radius:12px;padding:12px 16px;line-height:1.5}
+.vault-kicker{position:relative;margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
+.vault-sub{position:relative;margin:0 auto 26px;max-width:38ch;color:#f6e8d8;line-height:1.55}
+.vault-status{position:relative;margin:0 auto 10px;color:#faf6ec;font-size:22px;font-weight:800;line-height:1.4}
+.vault-continue{position:relative;margin:0 0 8px}.vault-continue a{color:#e6d6a4;font-weight:700;text-underline-offset:3px;padding:6px 2px}
+.vault .notice{position:relative;background:#faf6ec;color:#521219;border-radius:12px;padding:12px 16px;line-height:1.5}
 .vault .vault-error{border-left:6px solid #b8452a;text-align:left}
-.vault-form{display:grid;gap:12px;text-align:left}
+.vault-form{position:relative;display:grid;gap:12px;text-align:left}
 .vault-form label{font-weight:700;color:#e6d6a4}
 .vault-form input{width:100%;box-sizing:border-box;padding:15px 16px;font-size:17px;color:#2a211a;background:#fffdf7;border:2px solid #b28a2e;border-radius:12px}
 .vault-form input:focus{outline:3px solid #e6d6a4;outline-offset:2px}
 .vault-form input[aria-invalid="true"]{border-color:#ffb4a2}
-.vault-form button{width:100%;padding:15px 20px;font-size:17px;font-weight:800;color:#3d0d16;background:linear-gradient(180deg,#e6d6a4,#c9a44a);border:1px solid #8a6a1f;border-radius:12px;cursor:pointer;white-space:normal;line-height:1.35}
-.vault-form button:hover{background:linear-gradient(180deg,#f2e2ae,#d4af5e)}
+.vault-form button{width:100%;padding:16px 20px;font-size:18px;font-weight:800;letter-spacing:.02em;color:#3d0d16;background:linear-gradient(180deg,#f6e7b8,#c9a44a 58%,#a07c24);border:1px solid #6e5212;border-radius:12px;cursor:pointer;white-space:normal;line-height:1.35;box-shadow:0 10px 22px -8px rgb(0 0 0/.65),inset 0 1px 0 rgb(255 248 220/.9)}
+.vault-form button:hover{background:linear-gradient(180deg,#fff3c4,#d4af5e 58%,#b28a2e)}
 .vault-form button:active{transform:translateY(1px)}
-.vault-note{margin:20px 0 0;color:#e8d8c8;font-size:14px;line-height:1.55}
-@media(max-width:639px){.vault{margin:28px auto 48px;padding:32px 22px 28px}.vault-scene{width:186px;height:186px}.vault-wheel{inset:46px}.vault-wheel::before,.vault-wheel::after,.vault-spoke{width:82px;margin-left:-41px}}
-@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--error .vault-door{animation:none!important}.vault-spark{display:none}}
-@media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door,.vault-wheel{border-color:CanvasText}}</style>`;
+.vault-note{position:relative;margin:20px 0 0;color:#ecdcc9;font-size:14px;line-height:1.55}
+@media(max-width:639px){.vault{margin:26px auto 44px;padding:36px 22px 30px}.vault-scene{width:min(264px,76vw);margin-bottom:30px}.vault-bolt{width:18px;height:18px}.vault-hinge{width:26px;height:40px}}
+@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important;animation:none!important}.vault-spark{display:none}.vault-scene,.vault-sweep{animation:none!important}.vault-sweep{display:none}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--unlocked .vault-interior::before,.vault--error .vault-door{animation:none!important}.vault-spark{display:none}}
+@media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door,.vault-wheel,.vault-frame{border-color:CanvasText}}</style>`;
   return page(unlocked ? 'Welcome back' : 'Owner sign-in', inner, head, { noindex: true });
 }
 // Refuses non-owners BEFORE touching data. Used on every moderation
