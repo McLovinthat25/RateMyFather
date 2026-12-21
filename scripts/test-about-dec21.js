@@ -1,0 +1,11 @@
+const fs=require('fs');const assert=require('assert');
+const s=fs.readFileSync('server.js','utf8');const css=fs.readFileSync('public/style.css','utf8');
+const about=s.slice(s.indexOf("app.get('/about'"),s.indexOf('// Star tables'));
+assert(about.includes('About RateMyFather'));
+assert(about.includes('Warmth')&&!about.includes('likability'));
+assert(about.includes('takes no profits')&&about.includes('keep that priest in their prayers'));
+assert(about.includes('Removal requests are honored'));
+assert(about.includes('about-stat-grid')&&about.includes('about-details'));
+assert(about.includes('never his holiness or worth'));
+assert(css.includes('.about-cards')&&css.includes('@media(max-width:700px)'));
+console.log('about dec21 ok');

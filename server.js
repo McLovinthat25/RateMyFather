@@ -7077,35 +7077,73 @@ app.get('/about', async (req, res) => {
     statsCellsTable = `<table class="about-stats"><caption>Directory records by population. The first row is the headline directory; every other record is in exactly one separate row, and the rows sum to the full-directory total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + pop.cells.map((c) => `<tr data-cell="${c.key}" data-count="${c.count}"><th scope="row">${esc(c.label)}</th><td>${fmt(c.count)}</td><td>${esc(c.definition)}</td></tr>`).join('')
       + `<tr data-cell="total" data-count="${pop.sum}"><th scope="row">Full directory total</th><td>${fmt(pop.sum)}</td><td>Every approved record except removed, opted-out, and laicized records, which are never shown or counted here.</td></tr></tbody></table>`;
-    statsPara = `<p><strong>${fmt(mainCount)} current verified US parish priests</strong> are the headline directory: ${mainPct}% of ${US_PARISH_DENOMINATOR.label}, including ${fmt(territoryCount)} in US territories (the rest in the 50 states and DC). Browse, search, and rankings open on those priests only. Every other record below is kept in its own labelled group and never counted in that number. We have also gone through the directory and checked profiles against current diocese and parish sources, and that work is still going. The counts below describe different groups, so here is what each one means. The full directory holds ${fmt(r.total)} approved priest records: ${fmt(r.total - r.user_added_count)} from the 2017 Official Catholic Directory and ${fmt(r.user_added_count)} community-added profiles approved through moderation. The browse directory lists ${fmt(r.browse)} of them: mainly records not found to have retired, left ministry, or died, plus ${fmt(r.resolved_in_browse)} checked records that stay listed under the current browse rules (for example bishops when bishop browse is on, and updated assignments). A listing is not proof that a priest still serves where it says; it means nothing yet shows otherwise. ${fmt(checked)} profiles have been checked in the directory review so far. ${fmt(buckets[0].count)} of those checks confirmed the priest in his current assignment, and those profiles are marked verified. ${fmt(buckets[1].count)} checks resolved the profile the other way: the priest had retired, moved, or otherwise left the listed assignment, and the profile was updated to say so. The remaining ${fmt(buckets[2].count)} checks confirmed the priest himself but could not confirm his current assignment, so those profiles show the 2017 listing as a historical record. Of the priests in the browse directory, ${fmt(buckets[3].count)} have not been checked yet. The directory also holds ${fmt(r.parish_count)} parish records, and parishioners have published ${fmt(r.review_count)} approved reviews so far. The underlying directory is still the 2017 one, so please treat an unchecked assignment as a starting point, not a guarantee. State pages together list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States and are grouped on one page.</p>`;
+    statsPara = `<div class="about-stat-grid" aria-label="Directory at a glance">
+      <div class="about-stat"><strong>${fmt(mainCount)}</strong><span>current verified US parish priests, the headline directory (${mainPct}% of ${US_PARISH_DENOMINATOR.label})</span></div>
+      <div class="about-stat"><strong>${fmt(checked)}</strong><span>profiles checked against current official sources so far</span></div>
+      <div class="about-stat"><strong>${fmt(r.review_count)}</strong><span>approved reviews published</span></div>
+      <div class="about-stat"><strong>${fmt(r.parish_count)}</strong><span>parish records in the directory</span></div>
+    </div>
+    <p>Browse, search, and rankings open on the headline priests only. Every other record is kept in its own labelled group and is never counted in that number. The headline includes ${fmt(territoryCount)} priests in US territories; the rest are in the 50 states and DC.</p>
+    <p>The full directory holds ${fmt(r.total)} approved records: ${fmt(r.total - r.user_added_count)} from the 2017 directory and ${fmt(r.user_added_count)} community-added. Of the profiles checked so far, ${fmt(buckets[0].count)} were confirmed in their current assignment and are marked verified, ${fmt(buckets[1].count)} had retired, moved, or otherwise left the listed assignment, and ${fmt(buckets[2].count)} could not have their current assignment confirmed. Another ${fmt(buckets[3].count)} browse listings have not been checked yet.</p>
+    <p class="about-note">A listing is a starting point, not a guarantee that a priest still serves there. State pages list fewer priests than the full directory because ${fmt(r.no_state)} records have no state on file and ${fmt(r.other_state)} are filed outside the United States.</p>`;
     statsTable = `<table class="about-stats"><caption>Directory records by checking status. Every record is in exactly one row, and the rows sum to the total.</caption><thead><tr><th scope="col">Group</th><th scope="col">Records</th><th scope="col">What it means</th></tr></thead><tbody>`
       + buckets.map((b) => `<tr data-bucket="${b.key}" data-count="${b.count}"><th scope="row">${esc(b.label)}</th><td>${fmt(b.count)}</td><td>${esc(b.definition)}</td></tr>`).join('')
       + `<tr data-bucket="total" data-count="${buckets.reduce((a, b) => a + b.count, 0)}"><th scope="row">Total records</th><td>${fmt(buckets.reduce((a, b) => a + b.count, 0))}</td><td>Every approved record in the full directory.</td></tr></tbody></table>`;
   } catch (e) { console.error('about stats failed', e.message); }
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
-    <h1>About</h1>
+    <h1>About RateMyFather</h1>
     ${statusLineHtml()}
-    <p class="lede">Anonymous ratings of pace of Mass, homily, and warmth.</p>
+    <p class="lede">A guide to Sunday Mass, from the people in the pews.</p>
+    <p class="about-intro">New to town, travelling, or looking for a parish that fits? RateMyFather collects honest, anonymous ratings of one visitor's experience of a priest's Mass and homily, so you can find a place to worship with a little more confidence.</p>
   </div>
-  <section class="about-section"><h2>What this is</h2>
-  <p>RateMyFather is a place for people in the pews to share honest, anonymous ratings of Catholic priests. Every priest is rated on three things: pace of Mass (how quickly Mass moves), the homily, and likability. The idea is simple. If you are new to a town, travelling, or looking for a parish that fits you better, you can see what other people in the pews actually thought, and find a priest and a parish that suit you.</p><p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory.</p></section>
-  <div class="rule" aria-hidden="true"><span></span></div>
-  <section class="about-section band"><h2>How the ratings work</h2>
-  <p>Reviews are anonymous. No name or email is collected, and every rating is 1 to 5 on pace of Mass, homily, and warmth only. Pace of Mass measures speed alone, not quality: a slow Mass is not a bad Mass. Every average is shown with its review count, so you can see how many people stand behind a score.</p>
-  <p>You can also rate the church building itself, from 1 (plain) to 5 (stunning). That rating is about the building, not the priest. It lives in its own box on the profile, and it never affects the priest's score, averages, or rankings. A priest is never punished because their church is not beautiful.</p></section>
-  <div class="rule" aria-hidden="true"><span></span></div>
-  <section class="about-section"><h2>Where the profiles come from</h2>
-  <p>Most priest profiles come from the 2017 Official Catholic Directory Priests Index; a small number are community-added profiles, submitted by visitors who knew the priest, approved through moderation and labelled as such. Each directory profile says so on the page. Assignments shown as "Listed at ..." are historical listings from that directory, not a claim about where a priest serves today.</p>
-  ${statsPara}${statsCellsTable}${statsTable}<p>Search &amp; Browse opens on current US parish priests only, which is why its opening count is the headline number above, not the full or browse directory. A name search also shows other and historical listings in their own labelled section below the results, and the Assignment filter there can open those listings, or the full mixed browse directory, explicitly.</p></section>
-  <div class="rule" aria-hidden="true"><span></span></div>
-  <section class="about-section"><h2>If something is wrong</h2>
-  <p>If a listing is wrong or out of date, you can report it. Every priest's profile has a correction form, and the owner reviews each correction. ${DISCLAIMER}</p><p>No paid placement. No sponsored priests.</p></section>
+
+  <section class="about-section" aria-labelledby="about-rated">
+    <h2 id="about-rated">What gets rated</h2>
+    <div class="about-cards">
+      <article class="about-card"><h3>Pace of Mass</h3><p>How quickly Mass moves. Speed only, never quality. A slow Mass is not a bad Mass.</p></article>
+      <article class="about-card"><h3>Homily</h3><p>How the homily landed for that visitor, from hard to follow to shapes my week.</p></article>
+      <article class="about-card"><h3>Warmth</h3><p>How warmly the priest came across in person. It describes an experience, never his holiness or worth.</p></article>
+    </div>
+    <p>Each category is rated 1 to 5, and every average is shown with its review count. One review is one person's Sunday, not a consensus. The church building can be rated separately, and that score never affects the priest's.</p>
+    <p><a href="/how">See exactly how the ratings and anchors work</a></p>
+  </section>
+
+  <section class="about-section band" aria-labelledby="about-why">
+    <h2 id="about-why">Why this exists</h2>
+    <p>RateMyFather was built strictly for the use and benefit of the congregation, as a way of giving back to the community that raised its creator. It takes no profits, carries no ads, and accepts no paid placement or sponsored priests. A voluntary tip helps with hosting and never buys a better rating.</p>
+    <p>The goal is not to be harsh to a priest. Negative written reviews go through manual review before anything is published, and mockery, harassment, and unverified serious allegations do not belong here. Every profile also invites visitors to keep that priest in their prayers, because the shepherds need our prayers too.</p>
+  </section>
+
+  <section class="about-section" aria-labelledby="about-priests">
+    <h2 id="about-priests">For priests</h2>
+    <p>This is a voluntary service. If you are a priest listed here, you can respond to a review, request a correction, or ask to be removed. Removal requests are honored, no reason is needed, and a removed profile is not re-added unless you ask to return.</p>
+    <p>Start from your profile, or read the <a href="/legal">legal notices and removal page</a>. Serious concerns about a priest belong with the parish, diocese, or authorities, not in a review.</p>
+  </section>
+
+  <section class="about-section" aria-labelledby="about-directory">
+    <h2 id="about-directory">Where the profiles come from</h2>
+    <p>Most profiles began in the 2017 Official Catholic Directory Priests Index. A smaller number are community-added, submitted by visitors, approved through moderation, and labelled as such. An assignment shown as &ldquo;Listed at &hellip;&rdquo; is that historical listing, not a claim about where a priest serves today.</p>
+    <p>Profiles are checked against current official diocese, parish, order, and school listings. Only a priest confirmed in his current assignment within the last 12 months carries the verified badge.</p>
+    ${statsPara}
+    ${statsCellsTable ? `<details class="about-details"><summary>See the full directory breakdown</summary>${statsCellsTable}</details>` : ''}
+    ${statsTable ? `<details class="about-details"><summary>See records by checking status</summary>${statsTable}</details>` : ''}
+    <p class="about-note">Search &amp; Browse opens on current US parish priests only. A name search can also show other and historical listings, always in their own labelled section.</p>
+  </section>
+
+  <section class="about-section" aria-labelledby="about-wrong">
+    <h2 id="about-wrong">If something is wrong</h2>
+    <p>Every profile has a correction form, and each correction is reviewed. ${DISCLAIMER}</p>
+    <p class="about-note">RateMyFather is independent. It is not affiliated with, endorsed by, or operated by the Catholic Church or any diocese, parish, or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory.</p>
+  </section>
+
   <section class="tip-box">
-    <h2>Buy the creator a coffee</h2>
-    <p>RateMyFather is a passion project, kept free and ad free. If it has helped you find a Mass you love, a small tip keeps it that way.</p>
+    <h2>Support the site</h2>
+    <p>Free and ad free, kept that way by readers. If it helped you find a Mass you love, a small tip helps cover hosting.</p>
     <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
-  </section><section class="how-section"><h2>Find a parish priest</h2><p><a class="btn" href="/browse">Search current US parish priests</a></p></section></div>`, '', { canonical: '/about', description: 'About RateMyFather: where the priest directory comes from, how profiles are verified against current diocese and parish sources, and how the ratings work.' }));
+  </section>
+  <section class="how-section"><h2>Find a parish priest</h2><p><a class="btn" href="/browse">Search current US parish priests</a></p></section>
+  </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings from the pews, where the priest directory comes from, how profiles are verified, and priest reply and removal rights.' }));
 });
 // Star tables for the How page, built from ANCHORS itself so the page can
 // never drift from what the review form shows. 5 first, 1 last.
