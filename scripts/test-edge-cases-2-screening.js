@@ -126,10 +126,11 @@ for (const [body, ctx] of [['Hush','money was involved'],['Stay','away from him'
 for (const [body, ctx] of [['fu','ck this'],['Call 555','123 4567'],['Visit evilpriest','dot com']]) {
   ok(screenReview(body, ctx).outcome === 'refuse', `field split refused: ${body} + ${ctx}`);
 }
-// Borderline stays approvable.
+// Borderline factual claims are reject-only (Dec 21, 2026);
+// sensitive-topic mentions stay approvable.
 for (const t of ['He refused to baptize our baby.', 'He humiliated a volunteer publicly.',
-  'He blacklisted our family.', 'He denied communion to my sister.', 'Creepy and uncomfortable.',
-  'A thoughtful homily about abuse in the Gospel.', 'He preached about victims and prayed for healing.']) approvable(t);
+  'He blacklisted our family.', 'He denied communion to my sister.', 'Creepy and uncomfortable.']) blocked(t);
+for (const t of ['A thoughtful homily about abuse in the Gospel.', 'He preached about victims and prayed for healing.']) approvable(t);
 // Non-English: approvable hold, never an allegation code on its own;
 // a claim itself written in English is still blocked.
 for (const t of [

@@ -125,7 +125,7 @@ for (const text of [
   'A manipulative narcissist.', 'He bullied volunteers.',
 ]) {
   const r = screenBody(text);
-  ok(r.outcome === 'hold' && !r.abuseFlag && !r.blocked && has(r, 'borderline_factual'),
+  ok(r.outcome === 'hold' && !r.abuseFlag && r.blocked && has(r, 'borderline_factual'),
     `borderline: ${text} -> ${JSON.stringify(r)}`);
 }
 
