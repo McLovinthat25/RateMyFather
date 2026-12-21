@@ -125,6 +125,12 @@ app.use((req, res, next) => {
     `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'none'",
     "frame-ancestors 'none'",
+    "object-src 'none'",
+    "frame-src 'none'",
+    "worker-src 'none'",
+    "manifest-src 'self'",
+    "font-src 'self'",
+    "media-src 'self'",
     "base-uri 'self'",
     "form-action 'self'",
   ].join('; ');
@@ -145,7 +151,7 @@ app.use((req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), bluetooth=(), serial=(), hid=()');
   res.setHeader('Content-Security-Policy', csp);
   // HTML cache (P4-3, Dec 8, 2026): every HTML response embeds a
   // fresh CSP nonce and may set cookies, so shared/edge caching it
@@ -169,8 +175,10 @@ app.use((req, res, next) => {
 // shared store (database) if the site ever scales past one instance.
 // Keyed on realClientIp, the server-determined client IP (see
 // lib/client-ip.js), never on a client-supplied header.
+const rateLimiterMaps = [];
 function makeRateLimiter({ windowMs, max, message }) {
   const hits = new Map(); // ip -> { count, resetAt }
+  rateLimiterMaps.push(hits);
   return (req, res, next) => {
     const now = Date.now();
     const ip = realClientIp(req);
@@ -248,7 +256,7 @@ const chatLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message
 // resets the counter. Failed attempts are logged server-side with a hash
 // of the IP only — never the supplied secret.
 const loginAttempts = new Map(); // ip -> { count, firstAt, blockedUntil }
-setInterval(() => { const now = Date.now(); for (const [k,v] of loginAttempts) if (now - v.firstAt > 86400000) loginAttempts.delete(k); for (const [k,v] of crawlerCache) if (now - v.at > 86400000) crawlerCache.delete(k); }, 3600000).unref();
+setInterval(() => { const now = Date.now(); for (const m of rateLimiterMaps) for (const [k,v] of m) if (now >= v.resetAt) m.delete(k); for (const [k,v] of loginAttempts) if (now - v.firstAt > 86400000) loginAttempts.delete(k); for (const [k,v] of crawlerCache) if (now - v.at > 86400000) crawlerCache.delete(k); }, 3600000).unref();
 function loginBlocked(ip) {
   const rec = loginAttempts.get(ip);
   return !!(rec && rec.blockedUntil && Date.now() < rec.blockedUntil);
@@ -1700,7 +1708,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   ${reqPath === '/' ? `<link rel="preload" as="image" href="${assetUrl('mural.avif')}" type="image/avif" fetchpriority="high">` : ''}
   <title>${esc(fullTitle)}</title>
   <link rel="stylesheet" href="${assetUrl('style.css')}">${extraHead}
-  ${(cspStore.getStore() || {}).gpc || (cspStore.getStore() || {}).consent === 'denied' ? '' : `<script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});(function(){try{if(localStorage.getItem('rmf_consent')==='denied'||navigator.globalPrivacyControl)return;}catch(e){}var sc=document.createElement('script');sc.async=true;sc.src='https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY';document.head.appendChild(sc);gtag('js',new Date());gtag('config','G-40KVER82VY');})();</script>`}</head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
+  ${(cspStore.getStore() || {}).gpc || (cspStore.getStore() || {}).consent !== 'granted' ? '' : `<script${nonceAttr}>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('consent','default',{'analytics_storage':'denied','ad_storage':'denied','ad_user_data':'denied','ad_personalization':'denied'});(function(){try{if(localStorage.getItem('rmf_consent')==='denied'||navigator.globalPrivacyControl)return;}catch(e){}var sc=document.createElement('script');sc.async=true;sc.src='https://www.googletagmanager.com/gtag/js?id=G-40KVER82VY';document.head.appendChild(sc);gtag('js',new Date());gtag('config','G-40KVER82VY');})();</script>`}</head><body class="season-${season.key}"${opts.gaEvent ? ` data-ga-event="${esc(opts.gaEvent)}"${opts.gaLabel ? ` data-ga-label="${esc(opts.gaLabel)}"` : ''}${opts.gaCount != null ? ` data-ga-count="${Number(opts.gaCount) || 0}"` : ''}` : ''}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
@@ -2139,6 +2147,9 @@ function errorCspHeader() {
       `script-src 'self' 'sha256-${jsHash}'`,
       `style-src 'self' 'sha256-${cssHash}'`,
       "frame-ancestors 'none'",
+      "object-src 'none'",
+      "frame-src 'none'",
+      "worker-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",
     ].join('; ');
@@ -4945,7 +4956,7 @@ function srcCookieHash(raw) {
 function formErrorsHtml(errors) {
   if (!errors || !errors.length) return '';
   const items = errors.map((e) => `<li><a href="#f-${esc(e.field)}">${esc(e.message)}</a></li>`).join('');
-  return `<div class="form-errors" role="alert" tabindex="-1" id="form-errors"><h2>There is a problem</h2><ul>${items}</ul></div>`;
+  return `<div class="form-errors" role="alert" tabindex="-1" autofocus id="form-errors"><h2>There is a problem</h2><ul>${items}</ul></div>`;
 }
 function errFor(errors, field) { return (errors || []).find((e) => e.field === field) || null; }
 function fieldErrorHtml(errors, field) {
@@ -5718,9 +5729,24 @@ app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) 
   const structured = [`Category: ${strField(req.body.category, 80) || 'other'}`, `Page: ${strField(req.body.page, 500) || 'not supplied'}`, `Exact words or listing: ${strField(req.body.exact, 1500) || 'not supplied'}`, `Outcome requested: ${strField(req.body.outcome, 500) || 'not supplied'}`, '', details].join('\n');
   const pageRaw = strField(req.body.page, 500);
   const priestM = /\/priest\/(\d+)/.exec(pageRaw); const reviewM = /[?&#](?:review|review_id)=(\d+)/.exec(pageRaw);
-  const inserted = await pool.query(`INSERT INTO legal_notices (details, contact, category, target_url, target_priest_id, target_review_id, severity) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [structured, contact, strField(req.body.category,80)||'other', pageRaw||null, priestM?Number(priestM[1]):null, reviewM?Number(reviewM[1]):null, ['defamation','privacy','removal'].includes(req.body.category)?'high':'normal']);
+  const inserted = await pool.query(`INSERT INTO legal_notices (details, contact, category, target_url, target_priest_id, target_review_id, severity) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [structured, contact, strField(req.body.category,80)||'other', pageRaw||null, priestM?Number(priestM[1]):null, reviewM?Number(reviewM[1]):null, ['defamation','privacy','removal','copyright','safety'].includes(req.body.category)?'high':'normal']);
   await audit('legal_notice_submitted', 'legal_notice', inserted.rows[0].id, '');
-  res.send(page('Notice received', `<h1>Notice received</h1><p>Thank you. Your reference is <strong>RMF-${inserted.rows[0].id}</strong>. Save it for follow-up. The notice has been flagged for the moderation queue; a notice alone does not remove content.</p>`));
+  // Interim hide (Dec 21, 2026): a specific notice (contact given,
+  // exact words quoted from the review itself, serious category)
+  // hides that review pending owner review, as Terms promise.
+  // Quoted-words matching keeps this from becoming a heckler veto
+  // on reviews the notice does not actually identify.
+  let interimHidden = false;
+  const exactWords = strField(req.body.exact, 1500).trim();
+  if (reviewM && contact && exactWords.length >= 12 && ['defamation','privacy','copyright','safety'].includes(req.body.category)) {
+    const rv = (await pool.query(`SELECT id, body FROM reviews WHERE id=$1 AND status='approved'`, [Number(reviewM[1])])).rows[0];
+    if (rv && String(rv.body || '').toLowerCase().includes(exactWords.toLowerCase())) {
+      await pool.query(`UPDATE reviews SET status='pending' WHERE id=$1 AND status='approved'`, [rv.id]);
+      await audit('legal_interim_hide', 'review', rv.id, `legal_notice:${inserted.rows[0].id}`);
+      interimHidden = true;
+    }
+  }
+  res.send(page('Notice received', `<h1>Notice received</h1><p>Thank you. Your reference is <strong>RMF-${inserted.rows[0].id}</strong>. Save it for follow-up. ${interimHidden ? 'The identified review has been temporarily hidden while the notice is reviewed.' : 'The notice has been flagged for the moderation queue.'}</p>`));
 });
 
 // ---------- informational pages ----------
@@ -5740,7 +5766,7 @@ function operatorLineHtml() {
   return `<p>${who} It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 function statusLineHtml() {
-  return `<p class="small">Last updated: December 20, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
+  return `<p class="small">Last updated: December 21, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 // One serious-concern source (lib/review-copy.js) for form, report,
 // contact, moderation, How, held copy and chat.
@@ -7008,7 +7034,7 @@ app.get('/contact', (req, res) => res.send(infoPage('Contact', `
 app.get('/accessibility', (req, res) => res.send(infoPage('Accessibility', `
   <p>RateMyFather aims to meet the Web Content Accessibility Guidelines (WCAG) 2.2 at level AA.</p>
   <h2>How we check</h2>
-  <p>The site was last tested with automated accessibility checks on December 8, 2026. Keyboard use of the search, the review form, the chat and the privacy panel is tested by hand.</p>
+  <p>The site was last tested with automated accessibility checks on December 21, 2026. Keyboard use of the search, the review form, the chat and the privacy panel is tested by hand.</p>
   <h2>Known gaps</h2>
   <ul>
     <li>The site has not yet had a full test by a person using a screen reader.</li>
@@ -7255,7 +7281,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>How long things are kept:</strong> see "How long data is kept" below. Failed owner sign-in attempts are recorded in the server's logs with a hash of the IP address, never the raw address, to slow guessing.</li>
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
-  <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4 in cookieless mode. No analytics cookie is set unless you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Before you make a choice, Google receives cookieless measurement pings, which include your IP address and browser details, as any web request does.</li></ul>
+  <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4, only after you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you have not chosen, choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Until you choose Allow analytics, the Google script does not load and nothing is sent to Google.</li></ul>
   <p>Service providers that process data to run the site: Render (hosting), Neon (database), Cloudflare (network and security), Google Analytics (visit statistics, as described above), and Ko-fi (only if you choose to tip, on Ko-fi's own site). There is no advertising on this site, and personal information is not sold.</p>
   <p>When a priest opts out, the profile, reviews, and responses are unpublished and a suppression record is retained while the opt-out stands so he is not re-added. Held and rejected reviews are retained for moderation and dispute records and are not published.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>
@@ -10326,6 +10352,8 @@ async function boot() {
     await del('search_misses_deleted', `DELETE FROM search_misses WHERE created_at < NOW() - INTERVAL '90 days'`);
     await del('trivia_scores_deleted', `DELETE FROM trivia_daily_scores WHERE created_at < NOW() - INTERVAL '12 months'`);
     await del('parish_scores_deleted', `DELETE FROM parish_scores WHERE updated_at < NOW() - INTERVAL '12 months'`);
+    await del('parish_daily_contrib_purged', `DELETE FROM parish_daily_contrib WHERE day < to_char(CURRENT_DATE - INTERVAL '30 days','YYYY-MM-DD')`);
+    await del('expired_owner_sessions_purged', `DELETE FROM owner_sessions WHERE expires_at < NOW()`);
     await del('refused_log_deleted', `DELETE FROM moderation_audit WHERE action IN ('review_refused','review_validation_failed') AND created_at < NOW() - INTERVAL '12 months'`);
     try {
       await pool.query(`INSERT INTO retention_runs (summary) VALUES ($1)`, [JSON.stringify(counts)]);

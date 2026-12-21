@@ -261,7 +261,7 @@ async function politeTests() {
       if (url.endsWith('/robots.txt')) return fakeResponse(200, 'User-agent: *\nDisallow: /clergy/\n');
       return fakeResponse(200, '<html>ok</html>');
     };
-    const pf = createPoliteFetcher({ delayMs: 0 });
+    const pf = createPoliteFetcher({ delayMs: 0, lookup: async () => [{ address: '93.184.216.34' }] });
     const blocked = await pf.politeFetch('https://diocese.example/clergy/list', fetchImpl);
     assert.strictEqual(blocked.blocked, 'robots');
     assert.strictEqual(seen.length, 1); // robots only
@@ -276,7 +276,7 @@ async function politeTests() {
       if (url.includes('/limited')) return fakeResponse(429, '', { 'retry-after': '30' });
       return fakeResponse(200, 'ok');
     };
-    const pf = createPoliteFetcher({ delayMs: 1000, now: () => nowMs,
+    const pf = createPoliteFetcher({ delayMs: 1000, lookup: async () => [{ address: '93.184.216.34' }], now: () => nowMs,
       sleep: async (ms) => { sleeps.push(ms); nowMs += ms; } });
     await pf.politeFetch('https://a.example/one', fetchImpl);
     await pf.politeFetch('https://a.example/two', fetchImpl);

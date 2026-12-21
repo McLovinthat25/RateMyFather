@@ -39,7 +39,7 @@ for (const phrase of ['Purpose and respect', 'voluntary service', 'What you prom
 ok(server.includes('Respect first.'), 'moderation: respect lead');
 ok(server.includes('not re-added unless he asks to return'), 'moderation: voluntary removal');
 // Updated date on info pages.
-ok(server.includes('Last updated: December 20, 2026.'), 'status date updated');
+ok(server.includes('Last updated: December 21, 2026.'), 'status date updated');
 
 
 // Iteration edge cases: prohibited categories must not auto-approve.

@@ -1,9 +1,4 @@
-// Search suggestions: progressive enhancement for data-suggest
-// search boxes. While the visitor types, fetch the closest directory
-// entries from /api/search/suggest and offer them in a dropdown.
-// Priest rows link to profiles, place rows to browse, and the last
-// row runs the search (all that happens with no JavaScript). The
-// exact word "owner" leads with owner sign-in instead.
+// Search suggestions for data-suggest boxes; exact word "owner" leads with owner sign-in.
 (function () {
   var inputs = document.querySelectorAll('input[data-suggest]');
   if (!inputs.length) return;
@@ -33,7 +28,7 @@
 
     function setActive(i) {
       active = i;
-      items.forEach(function (a, j) { a.classList.toggle('active', j === i); });
+      items.forEach(function (a, j) { a.classList.toggle('active', j === i); a.setAttribute('aria-selected',j===i); });
       if (i >= 0 && items[i]) input.setAttribute('aria-activedescendant', items[i].id);
       else input.removeAttribute('aria-activedescendant');
     }
@@ -53,6 +48,7 @@
       function addGroup(label) {
         var g = document.createElement('div');
         g.className = 'suggest-group';
+        g.setAttribute('role','presentation');
         g.textContent = label;
         box.appendChild(g);
       }
@@ -61,6 +57,7 @@
         var a = document.createElement('a');
         a.className = 'suggest-item' + (extraClass ? ' ' + extraClass : '');
         a.setAttribute('role', 'option');
+        a.setAttribute('aria-selected','false');a.tabIndex=-1;
         a.id = uid + '-' + myIdx;
         a.href = href;
         var m = document.createElement('span');
