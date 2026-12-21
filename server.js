@@ -58,7 +58,7 @@ const OWNER_SECRET = process.env.OWNER_SECRET || '';
 // touching the login secret; rotating OWNER_SECRET no longer
 // invalidates sessions by itself.
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, keepAlive: true });
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, keepAlive: true, statement_timeout: 15000, query_timeout: 20000 });
 // Crash hardening (Dec 18, 2026): Render reported the service
 // "Exited with status 1" on Nov 30, Dec 12, Dec 16, Dec 17 and
 // twice on Dec 18, always between deploys with the site healthy
@@ -229,7 +229,7 @@ function isVerifiedCrawler(req, cb) {
   });
 }
 app.use((req, res, next) => {
-  if (req.path === '/healthz' || req.path === '/robots.txt' || RATE_EXEMPT_RE.test(req.path)) return next();
+  if (req.path === '/healthz' || req.path === '/robots.txt' || (!req.path.startsWith('/og/') && RATE_EXEMPT_RE.test(req.path))) return next();
   isVerifiedCrawler(req, (ok) => (ok ? next() : globalLimiter(req, res, next)));
 });
 // 5 submissions / hour / IP on EACH public write endpoint (one
@@ -248,6 +248,7 @@ const chatLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message
 // resets the counter. Failed attempts are logged server-side with a hash
 // of the IP only — never the supplied secret.
 const loginAttempts = new Map(); // ip -> { count, firstAt, blockedUntil }
+setInterval(() => { const now = Date.now(); for (const [k,v] of loginAttempts) if (now - v.firstAt > 86400000) loginAttempts.delete(k); for (const [k,v] of crawlerCache) if (now - v.at > 86400000) crawlerCache.delete(k); }, 3600000).unref();
 function loginBlocked(ip) {
   const rec = loginAttempts.get(ip);
   return !!(rec && rec.blockedUntil && Date.now() < rec.blockedUntil);
@@ -479,6 +480,7 @@ app.use((req, res, next) => {
   if (p.length <= 1) return next();
   const verifyFile = String(process.env.GOOGLE_SITE_VERIFICATION_FILE || '').trim();
   if (verifyFile && p === `/${verifyFile}`) return next();
+  if (p.startsWith('//') || p.includes('\\')) return res.status(404).send('Not found');
   let fixed = p.toLowerCase();
   if (fixed.length > 1 && fixed.endsWith('/')) fixed = fixed.slice(0, -1);
   if (fixed === p) return next();
@@ -1710,7 +1712,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p class="footer-brand">Rate<span class="accent">My</span>Father</p>
   <p class="footer-tagline small">Anonymous ratings.</p>
   <p>RateMyFather is an independent website. It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory.</p>
-  <nav class="footer-nav" aria-label="Site"><a href="/contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/accessibility">Accessibility</a><a href="/add-priest">Add a priest</a><a href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Support the site</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
+  <nav class="footer-nav" aria-label="Site"><a href="/contact">Contact</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/moderation">Content &amp; Moderation Policy</a><a href="/legal">Legal notices</a><a href="/dmca">Copyright</a><a href="/accessibility">Accessibility</a><a href="/add-priest">Add a priest</a><a href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Support the site</a><button type="button" id="consent-open" class="footer-btn">Privacy &amp; cookies</button></nav>
   <nav class="footer-nav" aria-label="Browse by region"><a href="/browse?region=Northeast">Northeast</a><a href="/browse?region=Midwest">Midwest</a><a href="/browse?region=South">South</a><a href="/browse?region=West">West</a><a href="/browse?region=Other%20listings">Other listings</a></nav>
   <p>${DISCLAIMER}</p>
   <p>No paid placement. No sponsored priests. Reviews are never sold or promoted for payment.</p>
@@ -2522,7 +2524,7 @@ app.get('/', async (req, res) => {
     <div class="band">
     <h2 class="sr-only">Verse of the day</h2>
     <blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote>
-    <p class="verse-ref">${esc(verse.ref)}</p>
+    <p class="verse-ref">${esc(verse.ref)} (ESV)</p>
     <div class="rule" aria-hidden="true"><span></span></div>
     <p class="verse-date">${esc(verse.dateStr)} &middot; A new verse every day</p>
     </div>
@@ -2983,7 +2985,8 @@ async function placeOptions(state, city, diocese) {
       st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
       st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
     ]);
-    if (!(cachedRows && Date.now() - cachedRows.at < 10 * 60 * 1000)) placeRowsCache.set(cacheKey, { at: Date.now(), rows: [stRows, cRows, dRows] }); // TTL from fetch, never extended by a hit
+    if (placeRowsCache.size > 80) placeRowsCache.clear();
+    if (/^[A-Z]{2}$/.test(st) && !(cachedRows && Date.now() - cachedRows.at < 10 * 60 * 1000)) placeRowsCache.set(cacheKey, { at: Date.now(), rows: [stRows, cRows, dRows] }); // TTL from fetch, never extended by a hit
     stateOpts += groupedStateOptionsHtml(stRows.map((r) => r.state), st);
     cityOpts += [...cRows].sort((a, b) => String(a.city).localeCompare(String(b.city)))
       .map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
@@ -5371,7 +5374,7 @@ app.get('/priest/:id/review', async (req, res) => {
   ensureSrcCookie(req, res);
   res.send(page(`Rate ${displayName(p)}`, `<p><a href="/priest/${p.id}">&larr; Back to the profile</a></p>
   <h1>Rate ${esc(displayName(p))}</h1>
-${reviewFormHtml(p)}`, reviewFormHead(), { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: metaDescription(`Write an anonymous review of ${displayName(p)} on RateMyFather.`, ['Pace of Mass, homily, and likability.']) }));
+${reviewFormHtml(p)}`, reviewFormHead(), { canonical: `/priest/${p.id}/review`, noindex: true, gaEvent: 'review_form_open', gaLabel: String(p.id), description: metaDescription(`Write an anonymous review of ${displayName(p)} on RateMyFather.`, ['Pace of Mass, homily, and warmth.']) }));
 });
 
 
@@ -5432,7 +5435,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   }
   const token = sourceTokenHash(req);
   const bHash = srcCookieHash(ensureSrcCookie(req, res));
-  const screen = screenReview(body, massContext); // every published field, one decision
+  const screen = screenReview(body, massContext, {homily, likability}); // every published field, one decision
   if (screen.outcome === 'refuse') {
     await audit('review_refused', 'priest', pid, screen.reason);
     const msg = refusedReviewMessage(screen.reason);
@@ -5713,7 +5716,9 @@ app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) 
   if (contact && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)) return fail([{ field: 'contact', message: 'Please enter a valid email address or leave it blank.' }]);
   if (!['on','true','1','yes'].includes(String(req.body.good_faith || '').toLowerCase())) return fail([{ field: 'details', message: 'Please confirm the notice is accurate and made in good faith.' }]);
   const structured = [`Category: ${strField(req.body.category, 80) || 'other'}`, `Page: ${strField(req.body.page, 500) || 'not supplied'}`, `Exact words or listing: ${strField(req.body.exact, 1500) || 'not supplied'}`, `Outcome requested: ${strField(req.body.outcome, 500) || 'not supplied'}`, '', details].join('\n');
-  const inserted = await pool.query(`INSERT INTO legal_notices (details, contact) VALUES ($1,$2) RETURNING id`, [structured, contact]);
+  const pageRaw = strField(req.body.page, 500);
+  const priestM = /\/priest\/(\d+)/.exec(pageRaw); const reviewM = /[?&#](?:review|review_id)=(\d+)/.exec(pageRaw);
+  const inserted = await pool.query(`INSERT INTO legal_notices (details, contact, category, target_url, target_priest_id, target_review_id, severity) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [structured, contact, strField(req.body.category,80)||'other', pageRaw||null, priestM?Number(priestM[1]):null, reviewM?Number(reviewM[1]):null, ['defamation','privacy','removal'].includes(req.body.category)?'high':'normal']);
   await audit('legal_notice_submitted', 'legal_notice', inserted.rows[0].id, '');
   res.send(page('Notice received', `<h1>Notice received</h1><p>Thank you. Your reference is <strong>RMF-${inserted.rows[0].id}</strong>. Save it for follow-up. The notice has been flagged for the moderation queue; a notice alone does not remove content.</p>`));
 });
@@ -5735,7 +5740,7 @@ function operatorLineHtml() {
   return `<p>${who} It is not affiliated with, endorsed by or operated by the Catholic Church or any diocese, parish or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 function statusLineHtml() {
-  return `<p class="small">Last updated: December 19, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
+  return `<p class="small">Last updated: December 20, 2026. Operated by RateMyFather. Contact: <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a></p>`;
 }
 // One serious-concern source (lib/review-copy.js) for form, report,
 // contact, moderation, How, held copy and chat.
@@ -6948,7 +6953,7 @@ app.get('/.well-known/security.txt', (req, res) => { res.setHeader('Cache-Contro
   + 'Canonical: https://ratemyfather.com/.well-known/security.txt\n'
   + 'Preferred-Languages: en\n'); });
 app.get('/robots.txt', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300'); return res.type('text/plain').send(
-  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\nDisallow: /api/\nDisallow: /*?q=\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
+  `User-agent: *\nAllow: /\nDisallow: /owner\nDisallow: /owner/\nDisallow: /api/\nDisallow: /*?q=\nDisallow: /*?filter=\nDisallow: /*?sort=\nDisallow: /*?page=\n\nSitemap: ${SITE_URL}/sitemap.xml\n`); });
 // Search Console verification (audit item 6): the meta-tag method is
 // wired into layout() via the GOOGLE_SITE_VERIFICATION env var, and the
 // HTML-file method is served here when GOOGLE_SITE_VERIFICATION_FILE is
@@ -7161,6 +7166,7 @@ app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="pro
   <p>Reviews are anonymous. No name or email is collected. For abuse prevention only, the site stores a hashed token derived from request data (see Privacy Policy).</p></section>
   <section class="how-section"><h2>Opinions, not verified facts</h2>
   <p>Reviews are user opinions, not verified facts. The site does not verify or endorse them. If you believe a review is unlawful or about you, use the <a href="/legal">Legal notices</a> page or the correction form on the priest's profile.</p></section><section class="how-section"><h2>Find a parish priest</h2><p><a class="btn" href="/browse">Search current US parish priests</a></p></section></div>`, '', { canonical: '/how', description: 'How RateMyFather ratings work: overall is homily and warmth, pace of Mass is speed only, rankings weight small samples, reviews are screened.' })));
+app.get('/dmca', (req,res)=>res.send(infoPage('Copyright and DMCA', `<h2>Copyright notices</h2><p>RateMyFather respects copyright. Directory facts are compiled from public sources; reviews and replies belong to their authors. Scripture quotations, where shown, are from the ESV Bible (The Holy Bible, English Standard Version), copyright Crossway, used with attribution.</p><p>To report infringing material, use the <a href="/legal">Legal notices</a> form with category Copyright, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Include: identification of the copyrighted work; the exact page address and material; your contact details; a statement that you have a good faith belief the use is not authorized; a statement, under penalty of perjury, that the information is accurate and you are the owner or authorized to act; and your physical or electronic signature.</p><p>Complete notices are acknowledged within 2 business days. Material identified in a complete notice is expeditiously removed or disabled while reviewed. Repeat infringers may be barred from submitting.</p><h2>Counter notices</h2><p>If your material was removed and you believe that was a mistake or misidentification, send a counter notice through the same form including: the material and page address; your contact details; a statement under penalty of perjury that removal resulted from mistake or misidentification; consent to the jurisdiction of the federal district court for your address (or, if outside the United States, for New York); acceptance of service of process from the original complainant; and your physical or electronic signature. Counter notices are forwarded to the complainant, and material may be restored after 10 to 14 business days unless the complainant files a court action.</p><p>No designated agent registration is claimed on this page. Notices sent as above reach the operator directly.</p>`, {canonical:'/dmca', statusLine:true, description:'Copyright and DMCA notice and counter notice process for RateMyFather.'})));
 app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose and respect</h2>
   <p>RateMyFather is a Mass and homily guide. Reviews describe one visitor's firsthand experience of the pace of Mass, the homily, and how warmly a priest came across. A rating is not a judgment of a priest's holiness, vocation, character, fitness for ministry, or worth, and nothing on this site should be read that way. Priests are to be spoken of with respect. This is a voluntary service: a priest who asks to be removed is removed, and not re-added unless he asks to return.</p>
   <h2>Reviews are opinions</h2>
@@ -7199,10 +7205,10 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose a
   <h2>Changes to these terms</h2>
   <p>We may update these terms. The date at the top of this page shows the latest change. Continued use of the site after a change means you accept the updated terms.</p>`, { canonical: '/terms', statusLine: true, description: 'Terms of Use for RateMyFather: a respectful Mass and homily guide, reviews are anonymous opinions, rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
-  <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, likability), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
+  <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, warmth), an optional separate 1-5 rating of the church building's beauty (never part of the priest's score), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points, how many questions you answered correctly, and how long the round took. No account, no email.</li>
   <li><strong>Arcade parish leaderboard:</strong> if you pick a home parish in the games, the parish name, city, and state you picked, together with your finished game scores, are sent to and stored on the server, and parish totals are shown on the public per-game leaderboards. The pick itself is kept only in your browser, and if you never pick a home parish, no scores are submitted. No name or account is attached to a score.</li>
-  <li><strong>Abuse-prevention token:</strong> a SHA-256 hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
+  <li><strong>Abuse-prevention token:</strong> a keyed HMAC hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
   <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
@@ -7212,7 +7218,8 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> your saved priests list, arcade best scores, and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded; the saved priest ids are sent only when you open the Saved page, so it can show those profiles, and are not stored on the server.</li>
   <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4 in cookieless mode. No analytics cookie is set unless you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Before you make a choice, Google receives cookieless measurement pings, which include your IP address and browser details, as any web request does.</li></ul>
-  <p>Nothing else is collected. There is no advertising on this site.</p>
+  <p>Service providers that process data to run the site: Render (hosting), Neon (database), Cloudflare (network and security), Google Analytics (visit statistics, as described above), and Ko-fi (only if you choose to tip, on Ko-fi's own site). There is no advertising on this site, and personal information is not sold.</p>
+  <p>When a priest opts out, the profile, reviews, and responses are unpublished and a suppression record is retained while the opt-out stands so he is not re-added. Held and rejected reviews are retained for moderation and dispute records and are not published.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>
   <h2>Who operates this site</h2>
   ${operatorLineHtml()}
@@ -7716,12 +7723,15 @@ app.post('/api/chat', publicCsrf, chatLimiter, async (req, res) => {
   if (isSeriousConcernChat(lower)) {
     return res.json({ text: `I cannot identify or list priests accused of abuse or misconduct, and this site holds no such information and publishes no allegations. ${SERIOUS_CONCERN_TEXT}`, cards: [] });
   }
+  if (/\b(remove|removal|opt out|take (me|my profile) (off|down))\b/.test(lower) && /\b(profile|site|priest|me)\b/.test(lower)) return res.json({text:'A priest may ask to be removed at any time, no reason needed. Use the correction and removal form on the profile, or the Legal notices page at /legal. Removal is honored under the voluntary rule and the profile is not re-added unless he asks to return.',cards:[]});
+  if (/\b(how (do|can) i (review|rate)|leave a review|write a review)\b/.test(lower)) return res.json({text:'Find the priest by name or place, open his profile, and choose Rate this priest. Reviews are anonymous, need no account, and negative written reviews are read by a person before publication.',cards:[]});
+  if (/\b(contact|email you|get in touch)\b/.test(lower)) return res.json({text:'Contact is ratemyfather@gmail.com. For a correction, reply, or removal, the form on the priest profile reaches the moderation queue fastest. Legal notices go to /legal.',cards:[]});
   // Whole words only, category named in the question: the site's
   // own "fast Mass" placeholder works, and "quickly tell me about
   // homilies" is a homily question, not a pace one.
   let filter = null;
   if (/\b(homily|homilies|preaching|sermons?)\b/.test(lower)) filter = 'homily';
-  else if (/\b(lovable|likable|likeable|likability)\b/.test(lower)) filter = 'lovable';
+  else if (/\b(lovable|likable|likeable|likability|warmth|warm|warmest|welcoming)\b/.test(lower)) filter = 'lovable';
   else if (/\b(fast|fastest|faster|quick|quickest|quicker|shortest|pace)\b/.test(lower)) filter = 'quick';
   if (/^\s*(hello|hi|hey|good (morning|afternoon|evening))\b[^a-z0-9]*$/i.test(msg)) {
     return res.json({ text: 'Hello. Ask me about priests in a city or diocese, a priest by name, or a ranking such as "fastest Masses in Erie" or "highest rated priests in Chicago".', cards: [] });
@@ -9131,7 +9141,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       <p class="owner-verdict">${p ? `${verdict} Applying unpublishes the profile; reviews stay on record and the removal can be undone below.` : '<strong>Recommendation: close it.</strong> The priest record no longer exists, so there is nothing to remove.'}</p>
       ${p ? `<form action="/owner/removal-apply/${r.id}" method="post">
       <label>Record him as <select name="life_status">
-        <option value="removed">Removed / no longer in ministry (profile returns 410)</option>
+        <option value="removed">Voluntary opt-out / removed (profile returns 410)</option>
         <option value="deceased">Deceased</option>
         <option value="laicized">Laicized (profile returns 410)</option>
         <option value="retired">Retired (profile stays, labelled)</option>
@@ -9176,10 +9186,13 @@ app.get('/owner', requireOwner, async (req, res) => {
     const d = decisions.get(`legal:${r.id}`);
     const state = d && d.decision === 'hold' ? ' Held for counsel.' : d && d.decision === 'action-taken' ? ' Marked action taken.' : '';
     const dec = (mode, label, cls) => `<form action="/owner/legal-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''}>${label}</button></form>`;
+    const ageD = Math.floor((Date.now()-new Date(r.created_at).getTime())/86400000);
+    const due = ageD>=10 ? ' <strong>Decision due now (10 day promise).</strong>' : ageD>=2 && !r.acknowledged_at ? ' <strong>Acknowledgement due (2 business day promise).</strong>' : '';
+    const target = r.target_priest_id ? `<p class="owner-meta small">Target: <a href="/priest/${r.target_priest_id}">priest ${r.target_priest_id}</a>${r.target_review_id?` review ${r.target_review_id}`:''} ${esc(r.category||'')} ${esc(r.severity||'')}</p>` : '';
     return `<article class="owner-item">
-    <h3>Legal notice</h3>
+    <h3>Legal notice RMF-${r.id}</h3>${target}
     <blockquote class="owner-quote">${esc(r.details)}</blockquote>
-    <p class="owner-meta small">${submittedLine(r)}${state}</p>${contactLine(r)}
+    <p class="owner-meta small">${submittedLine(r)}${state}${due}</p>${contactLine(r)}
     <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
     <div class="owner-actions">${dec('close', 'Close notice', 'owner-apply-btn')} ${dec('hold', 'Hold for counsel')} ${dec('action-taken', 'Mark action taken')} ${parkBtn(`legal:${r.id}`, 'legal notice')}</div>
     </article>`;
@@ -10211,7 +10224,7 @@ async function boot() {
   // Migration 027 columns are read by the verified-current predicate
   // on nearly every page, so that one idempotent migration runs before
   // listen; the rest keep the background pattern below.
-  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); }
+  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '034_legal_incidents.sql'), 'utf8')); }
   catch (e) { console.error('migration 027 failed', e.message); }
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   server.requestTimeout = 30000;
@@ -10238,7 +10251,9 @@ async function boot() {
       catch (e) { counts[key] = `error: ${e.message}`; }
     };
     await del('correction_contacts_cleared', `UPDATE corrections SET contact=NULL WHERE status='resolved' AND resolved_at < NOW() - INTERVAL '12 months' AND contact IS NOT NULL`);
-    await del('legal_notices_deleted', `DELETE FROM legal_notices WHERE status='resolved' AND resolved_at < NOW() - INTERVAL '3 years'`);
+    await del('legal_notices_deleted', `DELETE FROM legal_notices WHERE status='resolved' AND resolved_at < NOW() - INTERVAL '3 years' AND COALESCE(legal_hold,false)=false`);
+    await del('owner_log_purged', `DELETE FROM owner_action_log WHERE created_at < NOW() - INTERVAL '3 years'`);
+    await del('score_limits_purged', `DELETE FROM score_rate_limits WHERE last_submit < NOW() - INTERVAL '12 months'`);
     await del('removal_requests_deleted', `DELETE FROM corrections WHERE type='removal' AND status='resolved' AND resolved_at < NOW() - INTERVAL '3 years'`);
     await del('search_misses_deleted', `DELETE FROM search_misses WHERE created_at < NOW() - INTERVAL '90 days'`);
     await del('trivia_scores_deleted', `DELETE FROM trivia_daily_scores WHERE created_at < NOW() - INTERVAL '12 months'`);

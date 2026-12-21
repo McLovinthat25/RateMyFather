@@ -10,7 +10,7 @@ services:
     name: ratemyfather
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     envVars:
       - key: DATABASE_URL

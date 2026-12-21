@@ -15,7 +15,7 @@
   function stored() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
   function save(v) {
     try { localStorage.setItem(KEY, v); } catch (e) {}
-    try { document.cookie = KEY + '=' + v + '; path=/; max-age=31536000; SameSite=Lax'; } catch (e) {}
+    try { document.cookie = KEY + '=' + v + '; path=/; max-age=31536000; SameSite=Lax; Secure'; } catch (e) {}
   }
   // Mirror a stored choice into the cookie the server reads, so an
   // "Essential only" choice stops the analytics tag server-side too.

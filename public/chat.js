@@ -75,7 +75,9 @@
     input.value = '';
     ask(message);
   });
-  async function ask(message) {
+  let asking=0;
+  async function ask(message){if(asking)return;asking=1;log.setAttribute('aria-busy','true');try{await askInner(message)}finally{asking=0;log.removeAttribute('aria-busy')}}
+  async function askInner(message) {
     if (typeof gtag === 'function') gtag('event', 'chat_question', { event_category: 'engagement' });
     if (starters) starters.hidden = true;
     log.insertAdjacentHTML('beforeend', `<div class="msg"><strong>You:</strong> ${escapeHtml(message)}</div>`);

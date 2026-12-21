@@ -52,7 +52,7 @@ ok(rules.safeHttpUrl('javascript:alert(1)') === null && rules.safeHttpUrl('https
   // Static guards.
   const has = (s, m) => ok(server.includes(s), m);
   has("hasOwnProperty.call(FILTERS, rawFilter)", 'browse filter allowlist');
-  has('screenReview(body, massContext)', 'review POST screens whole record');
+  has('screenReview(body, massContext, {homily, likability})', 'review POST screens whole record');
   has('function canReview(p)', 'one ratability predicate');
   ok((server.match(/canReview\(/g) || []).length >= 8, 'canReview shared across surfaces');
   has("'human_review', 'not_found']", 'staging select represents stored state');

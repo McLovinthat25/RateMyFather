@@ -1,0 +1,11 @@
+const fs=require('fs');const assert=require('assert');
+const s=fs.readFileSync('server.js','utf8'),sc=fs.readFileSync('lib/screening.js','utf8'),pf=fs.readFileSync('lib/polite-fetch.js','utf8');
+const {screenReview}=require('../lib/screening');
+assert.strictEqual(screenReview('Cold and rushed homily.','',{homily:1,likability:2}).outcome,'hold');
+assert.strictEqual(screenReview('Warm and clear.','',{homily:5,likability:5}).outcome,'approve');
+assert(sc.includes('createHmac'));assert(s.includes("app.get('/dmca'"));assert(s.includes('penalty of perjury'));
+assert(s.includes('target_priest_id'));assert(s.includes('legal_hold'));assert(s.includes('owner_log_purged'));
+assert(s.includes("!req.path.startsWith('/og/')"));assert(pf.includes('private-host'));
+assert(s.includes('warmest|welcoming'));assert(s.includes('negative written reviews are read'));
+assert(fs.existsSync('migrations/034_legal_incidents.sql'));
+console.log('test-legal-hardening-dec20 ok');
