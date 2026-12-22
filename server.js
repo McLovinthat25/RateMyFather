@@ -9578,7 +9578,10 @@ async function boot() {
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   setTimeout(() => {
     Promise.allSettled([primaryPriestCount(), qualifiedPriestCount(), globalMeans(), recentWrittenReviews(), contentGateSets(), refreshSitemaps()])
-      .then(() => Promise.allSettled(['/browse', '/browse?q=Erie', '/browse?q=St.+Patrick', '/'].map((path) => fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text()))))
+      // K-4: warm the searches visitors actually type, so the
+      // first search after a deploy is a cache hit, not a render.
+      // Boot only: a repeating warmer would keep Neon awake.
+      .then(() => Promise.allSettled(['/', '/browse', '/browse?q=Erie', '/browse?q=St.+Patrick', '/browse?q=St.+Mary', '/browse?q=Smith', '/browse?q=Johnson', '/browse?q=Chicago', '/browse?q=New+York', '/browse?q=Boston', '/browse?q=Philadelphia', '/browse?q=Los+Angeles'].map((path) => fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text()))))
       .then(() => console.log('cache warm complete'))
       .catch(() => {});
   }, 1500);
