@@ -60,10 +60,12 @@ has(server, 'function stateGridHtml()', 'G-7 state grid');
 has(home, '${stateGridHtml()}', 'G-7 grid on homepage');
 has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 four across on phone');
 
-// G-8: steps then From the pews, newest by date only.
+// G-8 order; selection overridden Dec 22: good reviews only,
+// most recent among good.
 has(server, '>1</span>Find your priest.</li>', 'G-8 step 1');
 has(server, 'From the pews', 'G-8 from the pews');
-has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'G-8 newest written reviews by date');
+has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among good');
+has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
    home.indexOf('verseCardHtml()') < home.indexOf('Daily trivia') &&

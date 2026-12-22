@@ -569,7 +569,7 @@
       row.appendChild(change); row.appendChild(clear);
       panel.appendChild(row);
     } else {
-      panel.appendChild(el('p', 'blurb', 'Optional: pick your home parish and your finished games count toward it on the country leaderboard. It is stored only in this browser, you can change or clear it any time, and the only things ever sent are the parish name, city, state and your score. Nothing is set until you pick one.'));
+      panel.appendChild(el('p', 'blurb', 'Optional. Pick your home parish and finished games count toward it on the leaderboard. Stored only in this browser; change or clear it any time.'));
       showParishSearch(panel, false);
     }
     return panel;

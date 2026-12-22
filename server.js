@@ -1790,10 +1790,10 @@ function layout(title, body, extraHead = '', opts = {}) {
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
     <div class="nav-actions"><a class="nav-icon-btn" href="/browse" aria-label="Search priests"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></a><button type="button" class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav">Menu</button></div>
-    <nav id="site-nav" aria-label="Main"><a href="/browse">Search</a><a href="/how">How it works</a><a href="/games">Games</a><a href="/for-priests">For priests</a></nav>
+    <nav id="site-nav" aria-label="Main"><a href="/browse">Search</a><a href="/about">About</a><a href="/how">How it works</a><a href="/games">Games</a><a href="/for-priests">For priests</a><a class="nav-tip" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip</a></nav>
   </div></header>
   <main id="main" class="wrap" tabindex="-1">${body}</main>
-  <footer class="wrap site-footer"><p>RateMyFather is independent and is not affiliated with the Catholic Church or any diocese, parish or order. Reviews are visitors&rsquo; opinions.</p><nav class="footer-nav" aria-label="Site"><a href="/about">About</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/moderation">Content policy</a> <a href="/legal">Legal notices</a> <a href="/contact">Contact</a> <a href="/for-priests">For priests</a> <a href="/games">Games</a></nav></footer>
+  <footer class="wrap site-footer"><p>RateMyFather is independent and is not affiliated with the Catholic Church or any diocese, parish or order. Reviews are visitors&rsquo; opinions.</p><nav class="footer-nav" aria-label="Site"><a class="footer-strong" href="/about">About</a> <a class="footer-strong" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/moderation">Content policy</a> <a href="/legal">Legal notices</a> <a href="/contact">Contact</a> <a href="/for-priests">For priests</a> <a href="/games">Games</a></nav></footer>
   <div id="consent-banner" class="consent-banner" hidden role="dialog" aria-labelledby="consent-title">
   <p><strong id="consent-title">Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
@@ -2620,8 +2620,10 @@ function verseCardHtml() {
   const verse = dailyVerse();
   return `<section class="home-section verse-of-day"><h2>Verse of the day</h2><blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote><p class="verse-ref">${esc(verse.ref)} (ESV)</p><p class="verse-credit small">Scripture quotations are from the ESV&reg; Bible, &copy; 2001 by Crossway. Used by permission.</p></section>`;
 }
-// From the pews (G-8): the three most recent approved written
-// reviews, chosen by date only, never by rating. Cached five
+// From the pews: good reviews only (owner override Dec 22, 2026,
+// superseding G-8 date-only): homily and warmth at least 4 and the
+// three scores averaging at least 4, most recent among those.
+// Cached five
 // minutes; a database failure omits the block rather than failing
 // the homepage. Removed or ratings-off priests never appear.
 let recentReviewsCache = { at: 0, rows: [] };
@@ -2632,6 +2634,8 @@ async function recentWrittenReviews() {
       `SELECT r.body, r.created_at, p.id AS priest_id, p.name, p.city, p.state
        FROM reviews r JOIN priests p ON p.id = r.priest_id
        WHERE r.status = 'approved' AND r.body IS NOT NULL AND btrim(r.body) <> ''
+         AND r.homily >= 4 AND r.likability >= 4
+         AND (r.pace + r.homily + r.likability) >= 12
          AND p.status = 'approved' AND COALESCE(p.ratings_off, false) = false
          AND COALESCE(p.life_status, '') NOT IN (${GONE_LIFE_SQL})
        ORDER BY r.created_at DESC, r.id DESC LIMIT 3`);
@@ -2660,6 +2664,7 @@ app.get('/', async (req, res) => {
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
   <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only. Games are for people aged 13 or older.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  <section class="home-section home-support"><h2>Built from the pews</h2><p>RateMyFather is free, ad free, and built for the congregation. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, a small tip keeps it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p></section>
   <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 
@@ -3661,7 +3666,7 @@ app.get('/games', async (req, res) => {
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
   ${verseCardHtml()}
-  <section class="home-section games-daily" id="trivia"><h2>Daily trivia</h2><p>Three questions. Games are for people aged 13 or older.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions. Games are for people aged 13 or older.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
   <section class="home-section">
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
@@ -5368,7 +5373,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     <h2>Bring your pew</h2>
     <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share ${shareIsParish ? 'this parish page' : 'his page'} with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
     <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience of ${fatherName} on RateMyFather.`, title: displayName(prow) })}${parishPriestCount >= 2 ? ` <a class="btn--review" href="${parishHref}#listed-priests">Rate another priest here</a>` : ''}</p>
-    <p class="small">RateMyFather is free and ad free. If it helped you, an optional <a href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">tip on Ko-fi</a> helps cover hosting. It never affects ratings or placement.</p>
+    <p>RateMyFather is free and ad free. If it helped you, an optional tip helps cover hosting. It never affects ratings or placement.</p><p><a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p>
   </section>`;
   if (status === 'approved') {
     res.send(page('Review published', `${reviewConfirmationHtml(status, { pace, homily, likability })}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));

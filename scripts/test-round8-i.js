@@ -79,5 +79,16 @@ has(script, 'data_repair_backup', 'repair script backups');
 has(script, 'async function undo', 'repair script undo');
 has(script, 'i5Held', 'I-5 address conflicts held, no blind merges');
 
+// Dec 22 polish: About/Tip prominent, pews good only, alignment.
+has(server, '<a href="/about">About</a><a href="/how">', 'About in header nav');
+has(server, 'class="nav-tip" href="https://ko-fi.com/ratemyfather"', 'Tip in header nav');
+has(server, 'footer-strong" href="/about">About</a>', 'About prominent in footer');
+has(server, 'footer-strong" href="https://ko-fi.com/ratemyfather"', 'Tip prominent in footer');
+has(server, 'home-support', 'homepage About/Tip block');
+has(server, '(r.pace + r.homily + r.likability) >= 12', 'pews average at least 4');
+const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');
+has(css, '.verse-of-day,.home-support{text-align:center;width:min(760px,100%)', 'verse centered column');
+has(css, '.home-section{width:100%', 'homepage blocks one column');
+
 if (failures) { console.error(failures + ' Round 8 Part I failures'); process.exit(1); }
 console.log('test-round8-i: all assertions passed');
