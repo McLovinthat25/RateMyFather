@@ -29,6 +29,8 @@ const { findSuppressedMatch, suppressionAssessment } = require('./lib/suppressio
 const { ownerResultUrl, ownerResultText } = require('./lib/owner-feedback');
 const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationType, roleTitleAssignment, isFreshDate, verifiedCurrentSql, verifiedCurrentSqlFor, currentUsParishSqlFor, isParishCoverageRow, populationCells, US_PARISH_DENOMINATOR } = require('./lib/verification-facts');
 const { lookupLocationRedirect } = require('./lib/location-redirects');
+const { cleanSourceTitle, normalizeParishName } = require('./lib/data-quality');
+const sourceFreshness = require('./lib/source-freshness');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -970,8 +972,12 @@ function isVerifiedCurrent(p) {
 // the exact day was not recorded ("Nov-Dec 2026", "2026"), else the
 // exact date. Never a fabricated day.
 function currentEvidenceLabel(p) {
-  if (!p || !p.vf_current_as_of) return '';
-  return p.vf_current_label || fmtVerifiedDate(p.vf_current_as_of);
+  // Round 8 I-3: one exact date. A stored window label ("Nov-Dec
+  // 2026") is never printed; where the exact day was not recorded
+  // the repair batch re-checks and stamps it, and until then no
+  // date is claimed rather than a range.
+  if (!p || !p.vf_current_as_of || p.vf_current_label) return '';
+  return fmtVerifiedDate(p.vf_current_as_of);
 }
 function currentEvidenceText(p) {
   const d = currentEvidenceLabel(p);
@@ -1304,11 +1310,21 @@ function assignmentCheckedDate(fact) {
 // only for dated evidence, labelled dated; a current listing's
 // legacy source_date has no reliable meaning and is not shown.
 function factSourceLine(fact) {
-  const safe = safeHttpUrl(fact && fact.source_url);
-  const label = publicSourceLabel(fact) || (safe ? new URL(safe).hostname : (EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Directory-review source'));
-  const date = (fact.evidence_basis === 'dated' && fact.source_date) ? fmtVerifiedDate(fact.source_date) : '';
+  // Round 8 I-4: one display form for every profile: the clean
+  // source title as a link, then "published [exact date]" when the
+  // source carries one, then "checked [exact date]". Working notes
+  // (bare addresses, brackets, crawled/fetched/accessed, quoted
+  // rows, page ranges) stay in the private source_name field. I-2:
+  // the 2017 directory is listing history, never this source.
+  if (!fact) return '';
+  const safe = safeHttpUrl(fact.source_url);
+  const label = publicSourceLabel(fact) || cleanSourceTitle(fact.source_name)
+    || (safe ? new URL(safe).hostname : (EVIDENCE_CLASS_LABELS[fact.evidence_class] || 'Official listing'));
+  const published = fact.source_date && String(fact.source_date).slice(0, 4) >= '2024'
+    ? fmtVerifiedDate(fact.source_date) : '';
+  const checked = assignmentCheckedDate(fact);
   const name = safe ? `<a href="${esc(safe)}" rel="noopener">${esc(label)}</a>` : esc(label);
-  return `${name}${date ? `, dated ${esc(date)}` : ''}`;
+  return `${name}${published ? `, published ${esc(published)}` : ''}${checked ? `, checked ${esc(checked)}` : ''}`;
 }
 // Verification details are templated, never stored prose: some claims
 // embed the raw source name, so no claim text reaches a public page.
@@ -1364,10 +1380,7 @@ function verificationHtml(p, facts) {
   // reprinted at all.
   let sourcesRow = '';
   if (assignFact) {
-    const missing = [];
-    if (vc && !checked) missing.push('the exact checked day was not recorded');
-    if (!safeHttpUrl(assignFact.source_url)) missing.push('the source address needs rechecking');
-    sourcesRow = `<div><dt>Assignment source</dt><dd>${factSourceLine(assignFact)}${missing.length ? `<span class="small"> (${missing.join('; ')})</span>` : ''}</dd></div>`;
+    sourcesRow = `<div><dt>Assignment source</dt><dd>${factSourceLine(assignFact)}</dd></div>`;
   }
   const history = [];
   if (ordered.some((f) => f.fact_type === 'assignment_historical' || f.evidence_class === 'directory_2017')) history.push('2017 Official Catholic Directory listing');
@@ -5033,14 +5046,18 @@ app.get('/priest/:id', async (req, res) => {
   // assignment(), worded exactly as before ("Listed at ..." is a historical
   // listing from the directory, not a claim about today).
   const verif = (p.user_added && p.verification_status !== 'verified') ? { badge: '', fact: '' } : verificationHtml(p, verifFacts);
-  const srcFact=(verifFacts||[]).find(f=>f.source_url)||(verifFacts||[])[0];
-  const checkedRaw=srcFact&&(srcFact.current_as_of||srcFact.verified_at||srcFact.source_date);
-  const checkedTxt=checkedRaw?siteDate(checkedRaw):'';
+  // Round 8 I-1/I-2/I-4: the source shown is the assignment_current
+  // fact that verified this assignment, in the one clean form. An
+  // older identity fact or the 2017 listing is never printed as the
+  // source, and working notes never reach the page.
+  const srcFact=(verifFacts||[]).find(f=>f.fact_type==='assignment_current');
+  const checkedTxt=srcFact?assignmentCheckedDate(srcFact):'';
+  const publishedTxt=srcFact&&srcFact.source_date?fmtVerifiedDate(srcFact.source_date):'';
   const factRows=[
     `<div><dt>Assignment</dt><dd>${assignment(p)}</dd></div>`,
-    `<div><dt>Source</dt><dd>${srcFact&&srcFact.source_url?`<a href="${esc(srcFact.source_url)}" rel="noopener noreferrer">${esc(srcFact.source_name||'Official listing')}</a>`:p.user_added?'Community-added, approved through moderation':'2017 Official Catholic Directory'}</dd></div>`,
-    `<div><dt>Date checked</dt><dd>${checkedTxt?esc(checkedTxt):'Not recorded'}</dd></div>`
-  ];
+    `<div><dt>Source</dt><dd>${srcFact?factSourceLine(srcFact):p.user_added?'Community-added, approved through moderation':'2017 Official Catholic Directory listing, not yet checked against a current source'}</dd></div>`,
+    checkedTxt?`<div><dt>Date checked</dt><dd>${esc(checkedTxt)}</dd></div>`:(publishedTxt?`<div><dt>Source published</dt><dd>${esc(publishedTxt)}</dd></div>`:'')
+  ].filter(Boolean);
   // Rating distribution: how the published reviews' overall scores spread
   // across the five stars. Shown only once there are enough reviews for a
   // spread to mean anything; the per-review overall is the same
@@ -6045,7 +6062,8 @@ async function parishPageInfo(parish, city, state) {
             COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS vc,
             COUNT(DISTINCT r.priest_id)::int AS rated
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3`,
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ((p.parish=$1 AND p.city=$2 AND p.state=$3)
+       OR EXISTS (SELECT 1 FROM priest_assignments pa WHERE pa.priest_id=p.id AND pa.parish=$1 AND pa.city=$2 AND pa.state=$3))`,
     [parish, city, state])).rows[0];
   const n = r ? r.n : 0, vc = r ? r.vc : 0, rated = r ? r.rated : 0;
   if (n >= 1) {
@@ -6251,6 +6269,20 @@ async function landingPaths() {
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish IS NOT NULL AND p.parish <> '' AND p.city IS NOT NULL AND p.city <> '' AND p.state IS NOT NULL AND p.state <> ''
      GROUP BY p.parish, p.city, p.state
      HAVING COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P}) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
+  // I-6: secondary assignments earn their parish page too.
+  try {
+    const sec = (await pool.query(
+      `SELECT pa.parish, pa.city, pa.state, COUNT(DISTINCT p.id)::int AS n,
+              COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS vc,
+              COUNT(DISTINCT r.priest_id)::int AS rated,
+              ARRAY['parish'] AS location_types, MAX(${PROFILE_LASTMOD_SQL}) AS lastmod
+       FROM priest_assignments pa JOIN priests p ON p.id = pa.priest_id
+       LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+       WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND pa.city IS NOT NULL AND pa.state IS NOT NULL
+       GROUP BY pa.parish, pa.city, pa.state
+       HAVING COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P}) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
+    parishGroups.push(...sec);
+  } catch (e) { console.error('secondary parish groups failed', e.message); }
   const seenLoc = new Set();
   const parishes = [];
   for (const g of parishGroups) {
@@ -6663,7 +6695,10 @@ async function locationPage(req, res) {
   let groupType = null;
   if (city) {
     const groups = (await pool.query(
-      `SELECT parish, COUNT(*)::int AS n, (array_agg(DISTINCT assignment_location_type) FILTER (WHERE assignment_location_type IS NOT NULL)) AS location_types FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> '' GROUP BY parish`, [state, city])).rows;
+      `SELECT parish, COUNT(*)::int AS n, (array_agg(DISTINCT assignment_location_type) FILTER (WHERE assignment_location_type IS NOT NULL)) AS location_types FROM (
+         SELECT parish, assignment_location_type FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state=$1 AND city=$2 AND parish IS NOT NULL AND parish <> ''
+         UNION ALL SELECT pa.parish, 'parish' FROM priest_assignments pa JOIN priests p ON p.id=pa.priest_id WHERE p.status='approved' AND pa.state=$1 AND pa.city=$2
+       ) g GROUP BY parish`, [state, city])).rows;
     const slugMatches = (name) => slugifyPlace(cleanLocationName(name)) === parishSlug
       || oldSlugifyPlace(name) === parishSlug || oldSlugifyPlace(cleanLocationName(name)) === parishSlug
       || slugifyPlace(name) === parishSlug;
@@ -6710,7 +6745,8 @@ async function locationPage(req, res) {
   const priests = (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
-     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND p.parish=$1 AND p.city=$2 AND p.state=$3
+     WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ((p.parish=$1 AND p.city=$2 AND p.state=$3)
+       OR EXISTS (SELECT 1 FROM priest_assignments pa WHERE pa.priest_id=p.id AND pa.parish=$1 AND pa.city=$2 AND pa.state=$3))
      GROUP BY p.id ORDER BY p.name`, [parish, city, state])).rows;
   priests.sort((a, b) => (isCurrentUsParish(b) ? 1 : 0) - (isCurrentUsParish(a) ? 1 : 0) || b.n - a.n || String(a.name).localeCompare(String(b.name)));
   const rowHtml = (q) => {
@@ -7992,6 +8028,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   }[status] || 'The checker has not looked at this one yet. You can check it now, or decide it yourself below.');
   const avPaused = await autoVerify.isPaused(dbQuery);
   const rvStatus = await reverify.getStatus(dbQuery);
+  const freshStatus = await sourceFreshness.freshnessStatus(dbQuery).catch(() => null);
   const avModeNow = effectiveAutoVerifyMode();
   const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
   const parkBtn = (key, label) => `<form action="/owner/park" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(label)}"><button type="submit" aria-label="Park ${esc(label)}">Park it</button></form>`;
@@ -8695,6 +8732,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <ul>${avRows}</ul>
     <h3>Re-verification cadence</h3>
     <p class="small">Mode: <strong>${esc(rvStatus.mode)}</strong>. ${esc(rvOutcomeLine)}</p>
+    ${freshStatus ? `<p class="small">Source freshness (I-8): ${freshStatus.sources} cited sources registered, ${freshStatus.fetched_90d} fetched in the last 90 days, ${freshStatus.due_now} due now, ${freshStatus.needs_recheck} flagged for re-check, ${freshStatus.failing} failing repeatedly. Every source falls due every 90 days and again each August.</p>` : ''}
     <form action="/owner/reverify/run" method="post" class="inline-form"><button type="submit">Run re-verification now (${esc(rvStatus.mode)} mode)</button></form>
     <form action="/owner/reverify/toggle" method="post" class="inline-form"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
     <form action="/owner/reverify/mode" method="post" class="inline-form"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
@@ -9400,7 +9438,7 @@ async function boot() {
   // Migration 027 columns are read by the verified-current predicate
   // on nearly every page, so that one idempotent migration runs before
   // listen; the rest keep the background pattern below.
-  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '034_legal_incidents.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '035_round7.sql'), 'utf8')); }
+  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '034_legal_incidents.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '035_round7.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '037_round8_part_i.sql'), 'utf8')); }
   catch (e) { console.error('migration 027 failed', e.message); }
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   setTimeout(() => {
@@ -9488,5 +9526,20 @@ async function boot() {
     .catch((e) => console.error('reverify seasonal pass failed', e.message));
   setTimeout(runRv, 3 * 60 * 1000);
   setInterval(runRv, 6 * 60 * 60 * 1000);
+  // Round 8 I-8 source freshness: register every cited official
+  // source, then fetch due sources read-only in bounded polite
+  // batches. Each source falls due every 90 days and again each
+  // August; failures back off and flag needs_recheck, and the
+  // 12-month badge gate drops stale evidence by itself. The tick
+  // is cheap when nothing is due.
+  const runFresh = async () => {
+    try {
+      await sourceFreshness.ensureSources((t, q) => pool.query(t, q));
+      const r = await sourceFreshness.processDueSources((t, q) => pool.query(t, q));
+      if (r.processed) console.log('source freshness pass', r.today, 'processed', r.processed, 'due', r.due);
+    } catch (e) { console.error('source freshness failed', e.message); }
+  };
+  setTimeout(runFresh, 4 * 60 * 1000);
+  setInterval(runFresh, 6 * 60 * 60 * 1000);
 }
 boot().catch((e) => { console.error(e); process.exit(1); });

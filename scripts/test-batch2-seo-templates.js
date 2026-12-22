@@ -178,6 +178,7 @@ async function main() {
   ].join('\n'), {
     esc: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     isVerifiedCurrent: (p) => !!p._vc,
+    cleanSourceTitle: require('../lib/data-quality').cleanSourceTitle,
   });
   const V = verCtx.out.verificationHtml;
   const fact = (over) => ({

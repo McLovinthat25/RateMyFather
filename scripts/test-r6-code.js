@@ -159,6 +159,7 @@ function evalIn(code, context) {
     esc: (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'),
     isVerifiedCurrent: (p) => !!p._vc,
     staleAssignmentBadge: () => '<span class="badge">stale</span>',
+    cleanSourceTitle: require('../lib/data-quality').cleanSourceTitle,
     assignmentLocationType: () => 'parish',
   });
   const V = verCtx.out.verificationHtml;
@@ -169,9 +170,9 @@ function evalIn(code, context) {
     { id: 2, fact_type: 'assignment_historical', status: 'current', evidence_class: 'directory_2017', source_name: '2017 Official Catholic Directory' },
   ]);
   ok(!malformed.test(a.badge + a.fact), '40880 no malformed public text: ' + a.badge + a.fact);
-  ok(a.fact.includes('<a href="https://stpatrickstelluride.com/" rel="noopener">stpatrickstelluride.com</a>'), '40880 hostname link');
-  ok(a.badge.includes('Verified, December 2026') && a.badgeLong.includes('Nov-Dec 2026') && !(a.badge + a.badgeLong).includes('December 3'), 'H-6 short badge closing month, window kept in About, backfill day never promoted');
-  ok(a.fact.includes('exact checked day was not recorded') && a.fact.includes('<dt>Listing history</dt>'), 'incomplete named, 2017 is history');
+  ok(a.fact.includes('<a href="https://stpatrickstelluride.com/" rel="noopener">St. Patrick Catholic Church, Telluride</a>'), 'Part I I-4: clean source title is the link');
+  ok(a.badge.includes('Verified, December 2026') && !a.badgeLong.includes('Nov-Dec 2026') && !(a.badge + a.badgeLong).includes('December 3'), 'Part I I-3: no month range anywhere, backfill day never promoted');
+  ok(!a.fact.includes('exact checked day was not recorded') && a.fact.includes('<dt>Listing history</dt>'), 'Part I I-4: no working note on profile, 2017 is history');
   ok(!a.fact.includes('<dt>Source</dt>'), '2017 never the Source row');
   // 44584 shape: headline, dated July, staging accessed December, owner history.
   const b = V({ verification_status: 'verified', _vc: true, vf_current_as_of: '2026-07-01', vf_evidence_basis: 'dated' }, [
@@ -179,7 +180,7 @@ function evalIn(code, context) {
     { id: 2, fact_type: 'affiliation', status: 'current', evidence_class: 'owner_approved', source_name: 'Owner approval' },
   ]);
   ok(!/Embarking|Owner approval/.test(b.badge + b.fact), 'headline and owner approval never public source');
-  ok(b.badge.includes('Verified, July 2026') && b.badgeLong.includes('checked December 15, 2026') && b.fact.includes('onevoicebhm.org</a>, dated July 1, 2026'), 'H-6 short badge, exact checked plus dated source in About');
+  ok(b.badge.includes('Verified, July 2026') && b.badgeLong.includes('checked December 15, 2026') && b.fact.includes('onevoicebhm.org</a>, published July 1, 2026'), 'Part I I-4: published date in the one source form');
   // Clean label, missing URL, year only, trailing colon, multi-source.
   ok(verCtx.out.publicSourceLabel({ source_name: 'Diocese of Erie clergy directory' }) === 'Diocese of Erie clergy directory', 'clean label kept');
   for (const raw of ['Diocese of Erie directory; parish bulletin', 'Diocese directory (2026)', 'Diocese directory "clergy"',
@@ -190,7 +191,7 @@ function evalIn(code, context) {
   const c = V({ verification_status: 'verified', _vc: true, vf_current_as_of: '2026-01-01', vf_evidence_basis: 'dated_2026', vf_current_label: '2026' }, [
     { id: 1, fact_type: 'assignment_current', status: 'current', evidence_basis: 'dated_2026', current_as_of_label: '2026', source_date: '2000-06-03', evidence_class: 'sweep_other', source_url: null, source_name: 'Diocese of Erie clergy directory' },
   ]);
-  ok(c.badgeLong.includes('dated evidence 2026') && !c.fact.includes('2000') && c.fact.includes('source address needs rechecking'), 'year only honest in About, legacy date suppressed');
+  ok(!c.fact.includes('2000') && !c.fact.includes('source address needs rechecking') && !c.badgeLong.includes('dated evidence 2026'), 'Part I I-3/I-4: year label and working note never printed, legacy date suppressed');
   const d = V({ verification_status: 'verified', _vc: true, vf_current_as_of: '2026-11-02', vf_evidence_basis: 'current_listing' }, [
     { id: 1, fact_type: 'assignment_current', status: 'current', evidence_basis: 'current_listing', current_as_of: '2026-11-02', evidence_class: 'diocesan_directory', source_url: 'https://example.org/clergy:', source_name: 'Diocese of Erie clergy directory' },
   ]);
