@@ -172,6 +172,7 @@ async function main() {
     grab(serverSrc, 'function plainFactClaim'),
     grab(serverSrc, 'function currentEvidenceLabel'),
     grab(serverSrc, 'function currentEvidenceText'),
+    grab(serverSrc, 'function badgeMonthYear'),
     grab(serverSrc, 'function verificationHtml'),
     'this.out = { verificationHtml, plainFactClaim };',
   ].join('\n'), {

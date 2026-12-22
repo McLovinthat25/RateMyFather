@@ -139,7 +139,7 @@ async function main() {
   check('review preserved selections checked', review.includes('name="pace" value="4" required checked') && !review.includes('name="church_beauty"'));
   check('review preserved select + attest', review.includes('<option value="1 to 3 years" selected>') && review.includes('name="attest" required checked'));
   check('star radio names include meanings', review.includes('aria-label="4 star, 45 to 60 min. Brisk, about 45 to 60 minutes') && review.includes('aria-label="5 star, Shapes my week.') && review.includes('aria-label="2 star,') && !review.includes('What each number means'));
-  check('pace wording speed only', review.includes('Pace of Mass, speed only') || review.includes('(speed only, not a quality grade)'));
+  check('pace wording speed only', review.includes('Pace of Mass') && review.includes('Speed only, not a quality grade'));
   check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">4 of 5 · 45 to 60 min: Brisk, about 45 to 60 minutes'));
   const add = F.addPriestFormHtml({ name: '', parish: 'St <Mary>' }, [{ field: 'name', message: 'A name is required.' }]);
   check('add-priest error + preserved escaped', add.includes('href="#f-name"') && add.includes('value="St &lt;Mary&gt;"') && add.includes('aria-invalid="true"'));

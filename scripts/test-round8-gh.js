@@ -1,0 +1,143 @@
+'use strict';
+// Round 8 Parts G and H (Dec 22, 2026): homepage look restored,
+// first-visit fixes. Source-level assertions in the house style;
+// behavior is covered by screenshot/axe QA at ship time.
+const fs = require('fs');
+const path = require('path');
+const root = path.join(__dirname, '..');
+const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');
+const reviewJs = fs.readFileSync(path.join(root, 'public', 'review.js'), 'utf8');
+let failures = 0;
+function ok(cond, label) {
+  if (!cond) { failures++; console.error('FAIL:', label); }
+}
+function has(hay, needle, label) { ok(hay.includes(needle), label + ' (missing: ' + needle.slice(0, 90) + ')'); }
+function lacks(hay, needle, label) { ok(!hay.includes(needle), label + ' (found: ' + needle.slice(0, 90) + ')'); }
+
+// H-1: no unfilled legal placeholders, no false DMCA claim.
+has(server, 'Operated by RateMyFather.', 'H-1 operator line');
+has(server, 'No designated agent registration is claimed', 'H-1 honest copyright wording');
+for (const bad of ['[legal name]', '[site mailbox]', '[Mail provider]', '[Lawyer to confirm', 'Registered with the U.S. Copyright Office']) {
+  lacks(server, bad, 'H-1 placeholder gone: ' + bad);
+}
+
+// G-4: header order Search, How it works, Games, For priests.
+const navAt = server.indexOf('<nav id="site-nav"');
+const nav = server.slice(navAt, navAt + 700);
+ok(nav.indexOf('>Search<') < nav.indexOf('>How it works<') &&
+   nav.indexOf('>How it works<') < nav.indexOf('>Games<') &&
+   nav.indexOf('>Games<') < nav.indexOf('>For priests<'), 'G-4 nav order with Games');
+
+// G-1/G-2: hero photo restored, gold second line, rounded search.
+has(css, 'background:#1d1712 url("/mural.jpg")', 'G-1 stained glass photo');
+has(css, '.hero-photo .hero-copy h1 .accent{color:var(--gold-soft)}', 'G-2 gold headline line');
+has(css, 'search input{width:100%;min-height:54px;border-radius:999px', 'G-2 rounded search box');
+has(css, '.hero-search .search button{width:100%', 'G-2 full-width search button');
+has(server, '<span class="accent">Read what parishioners shared.</span>', 'G-2 headline');
+has(server, 'Anonymous</span><span>No account</span><span>Free</span>', 'G-2 assurance line diamonds');
+
+// G-3: striped bar on homepage only.
+has(server, "glassStrip('home-strip')", 'G-3 homepage striped bar');
+has(css, '.glass-strip.home-strip{display:flex!important;', 'G-3 strip visible on home');
+
+// G-5: verse card shared by home and games, ESV credit.
+has(server, 'function verseCardHtml()', 'G-5 verse helper');
+ok((server.match(/verseCardHtml\(\)/g) || []).length >= 3, 'G-5 verse on home and games');
+has(server, 'Scripture quotations are from the ESV', 'G-5 ESV credit');
+
+// G-6: one trivia card, Play starts in place, no arcade on home.
+has(server, 'Daily trivia</h2><p>Three questions.</p>', 'G-6 trivia card');
+has(server, '>All 12 games</a>', 'G-6 all games link');
+const homeAt = server.indexOf("app.get('/',");
+const homeEnd = server.indexOf("app.get('/api/places/states'", homeAt);
+const home = server.slice(homeAt, homeEnd);
+lacks(home, 'arcade.js', 'G-6 no arcade script on homepage');
+has(home, 'trivia.js?v=', 'G-6 trivia script on homepage');
+
+// G-7: state-link grid replaces dropdown on home.
+has(server, 'function stateGridHtml()', 'G-7 state grid');
+has(home, '${stateGridHtml()}', 'G-7 grid on homepage');
+has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 four across on phone');
+
+// G-8: steps then From the pews, newest by date only.
+has(server, '>1</span>Find your priest.</li>', 'G-8 step 1');
+has(server, 'From the pews', 'G-8 from the pews');
+has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'G-8 newest written reviews by date');
+ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
+   home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
+   home.indexOf('verseCardHtml()') < home.indexOf('Daily trivia') &&
+   home.indexOf('Daily trivia') < home.indexOf('stateGridHtml()'), 'G-8 homepage order');
+
+// H-11: exact homepage title.
+has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');
+
+// H-2: suggest + label + search key hint on home and For Priests.
+for (const id of ['home-q', 'for-priests-q']) {
+  const at = server.indexOf('id="' + id + '"');
+  ok(at > 0, 'H-2 input exists: ' + id);
+  const tag = server.slice(server.lastIndexOf('<input', at), at + 260);
+  has(tag, 'type="search"', 'H-2 search type ' + id);
+  has(tag, 'enterkeyhint="search"', 'H-2 key hint ' + id);
+  has(tag, 'data-suggest', 'H-2 suggest ' + id);
+  has(server, '<label class="sr-only" for="' + id + '">', 'H-2 label ' + id);
+}
+
+// H-3: short card count, empty browse prompt, default order.
+has(server, "`${st.n} review${st.n===1?'':'s'}`", 'H-3 short card count');
+has(server, '<p class="browse-prompt">Enter your city or ZIP</p>', 'H-3 empty browse prompt');
+has(server, 'Score, then reviews, then A to Z', 'H-3 sort label');
+has(server, 'scoreFirstSql', 'H-3 score-first default order');
+
+// H-4: parish in many places, grouped, bracket repair.
+has(server, 'is in many places. Add a city or ZIP.', 'H-4 many places prompt');
+has(server, 'function displayParishCity(p)', 'H-4 swapped-field repair');
+has(server, 'function cleanParishName(parish, city)', 'H-4 bracket repair');
+has(server, 'other or historical listing${secondaryShown.length === 1', 'H-4 count line matches cards');
+
+// H-5/H-6/H-7: profile.
+has(server, '>Report a problem with this listing</a>', 'H-5 plain report link');
+lacks(server, 'Correction, right of reply, or removal request</a>', 'H-5 no correction button');
+has(server, 'function badgeMonthYear(p, checked, vtext)', 'H-6 short verified badge');
+has(server, 'Verified current assignment,', 'H-6 long wording in About');
+has(server, 'at your parish? <a href="/priest/${p.id}/correct?type=correction">Tell us where he serves now.</a>', 'H-7 unverified prompt');
+has(server, '/correct?type=correction', 'H-7 correction preselected');
+has(server, 'See priests in ${esc(p.city)}', 'H-7 see priests in city');
+has(server, '<p class="score-plain">${UNRATED_LABEL}</p>', 'H-7 plain no-score text');
+
+// H-8: review form.
+has(server, "starGroup('pace', 'Pace of Mass', 'Speed only, not a quality grade'", 'H-8 pace subline');
+has(server, 'data-submit-review', 'H-8 submit always rendered');
+has(server, 'of 3 chosen', 'H-8 counter');
+has(reviewJs, 'submit.disabled = ratedCount !== 3', 'H-8 submit disabled until 3');
+has(reviewJs, 'line.hidden = !a', 'H-8 helper only after star tapped');
+has(css, '[data-anchor][hidden]{display:none}', 'H-8 no empty helper box');
+
+// H-9: state/city one line, cards first, no share button.
+has(server, "priest${stats.current_us_parish === 1 ? '' : 's'} in ${esc(city)}, ${esc(state)}.</p>", 'H-9 city one line');
+has(server, "priest${stats.current_us_parish === 1 ? '' : 's'} in ${esc(name)}.</p>", 'H-9 state one line');
+const cityAt = server.indexOf("app.get('/place/:state/:city'");
+const citySeg = server.slice(cityAt, cityAt + 9000);
+lacks(citySeg, 'Share this page', 'H-9 no share button on city page');
+ok(citySeg.indexOf('priestCard(p, statsFor(p))') < citySeg.indexOf('massTimesSectionHtml'), 'H-9 cards before mass times');
+
+// H-10: dark-mode link contrast.
+has(css, 'a{color:#c9a0f0}', 'H-10 dark link color');
+
+// H-12: indexes, caches, warm.
+const mig = fs.readFileSync(path.join(root, 'migrations', '036_round8_search_indexes.sql'), 'utf8');
+has(mig, 'CREATE EXTENSION IF NOT EXISTS pg_trgm', 'H-12 pg_trgm');
+for (const idx of ['priests_search_name_trgm_idx', 'priests_search_parish_trgm_idx', 'priests_search_city_trgm_idx']) {
+  has(mig, idx, 'H-12 index ' + idx);
+}
+has(server, 'browsePageCache', 'H-12 browse cache');
+has(server, "fetch(`http://127.0.0.1:${PORT}${path}`)", 'H-12 browse warm after deploy');
+
+// H-13: voluntary sentence in correct order everywhere.
+const sentence = 'This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.';
+ok((server.split(sentence).length - 1) >= 5, 'H-13 sentence on For Priests, removal form, Terms, Content policy and more');
+lacks(server, 'where reasonably possible', 'H-13 phrase removed');
+lacks(server, 'He may instead keep his listing', 'H-13 old order removed');
+
+if (failures) { console.error(failures + ' Round 8 G/H failures'); process.exit(1); }
+console.log('test-round8-gh: all assertions passed');

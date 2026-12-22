@@ -33,7 +33,6 @@ function initReviewStars() {
     var inputs = Array.prototype.slice.call(group.querySelectorAll('input[type="radio"]'));
     var labels = inputs.map(function (input) { return input.closest('label'); });
     var line = document.querySelector('[data-anchor="' + key + '"]');
-    var prompt = line ? line.textContent : '';
     function value() {
       var checked = inputs.filter(function (i) { return i.checked; })[0];
       return checked ? checked.value : '';
@@ -49,8 +48,11 @@ function initReviewStars() {
       var v = value();
       paint(v);
       if (line) {
+        // Round 8 H-8: the helper box appears only after a star is
+        // tapped; before that there is no empty box on screen.
         var a = anchors[key] && anchors[key][v];
-        var next = a ? v + ' of 5 · ' + a.label + ': ' + a.text : prompt;
+        line.hidden = !a;
+        var next = a ? v + ' of 5 · ' + a.label + ': ' + a.text : '';
         if (line.textContent !== next) line.textContent = next;
       }
     }
@@ -76,8 +78,17 @@ function initReviewProgress() {
       return !!(c && c.value);
     }).length;
     var status = form.querySelector('[data-rated-status]');
-    if (status) status.textContent = 'Rate all 3 to submit · ' + ratedCount + ' of 3 rated';
+    if (status) status.textContent = ratedCount + ' of 3 chosen';
     form.classList.toggle('ratings-complete', ratedCount === 3);
+    // Round 8 H-8: Submit is visible from the start, disabled in
+    // style and fact until all three ratings are chosen. The
+    // server renders it enabled so the form still works with no
+    // JavaScript; this script applies the disabled state.
+    var submit = form.querySelector('[data-submit-review]');
+    if (submit) {
+      submit.disabled = ratedCount !== 3;
+      submit.classList.toggle('is-disabled', ratedCount !== 3);
+    }
   }
   form.addEventListener('change', refresh);
   refresh();
