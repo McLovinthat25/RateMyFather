@@ -108,7 +108,7 @@ async function main() {
   check('owner buttons carry context', serverSrc.includes('Approve and publish') && serverSrc.includes('Apply requested change as owner approved'));
 
   // ---- unit: review form + feed-in forms ----
-  const ctx = vm.createContext({ console, require, formGuardFields: () => 'GUARD' });
+  const ctx = vm.createContext({ console, require, formGuardFields: () => 'GUARD', displayName:(p)=>p.name, cleanLocationName:(x)=>x });
   vm.runInContext([
     grab(serverSrc, 'function esc'),
     grab(serverSrc, 'const REVIEW_CTA_LABEL'),
@@ -136,9 +136,9 @@ async function main() {
   check('review error summary links to field', review.includes('role="alert"') && review.includes('href="#f-body"'));
   check('review field aria-invalid/describedby', review.includes('id="f-body" name="body" rows="4" maxlength="2000" aria-invalid="true" aria-describedby="err-body"'));
   check('review preserved body escaped', review.includes('Warm &amp; &quot;welcoming&quot; &lt;script&gt;') && !review.includes('<script>'));
-  check('review preserved selections checked', review.includes('name="pace" value="4" required checked') && review.includes('name="church_beauty" value="2" checked'));
-  check('review preserved select + context + attest', review.includes('<option value="1 to 3 years" selected>') && review.includes('value="Sunday &lt;10am&gt;"') && review.includes('name="attest" required checked'));
-  check('star radio names include meanings', review.includes('aria-label="4 star, 45 to 60 min. Brisk, about 45 to 60 minutes') && review.includes('aria-label="5 star, Shapes my week.') && review.includes('aria-label="2 star, Modest.') && review.includes('What each number means'));
+  check('review preserved selections checked', review.includes('name="pace" value="4" required checked') && !review.includes('name="church_beauty"'));
+  check('review preserved select + attest', review.includes('<option value="1 to 3 years" selected>') && review.includes('name="attest" required checked'));
+  check('star radio names include meanings', review.includes('aria-label="4 star, 45 to 60 min. Brisk, about 45 to 60 minutes') && review.includes('aria-label="5 star, Shapes my week.') && review.includes('aria-label="2 star,') && !review.includes('What each number means'));
   check('pace wording speed only', review.includes('Pace of Mass, speed only') || review.includes('(speed only, not a quality grade)'));
   check('anchor line live with chosen meaning', review.includes('data-anchor="pace" aria-live="polite">4 of 5 · 45 to 60 min: Brisk, about 45 to 60 minutes'));
   const add = F.addPriestFormHtml({ name: '', parish: 'St <Mary>' }, [{ field: 'name', message: 'A name is required.' }]);
@@ -150,12 +150,12 @@ async function main() {
   check('legal preserved contact', legal.includes('value="a@b.example"') && legal.includes('href="#f-details"'));
 
   // ---- profile hierarchy (source order) ----
-  const profileAt = serverSrc.indexOf('rating-summary band');
+  const profileAt = serverSrc.indexOf('What visitors shared');
   const actionsAt = serverSrc.indexOf('profile-actions', profileAt);
   const factsAt = serverSrc.indexOf('profile-facts', profileAt);
-  check('profile: summary before actions before facts', profileAt > 0 && actionsAt > profileAt && factsAt > actionsAt);
-  check('profile: rating summary real h2', serverSrc.includes('<h2 id="rating-summary-heading">What visitors shared</h2>'));
-  check('profile: honesty copy inside summary', serverSrc.slice(profileAt, actionsAt).includes('DISCLAIMER') && serverSrc.slice(profileAt, actionsAt).includes('Pace of Mass measures speed only'));
+  check('profile: reviews before facts', profileAt > 0 && factsAt > profileAt);
+  check('profile: rating summary real h2', serverSrc.includes('<h2>What visitors shared</h2>'));
+  check('profile: about listing present', serverSrc.includes('About this listing'));
 
   // ---- HTTP against dead DB ----
   const child = spawn(process.execPath, ['server.js'], {
@@ -171,10 +171,10 @@ async function main() {
     check('local server up', up);
     const how = await req('GET', '/how');
     check('/how 200', how.status === 200);
-    const h1 = how.text.indexOf('<h1'); const cardH2 = how.text.indexOf('<h2>Pace of Mass</h2>');
-    const starsH2 = how.text.indexOf('<h2>What each number means</h2>');
-    check('/how heading order h1 then h2 cards', h1 > 0 && cardH2 > h1 && starsH2 > cardH2 && how.text.includes('how-cat-card card--ruled"><h2>Homily</h2>'));
-    check('chat label + log live region', how.text.includes('<label class="sr-only" for="chat-input">') && how.text.includes('id="chat-log" role="log" aria-live="polite"'));
+    const h1 = how.text.indexOf('<h1'); const cardH2 = how.text.indexOf('<h2>What is rated</h2>');
+
+    check('/how heading order', h1 > 0 && cardH2 > h1 && how.text.includes('When scores appear'));
+    check('chat retired', !how.text.includes('id="chat-widget"'));
     check('nav landmark labels', how.text.includes('id="site-nav" aria-label="Main"') && how.text.includes('class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav"') && !how.text.includes('quicknav') && how.text.includes('class="footer-nav" aria-label="Site"'));
     check('consent dialog semantics', how.text.includes('role="dialog" aria-labelledby="consent-title"') && how.text.includes('id="consent-title"'));
     check('GA absent before consent granted', !how.text.includes('googletagmanager.com/gtag'));
@@ -198,7 +198,7 @@ async function main() {
 
     for (const route of ['/legal', '/add-priest', '/report', '/owner/login']) {
       const r = await req('GET', route);
-      check(`chat hidden on ${route}`, r.status === 200 && !r.text.includes('id="chat-widget"') && !r.text.includes('/chat.js'));
+      check(`chat hidden on ${route}`, (route==='/report'?r.status===404:r.status===200) && !r.text.includes('id="chat-widget"') && !r.text.includes('/chat.js'));
     }
     // Form error re-renders (validation before DB). One shared wait
     // for the Batch 1 minimum-time guard.
@@ -207,7 +207,7 @@ async function main() {
     await sleep(2200);
     const addPost = await req('POST', '/add-priest', { rmf_form_ts: guardToken(pages['/add-priest'].text), name: '', parish: 'St <Mary>', city: 'Erie', state: 'PA', zip: '' });
     check('add-priest POST error re-renders preserved', addPost.status === 400 && addPost.text.includes('href="#f-name"') && addPost.text.includes('value="St &lt;Mary&gt;"') && addPost.text.includes('aria-invalid="true"'));
-    const repPost = await req('POST', '/report', { rmf_form_ts: guardToken(pages['/report'].text), review_id: '3', priest_id: '4', reason: '', details: 'kept <b>text</b>' });
+    const repPost = await req('POST', '/report', { rmf_form_ts: guardToken(pages['/legal'].text), review_id: '3', priest_id: '4', reason: '', details: 'kept <b>text</b>', agree:'on' });
     check('report POST error re-renders preserved', repPost.status === 400 && repPost.text.includes('href="#f-reason"') && repPost.text.includes('kept &lt;b&gt;text&lt;/b&gt;'));
     const legalPost = await req('POST', '/legal', { rmf_form_ts: guardToken(pages['/legal'].text), details: '', contact: 'kept-contact' });
     check('legal POST error re-renders preserved', legalPost.status === 400 && legalPost.text.includes('href="#f-details"') && legalPost.text.includes('value="kept-contact"'));

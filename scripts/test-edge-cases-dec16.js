@@ -90,8 +90,8 @@ ok(screenBody('a'.repeat(500)).outcome === 'approve' && screenBody('a'.repeat(50
 ok(screenBody('Lovely Mass. '.repeat(160)).signalCodes.join() === 'length', 'very long clean is length only');
 ok(screenReview('Lovely.', 'he touches children').blocked, 'mass_context screened too');
 ok(screenReview('', 'Sunday 9am').outcome === 'approve', 'clean context');
-ok(server.includes('flagReason = flagReason ? `${flagReason}+spike` :'), 'spike keeps text reason');
-ok(server.includes("status = 'pending'") && server.includes('SPIKE_THRESHOLD'), 'spike force-holds');
+ok(server.includes('burst_after_second_24h'), 'burst keeps text reason');
+ok(server.includes("status='pending'") && server.includes('duplicate_scores_7d'), 'burst force-holds');
 
 // Copy: identical held page, no trigger leakage, signposting only.
 ok(copy.reviewConfirmationHtml('pending') === copy.HELD_REVIEW_HTML, 'one held page');
@@ -103,7 +103,7 @@ ok(/cannot investigate or forward/.test(copy.SERIOUS_CONCERN_HTML), 'no forwardi
 
 // Counts read approved only; removed priest cannot be reviewed.
 ok((server.match(/reviews WHERE status='approved'|r\.status='approved'/g) || []).length >= 8, 'public counts approved-only');
-ok(server.includes("['removed', 'opted_out', 'laicized'].includes(rows[0].life_status)"), 'removed priest review POST 410');
+ok(server.includes('if (!canReview(rows[0]))'), 'unverified/removed priest review POST closed');
 ok(server.includes("status='approved'`, [pid])"), 'review POST requires approved priest');
 
 // XSS: the one esc() used for review bodies escapes markup.

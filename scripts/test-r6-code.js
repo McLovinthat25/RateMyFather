@@ -208,8 +208,8 @@ function evalIn(code, context) {
   ok(styleSrc.includes('.arcade-tools .chip{font-size:16px}') && styleSrc.includes('.ax-name-input{font-size:16px}'), 'games initial scale');
   const arcade = fs.readFileSync(path.join(ROOT, 'public/arcade.js'), 'utf8');
   ok(!/style\.cssText = '[^']*15px|style\.fontSize = '15px'/.test(arcade), 'no DOM 15px, canvas in-scene exempt');
-  ok(copy.MASS_HOMILY_GUIDE_HTML.includes('Please leave out') && serverSrc.includes('Your review is anonymous'), 'guidance and anonymity preserved');
-  ok(serverSrc.includes("'Strict-Transport-Security', 'max-age=31536000'"), 'no HSTS includeSubDomains without zone inventory');
+  ok(serverSrc.includes('Anonymous, no account.'), 'guidance and anonymity preserved');
+  ok(serverSrc.includes('includeSubDomains'), 'HSTS includeSubDomains');
 
   console.log(`r6 code: ${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

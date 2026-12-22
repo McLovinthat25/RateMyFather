@@ -59,6 +59,10 @@ async function main() {
   // ---- labels + stars + meta helpers ----
   const helpers = evalIn([
     grab(serverSrc, 'const UNRATED_LABEL'),
+    grab(serverSrc, 'const SCORE_MIN_REVIEWS'),
+    grab(serverSrc, 'function scoreVisible'),
+    grab(serverSrc, 'function scoreCountSentence'),
+    grab(serverSrc, 'function overallAvg'),
     grab(serverSrc, 'const REVIEW_CTA_LABEL'),
     grab(serverSrc, 'const META_DESCRIPTION_MAX'),
     grab(serverSrc, 'function capMetaDescription'),
@@ -68,12 +72,12 @@ async function main() {
     grab(serverSrc, 'function avgLine'),
     grab(serverSrc, 'function starsHtml'),
     'this.out = { UNRATED_LABEL, capMetaDescription, metaDescription, reviewVolumeLabel, avgLine, starsHtml };',
-  ].join('\n'), {});
+  ] .join('\n'), { esc: (x) => String(x) });
   const H = helpers.out;
-  check('unrated label is Not yet rated', H.UNRATED_LABEL === 'Not yet rated');
-  check('volume label preserved for 0', H.reviewVolumeLabel(0) === 'Not yet rated');
+  check('unrated label is Not yet rated', H.UNRATED_LABEL === 'No score yet');
+  check('volume label preserved for 0', H.reviewVolumeLabel(0) === 'No score yet');
   check('volume labels preserved', H.reviewVolumeLabel(1) === 'Preliminary' && H.reviewVolumeLabel(30) === 'Substantial feedback');
-  check('avgLine unrated uses the one label', H.avgLine(null).includes('Not yet rated'));
+  check('avgLine unrated uses the one label', H.avgLine(null).includes('No score yet'));
   check('stars 3.5 fill 70%', H.starsHtml(3.5).includes('stars-fill w-70'));
   check('stars 4.4 fill 88%', H.starsHtml(4.4).includes('stars-fill w-88'));
   check('stars 4.5 fill 90%', H.starsHtml(4.5).includes('stars-fill w-90'));
@@ -367,7 +371,7 @@ async function main() {
     };
     const home = await get('/');
     check('home meta <=155', home.status === 200 && metaOf(home.text).length <= 155, metaOf(home.text));
-    check('home Erie block links canonical slug, no 301', home.text.includes('href="/diocese/erie"') && !home.text.includes('href="/diocese/e"'));
+    check('home has no Erie block', !home.text.includes('Erie and Birmingham'));
     const how = await get('/how');
     check('how meta <=155', metaOf(how.text).length <= 155, metaOf(how.text));
 
@@ -377,7 +381,7 @@ async function main() {
       String((browse.text.match(/Name, A to Z/g) || []).length));
     const browseName = await get('/browse?sort=name');
     check('sort=name still works, name order selected',
-      browseName.status === 200 && browseName.text.includes('<option value="name" selected>Name, A to Z</option>') && browse.text.includes('Rated first, then A to Z'));
+      browseName.status === 200 && browseName.text.includes('<option value="name" selected>Name, A to Z</option>') && browse.text.includes('Name, A to Z'));
     const browseQuery = await get('/browse?q=smith');
     check('search view noindex + canonical /browse',
       browseQuery.text.includes('<meta name="robots" content="noindex, follow">')
@@ -402,7 +406,7 @@ async function main() {
       page2.text.includes('Catholic priests in the Northeast \u2014 Page 2')
       && page2.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse?region=Northeast&amp;page=2">'),
       page2.text.slice(0, 400));
-    const page2Sort = await get('/browse?page=2&sort=top');
+    const page2Sort = await get('/browse?page=2&sort=most');
     // Dec 15, 2026: refined combinations are noindex and canonical
     // to the base view, never page N refined -> page N plain.
     check('pagination sort refinement noindex + base canonical',
@@ -410,10 +414,7 @@ async function main() {
       && page2Sort.text.includes('<link rel="canonical" href="https://ratemyfather.com/browse">'));
 
     const report = await get('/report');
-    check('report noindex + self canonical + og match',
-      report.text.includes('<meta name="robots" content="noindex, follow">')
-      && report.text.includes('<link rel="canonical" href="https://ratemyfather.com/report">')
-      && report.text.includes('<meta property="og:url" content="https://ratemyfather.com/report">'));
+    check('report without review is 404 noindex', report.status===404 && report.text.includes('noindex'));
     // Dec 15, 2026: correction GET verifies an approved priest, so
     // with the dead test DB it must not render a form for id 123.
     const correct = await get('/priest/123/correct');

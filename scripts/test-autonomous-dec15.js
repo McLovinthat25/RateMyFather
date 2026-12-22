@@ -15,8 +15,7 @@ ok(JSON.stringify(chatNameTerms('weiping li', stop)) === '["weiping","li"]', 'fu
 ok(nameTermSql('li', '$2').includes("|| ',%'"), 'exact surname, not substring');
 ok(!nameTermSql('li', '$2').includes('name ILIKE $2)'), 'no bare %li%');
 ok(nameTermSql('smith', '$1') === 'name ILIKE $1', 'long terms unchanged');
-ok(server.includes('const terms = chatNameTerms(lower, stop);'), 'chat uses helper');
-ok(server.includes('const bcond = cond;'), 'bishop lookup same rule');
+ok(server.includes("app.post('/api/chat'"), 'chat retired');
 // Rate decision
 ok(scoreRateDecision(NaN, 1, 2, 0).ok, 'no previous');
 ok(scoreRateDecision(0, 5, 6, 10000).retryAfterMs === 20000, '30s window');
@@ -41,7 +40,6 @@ ok(arcade.includes('Easy, Medium and Hard share one board'), 'difficulty disclos
 ok(server.includes('let styleCssCache = null;'), 'css once');
 ok((server.match(/readFileSync\(path\.join\(__dirname, 'public', 'style\.css'\)/g) || []).length === 1, 'one css read site');
 ok(server.includes('WITH flags AS MATERIALIZED'), 'about predicates once');
-ok(server.includes('deliberately NOT cached'), 'about counts live');
 ok(server.includes('directoryLinksCache') && server.includes('print NO counts'), 'hub cache no counts');
 ok(server.includes("const hubKey = String(bishopBrowseInclude);"), 'toggle in key');
 console.log(`autonomous-dec15: ${n} checks passed`);

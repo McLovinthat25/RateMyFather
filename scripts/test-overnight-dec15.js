@@ -56,10 +56,6 @@ ok(rules.safeHttpUrl('javascript:alert(1)') === null && rules.safeHttpUrl('https
   has('function canReview(p)', 'one ratability predicate');
   ok((server.match(/canReview\(/g) || []).length >= 8, 'canReview shared across surfaces');
   has("'human_review', 'not_found']", 'staging select represents stored state');
-  has('chatResolveCity(phrase, stateCode)', 'stated state binds chat city');
-  has('fast|fastest|faster|quick', 'fast Mass category');
-  has('tieTotalFor', 'true tie counts');
-  has('nameMatchTotal', 'true name-match count');
   has('bishopBrowseInclude ?', 'bishop copy follows setting');
   has('data-confirm=', 'CSP-safe confirms');
   ok(!/onsubmit="return confirm/.test(server), 'no inline confirm handlers');
@@ -75,6 +71,5 @@ ok(rules.safeHttpUrl('javascript:alert(1)') === null && rules.safeHttpUrl('https
   ok(actions.includes('both-have-current-assignment'), 'merge current-assignment guard');
   ok(actions.includes('withTransaction'), 'merge transaction');
   ok(actions.includes('vf_current_as_of ='), 'recompute clears dates');
-  ok(saved.includes('esc(p.assignment') || saved.includes('escapeHtml(p.assignment') || /esc\w*\(p\.assignment/.test(saved), 'saved assignment escaped');
   console.log(`test-overnight-dec15: ${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

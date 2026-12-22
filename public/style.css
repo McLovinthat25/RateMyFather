@@ -516,7 +516,7 @@ body::before{background-image:radial-gradient(ellipse 90% 46% at 50% 0,rgb(196 1
 
 button,input,select,textarea{font:inherit} body{font-size:16px} h1{font-size:28px;line-height:1.2} h2{font-size:22px;line-height:1.3} h3{font-size:18px;line-height:1.35} .hero h1{font-size:44px;line-height:1.1} .small,.discreet,.eyebrow,.badge,.breadcrumbs,.score-box .lbl,.score-box-lg .lbl,.score-box.unrated,.score-box-lg.unrated,.star-opt .star-num,.footer-nav a,.verse-date,.verse-ref,.priest-card .assign,.assign,.bar-desc,.dist-n,.review-date,.chat-toggle-long{font-size:14px} .lede,.tagline{font-size:18px} .brand{font-size:22px} .score-box .num{font-size:22px} .score-box-lg .num{font-size:28px} .profile-name{font-size:28px} .way-card h2{font-size:18px} .btn,.chip{font-size:16px} .btn--sm{font-size:14px} .search input,.search select{font-size:16px} .sort-row select,.filter-field select{font-size:16px} .star-field legend{font-size:16px} .btn--gold,.hero-search .search button{background:var(--burgundy);color:#fff;box-shadow:var(--shadow-card)} .btn--gold:hover,.hero-search .search button:hover{background:var(--burgundy-dark);filter:none} @media (prefers-color-scheme:dark){.btn--gold,.hero-search .search button{background:#8a2a35;color:#fff}} .btn--review{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:12px 22px;border-radius:999px;background:#5b2a86;color:#fff;font-weight:700;text-decoration:none;border:0;cursor:pointer;box-shadow:var(--shadow-card)} .btn--review:hover{background:#47206a} @media (prefers-color-scheme:dark){.btn--review{background:#7c4db3;color:#fff}.btn--review:hover{background:#8f63c4}} .profile-actions{display:flex;gap:10px;flex-wrap:nowrap} .profile-actions p{flex:1 1 0;margin:0;display:flex} .profile-actions .save-btn,.profile-actions .btn{flex:1;display:inline-flex;align-items:center;justify-content:center;min-height:48px;text-align:center} .profile-actions .share-note{flex-basis:100%} .bar-row{display:grid;grid-template-columns:minmax(104px,1.1fr) 1fr 44px;align-items:center;gap:10px;min-height:52px} .bar-label{display:flex;flex-direction:column;line-height:1.25;font-weight:600} .bar-desc{font-size:14px;color:var(--dim);font-weight:400} .bar-track{display:block;height:10px} .bar-value{text-align:right;font-weight:700} #chat-widget{left:auto;right:16px;align-items:flex-end} #chat-toggle{width:48px;height:48px;padding:0;border-radius:50%;font-size:14px;display:inline-flex;align-items:center;justify-content:center} main{padding-bottom:72px} .site-footer{padding-bottom:96px} #chat-widget.keyboard-open #chat-toggle{visibility:hidden;opacity:0;pointer-events:none} @media (max-width:639px){.breadcrumbs a,.footer-nav a,#site-nav a,.parish-priests a,.landing-list a,.section-more a,.discover-block a,.review-actions a,.profile-secondary-actions a,.correction-row a,.be-first,.way-link{display:inline-flex;align-items:center;min-height:44px} .chip,.btn,.save-btn,button,input,select{min-height:44px} .pagination a,.page-num,.pager-num,.pager-btn{min-width:44px;min-height:44px;display:inline-flex;align-items:center;justify-content:center}} .rating-summary h2.eyebrow{font-size:14px;text-transform:none;letter-spacing:0;color:var(--text);margin:0 0 12px} .home-ways{display:flex;gap:8px;margin-top:16px} .way-link{flex:1;display:flex;align-items:center;justify-content:center;text-align:center;min-height:48px;padding:10px 8px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text);font-weight:600;text-decoration:none;font-size:14px} .way-link:hover{border-color:var(--gold);color:var(--accent)} .home-section{margin-top:28px} .last-verified{display:inline-block;margin-bottom:16px} .profile-banner{height:120px} .profile-head-review{display:none} @media (min-width:640px){.profile-head{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:start;gap:16px} .profile-head-review{display:block;margin:0}} .thank-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center} .rate-form .star-opt{display:flex;flex-direction:column;align-items:center;justify-content:center} .star-opt .star-num{align-self:center} .star-opt .star-glyph{align-self:center} .profile-actions{position:relative} .profile-actions p{flex:1 1 0} .profile-actions .btn,.profile-actions .save-btn{width:100%;white-space:nowrap} .profile-actions .share-note{position:absolute;left:0;bottom:-22px} @media (max-width:639px){.profile-head-review{display:block;grid-column:1/-1;margin:4px 0 0} .profile-head-review .btn--review{width:100%}}
 
-/* Dec 11 parish comparison + CTA */
+
 .parish-cta{margin:16px 0}.parish-cta .btn--review{width:100%;min-height:52px;font-size:18px}
 @media(min-width:640px){.parish-cta .btn--review{width:auto;padding:12px 28px}}
 .parish-priests{list-style:none;padding:0;margin:0;display:grid;gap:10px}
@@ -527,7 +527,7 @@ button,input,select,textarea{font:inherit} body{font-size:16px} h1{font-size:28p
 .parish-rate{grid-row:1/3;grid-column:2;min-height:48px;padding:10px 20px}
 #listed-priests{scroll-margin-top:80px}
 
-/* Dec 11 U-13/U-14/U-18: real targets, calmer labels, 404 game */
+
 summary{min-height:44px;padding:10px 0;cursor:pointer}
 .filter-chip,.filter-clear{min-height:44px;display:inline-flex;align-items:center}
 .profile-facts dt,.filter-chips-label{text-transform:none;letter-spacing:0}
@@ -561,13 +561,7 @@ summary{min-height:44px;padding:10px 0;cursor:pointer}
 .btnrow{margin-top:16px;display:flex;gap:10px;flex-wrap:wrap}
 @media (prefers-reduced-motion:reduce){.lost-sheep .game-cell{animation:none}}
 .priest-card .be-first{min-height:44px;display:inline-flex;align-items:center}
-/* Review stars, Dec 11 2026: no boxes. Mikey rejected each star in
-   its own rounded rectangle, and the fieldset border broke where a
-   long legend wrapped, so a rating group is now just its name, one
-   row of large stars, and the meaning line, separated from the group
-   above by a hairline. The invisible tap target is the whole grid
-   cell (at least 44px wide even for church beauty at 320px, and
-   64px tall); the number sits small and muted under its star. */
+
 .rate-form .star-field{border:0;border-top:1px solid var(--border);border-radius:0;background:none;padding:20px 0 2px;margin:20px 0 0;min-width:0}
 .rate-form .star-field legend{float:left;width:100%;padding:0;font-size:16px;font-weight:700}
 .rate-form .star-field legend .small{color:var(--dim);font-weight:400}
@@ -597,13 +591,7 @@ summary{min-height:44px;padding:10px 0;cursor:pointer}
 form input:not([type]),form input[type=text],form input[type=search],form input[type=url],form input[type=password],form input[type=date],form select,form textarea{max-width:100%}
 .rate-form input:not([type]):not([name=rmf_hp_field]){width:100%;max-width:480px;padding:12px 14px}
 
-/* R6-6/R6-8/R6-7/R6-9 (Dec 16, 2026 census). Score tiles are
-   content-sized so OUT OF 5 never wraps or spills at the 14px floor.
-   Phone cards wrap name, assignment and badge in full: no clamp and
-   no ellipsis, because a two-line clamp is still cut-off text; the
-   save button keeps its space on the name row only, so the assignment
-   gets the whole column back. Outlier clustered assignments make
-   taller cards until the data repair, which is reported, not hidden. */
+
 .score-box:not(.unrated),.score-box-lg:not(.unrated){width:max-content;min-width:64px;height:auto;padding:8px 10px;box-sizing:border-box}
 .score-box .lbl,.score-box-lg .lbl{white-space:nowrap;line-height:1.2}
 .arcade-tools .chip{font-size:16px}
@@ -616,26 +604,13 @@ form input:not([type]),form input[type=text],form input[type=search],form input[
  .priest-card .priest-name{padding-right:48px;box-sizing:border-box}
  .priest-card .score-box,.profile-head .score-box-lg{width:max-content;height:auto}
  .tap-link{display:inline-flex;align-items:center;min-height:44px}
- /* R6-7: intro above the stars, leave-out above the written box,
-    and the census spacing trim. Typical name measured 503.8px to
-    the first star row at 390; a two-line long name can still pass
-    520, which is the named caveat, not a reason to cut guidance. */
+ 
  h1:has(+ .rate-section){margin-bottom:4px}
  .rate-section .section-head p{margin:6px 0}
  .rate-card{padding-top:10px}
  .rate-form .star-field:first-of-type{margin-top:0;padding-top:8px}
 }
-/* Demo port Dec 17, 2026: chat header, starter chips, privacy note. */
-.chat-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-bottom:1px solid var(--border);font-weight:700;font-size:14px}
-.chat-head-btns{display:flex;gap:6px}
-.chat-head-btns button{min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:var(--surface);color:var(--text);font:inherit;font-size:14px;cursor:pointer}
-.chat-head-btns button:hover{border-color:var(--gold);color:var(--accent)}
-#chat-starters{display:flex;flex-wrap:wrap;gap:6px;padding:0 12px 10px}
-#chat-starters[hidden]{display:none}
-.chat-chip{min-height:44px;padding:6px 12px;border:1px solid var(--border);border-radius:999px;background:var(--accent-soft);color:var(--text);font:inherit;font-size:14px;cursor:pointer;text-align:left}
-.chat-chip:hover{border-color:var(--gold);color:var(--accent)}
-.chat-privacy{margin:0;padding:0 12px 10px}
-/* Demo port Dec 17, 2026: rating attestation checkbox 24px in a 44px row. */
+
 .rate-form label:has(>input[type="checkbox"]){display:flex;align-items:center;gap:10px;min-height:44px}
 .rate-form input[type="checkbox"]{width:24px;height:24px;flex:none}
 
@@ -643,3 +618,6 @@ html,body{overflow-x:clip}body{overflow-wrap:break-word}h1,h2,h3,p,li,dt,dd,td,t
 
 
 .about-page{max-width:820px}.about-section{margin-top:44px}.about-section h2{margin-top:0}.about-section h2::before{content:"";display:block;width:40px;height:4px;background:var(--gold);margin-bottom:12px}.about-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:20px 0}.about-card,.about-stat,.about-details{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:16px}.about-stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:22px 0}.about-stat{border-left:4px solid var(--gold)}.about-stat strong{display:block;font-family:Georgia,serif;font-size:30px;color:var(--accent)}.about-details summary{cursor:pointer;font-weight:700;padding:12px 0;color:var(--accent)}@media(max-width:700px){.about-cards,.about-stat-grid{grid-template-columns:1fr}}
+
+
+.glass-strip{display:none!important} .hero-photo{background:linear-gradient(90deg,rgba(46,8,16,.92) 0 58%,rgba(46,8,16,.72) 72%,rgba(46,8,16,.25)),url('/mural.jpg') right center/cover no-repeat;color:#fff} .hero-copy{background:rgba(46,8,16,.88);color:#fff;max-width:620px;padding:28px;border-radius:18px} .hero-copy h1,.hero-copy p,.hero-kicker{color:#fff!important} @media(min-width:900px){.hero-photo{display:grid;grid-template-columns:minmax(0,58%) 42%}.hero-copy{grid-column:1}} .btn,.btn--review,.btn--gold,button[type=submit]{background:#7d2231!important;color:#fff!important;border-color:#521219!important} a{color:#5b2a86}.stars,.star-glyph{color:#5b2a86} .notice{background:#fff8e6!important;color:inherit;border:1px solid #d8c49a!important} .notice[role=alert],.form-errors{background:#fdecec!important;border-color:#c0392b!important} .prose p,.prose li,main p{max-width:65ch} .priest-card{min-height:0}.priest-card .priest-link{display:flex;justify-content:space-between;gap:16px;align-items:center;min-height:56px;max-height:72px;padding:8px 12px;box-sizing:border-box} .priest-card .priest-name{padding-right:0!important;font-weight:700}.priest-card .assign{display:block;color:var(--dim);font-size:14px} .card-score{white-space:nowrap;text-align:right}.card-score.unrated{font-weight:400;color:var(--dim)} .site-footer{padding:20px 16px}.footer-nav{display:flex;flex-wrap:wrap;gap:8px 16px} .browse-primary-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.browse-primary-controls label{display:flex;gap:8px;align-items:center} @media(max-width:639px){.site-footer{max-height:250px}.hero-copy{padding:20px}.priest-card .priest-link{max-height:72px}}

@@ -11,7 +11,7 @@ ok(safeHttpsUrl('data:text/html,x')===null,'data rejected');
 ok(safeHttpsUrl('https://user:pass@example.org')===null,'credentials rejected');
 ok(safeHttpsUrl('')===null&&safeHttpsUrl(null)===null,'empty rejected');
 const server=fs.readFileSync(path.join(__dirname,'..','server.js'),'utf8');
-ok(server.includes('profile-website'),'profile website line rendered');
+ok(server.includes('Mass times'),'listing-only website line rendered');
 ok(server.includes('rel="noopener noreferrer"'),'noopener noreferrer');
 ok(server.includes("app.post('/owner/priest-website/:id', ownerCsrf, requireOwner"),'owner-only website route');
 ok(!/app\.post\('\/priest\/:id\/website/.test(server),'no public website submission route');

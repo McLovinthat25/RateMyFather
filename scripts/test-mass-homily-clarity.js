@@ -39,9 +39,9 @@ for (const phrase of ['Serious concern?','cannot investigate or forward complain
 ok(!/<form|<input|<textarea|mailto:|\?priest|\?name/.test(copy.SERIOUS_CONCERN_HTML), 'signposting only, no intake or prefill');
 const server = fs.readFileSync(__dirname + '/../server.js', 'utf8');
 ok(copy.MASS_HOMILY_GUIDE_HTML === copy.MASS_HOMILY_INTRO_HTML + '\n' + copy.MASS_HOMILY_LEAVE_OUT_HTML, 'combined guide unchanged by R6-7 split');
-ok(server.includes('${MASS_HOMILY_INTRO_HTML}') && server.includes('${MASS_HOMILY_LEAVE_OUT_HTML}') && server.includes('${MASS_HOMILY_GUIDE_HTML}'), 'intro and leave-out in form, combined guide on How');
-ok(server.indexOf('${MASS_HOMILY_LEAVE_OUT_HTML}') < server.indexOf('id="f-body"') && server.indexOf('${MASS_HOMILY_LEAVE_OUT_HTML}') > server.indexOf('add-more'), 'leave-out above written box');
-ok(server.indexOf('abuseReportHtml(false)', server.indexOf('id="f-body"')) > server.indexOf('id="f-body"'), 'serious concern after add-more, before submit');
+ok(server.includes('Write about the Mass you attended.'), 'one-line guidance in form');
+ok(server.indexOf('Write about the Mass you attended.') < server.indexOf('id="f-body"'), 'guidance above written box');
+ok(server.includes('To report abuse or a crime, do not use this form.'), 'serious concern one line');
 ok(server.includes("page('Your review is being reviewed'"), 'held title');
 ok(!/grievance.*<form|action="\/grievance/.test(server), 'no grievance form');
 console.log(`mass-homily clarity: ${n} checks passed`);

@@ -99,7 +99,7 @@ ok(!arcade.includes('the same nave for everyone</button>'), 'unqualified Dash cl
 
 // --- 5. Perf/SEO trivial fixes ---
 ok(server.includes("name.endsWith('.avif')) res.setHeader('Content-Type', 'image/avif')"), 'avif MIME');
-ok(server.includes('<a href="/diocese/erie">Diocese of Erie</a>'), 'homepage links the canonical Erie slug');
+ok(!server.includes('Erie and Birmingham'), 'homepage Erie block retired');
 ok(server.includes('parishChurchLd(ent, canonicalPath)'), 'parish JSON-LD gets the canonical path');
 ok(server.includes('ld.sameAs = parishSite'), 'parish website is sameAs, not url');
 ok(!server.includes("lastmod: '2026-12-08'"), 'no hardcoded static sitemap lastmod');

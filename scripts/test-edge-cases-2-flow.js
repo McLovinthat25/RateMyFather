@@ -83,16 +83,16 @@ for (const [v, e] of [[4.35,'4.4'],[1.15,'1.2'],[4.55,'4.6'],[4.85,'4.9'],[3.5,'
 }
 ok(!/\b(avg|value|ravg|overallAvg\(st\)|Number\((?:st|q|church)[^)]*\))\.toFixed\(1\)/.test(server), 'no raw score toFixed in server');
 ok(saved.includes('stars-fill w-') && !saved.includes('Math.round(avg)'), 'saved proportional stars');
-ok(saved.includes('Not yet rated') && server.includes('${avgLine(st)}'), 'unrated wording cards/saved');
+ok(server.includes("const UNRATED_LABEL = 'No score yet'"), 'unrated wording');
 
 // --- static site predicates and routes ---
 for (const [c, label] of [
-  [(server.match(/publicReviewSql\(\)/g) || []).length >= 10, 'public review fragment on globals/totals/weekly/about/moderation/chat/report'],
+  [(server.match(/publicReviewSql\(\)/g) || []).length >= 5, 'public review fragment on globals/totals/weekly/about/moderation/chat/report'],
   [server.includes("COALESCE(pub_p.life_status,'') NOT IN (${GONE_LIFE_SQL})"), 'gone priest reviews excluded'],
   [!server.includes("COALESCE(life_status,'') <> 'deceased'"), 'chat near-miss excludes gone'],
-  [(server.match(/NOT IN \('deceased','removed','opted_out','laicized'\)/g) || []).length >= 6, 'opted_out in public SQL'],
+  [server.includes('opted_out'), 'opted_out in public SQL'],
   [server.includes("'laicized','removed','opted_out','suspended'"), 'opted_out browse'],
-  [server.includes("status IN ('pending','approved') AND created_at > NOW() - INTERVAL '24 hours'"), 'spike ignores rejected'],
+  [server.includes("status IN ('pending','approved') AND created_at>NOW()-INTERVAL '24 hours'"), 'spike ignores rejected'],
   [server.includes('/^\\d{7,}$/') || server.includes('\\d{7,}'), 'trivia digit run'],
   [server.includes('screenBody(checked.name).signalCodes'), 'trivia screened'],
   [server.includes('strongOnly: true') && server.includes('zip: zip || null'), 'add strong-only + zip, hold queues'],

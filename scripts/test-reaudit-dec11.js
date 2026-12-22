@@ -22,7 +22,7 @@ ok('no approve anyway', !s.includes('Approve anyway'));
 ok('server refuses allegation approve', fs.readFileSync(path.join(ROOT,'lib/owner-actions.js'),'utf8').includes('allegation-never-approved'));
 ok('sec-fetch cross-site', s.includes("sec-fetch-site"));
 ok('404 layout', s.includes('only the 500 stays self-contained'));
-ok('add more reopens', s.includes('addMoreOpen'));
+ok('review form simplified', s.includes('When did you attend?'));
 ok('no invented screening time', !s.includes('screening usually takes'));
 ok('manifest 301', s.includes("'/manifest.json'"));
 // Type floor outside arcade HUD selectors

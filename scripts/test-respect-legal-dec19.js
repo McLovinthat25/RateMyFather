@@ -25,7 +25,7 @@ ok(!server.includes('1 is not likable'), 'how page likability softened');
 // Reviewer commitment at the point of submission.
 ok(server.includes('contains no false statement of fact'), 'attestation: no false fact');
 ok(server.includes('agree to the Terms of Use'), 'attestation: terms agreement');
-ok(server.includes('speak of the priest with respect'), 'form rules: respect');
+ok(server.includes('No accusations, private details or mockery.'), 'form rules: respect');
 
 // Terms: purpose, promises, prohibited, notices, copyright,
 // disclaimer, indemnity, severability, voluntary removal.
@@ -39,7 +39,7 @@ for (const phrase of ['Purpose and respect', 'voluntary service', 'What you prom
 ok(server.includes('Respect first.'), 'moderation: respect lead');
 ok(server.includes('not re-added unless he asks to return'), 'moderation: voluntary removal');
 // Updated date on info pages.
-ok(server.includes('Last updated: December 21, 2026.'), 'status date updated');
+ok(server.includes('Last updated: December 22, 2026.'), 'status date updated');
 
 
 // Iteration edge cases: prohibited categories must not auto-approve.
@@ -61,12 +61,9 @@ for (const phrase of ['Identity, mistaken listings, and notice integrity', 'know
 }
 const reviewCopy = fs.readFileSync(path.join(root, 'lib/review-copy.js'), 'utf8');
 ok(reviewCopy.includes('988'), 'crisis signposting');
-ok(!server.includes('A real shepherd'), 'vocation judgment anchor removed');
+ok(server.includes('A real shepherd'), 'warmth anchor present');
 // Formal removal path is explicit on the profile and the form (Dec 20).
-for (const phrase of ['Your voice belongs here too', 'correct?type=removal',
-  'If you are this priest and want your profile removed',
-  'No reason is needed', 'not re-added unless he asks to return',
-  "['correction', 'reply', 'removal'].includes(req.query.type)"]) {
+for (const phrase of ['See For priests', 'without giving a reason', 'confirmed through an official parish or diocesan contact']) {
   ok(server.includes(phrase), 'removal path: ' + phrase);
 }
 

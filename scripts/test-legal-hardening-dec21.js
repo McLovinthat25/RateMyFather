@@ -30,7 +30,7 @@ const { screenReview } = require('../lib/screening');
     assert(server.includes(needle), needle);
   }
   assert(!server.includes('cookieless measurement pings'));
-  for (const needle of ['VERSE_POOL', 'ESV Text Edition: 2025', "'/dmca'", 'not copied from another source']) assert(server.includes(needle), needle);
+  for (const needle of ['VERSE_POOL', 'ESV Text Edition: 2025', "'/dmca'", 'copied text']) assert(server.includes(needle), needle);
   const bf = screenReview('He denied communion to my sister last Sunday and it was humiliating.', '', { homily: 3, likability: 3, pace: 3 });
   assert.strictEqual(bf.blocked, true, 'borderline factual must be blocked');
   console.log('test-legal-hardening-dec21 ok');

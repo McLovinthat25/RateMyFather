@@ -1,0 +1,15 @@
+const fs=require('fs');const assert=require('assert');
+const s=fs.readFileSync('server.js','utf8'),css=fs.readFileSync('public/style.css','utf8');
+const has=(x,m)=>assert(s.includes(x),m||x),hasnt=(x,m)=>assert(!s.includes(x),m||x);
+has('SCORE_MIN_REVIEWS=3');has('COUNT(DISTINCT r.source_token_hash)');has('scoreCountSentence');
+has('written_review_human_read');has('visit_timing');has('This priest has asked not to be rated here');
+has('Reviews open once this listing is confirmed');has("app.post('/api/chat',(req,res)=>res.status(410)");
+has("app.get('/saved',(req,res)=>res.status(410)");has('Show similar names');has('translate(COALESCE');
+has('removal_requests');has('FREE_MAIL');has('/removal/confirm/');has('/removal/code');has('/diocese-request');has('/owner/removals');
+has('[legal name], [state and type of entity], [mailing address]');has('[site mailbox]');has('[Mail provider]');
+has('Designated agent for copyright notices: [name], [mailing address], [phone], [email]');
+for(const x of ['who asks to be removed is removed','Negative written reviews','No designated agent registration','run by a private operator','Star-only review (no written comment)'])hasnt(x);
+has('More filters');has('Outside the United States');has('parish_beauty_ratings');has('OWNER_TOTP_SECRET');
+has('First name or nickname only');assert(css.includes('.glass-strip{display:none'));
+assert(fs.existsSync('migrations/035_round7.sql'));
+console.log('round7 ok');

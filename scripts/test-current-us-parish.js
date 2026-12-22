@@ -119,13 +119,13 @@ ok(q2 && !q2.sql.includes('ILIKE $1)'), 'two-letter surname is exact-only, no su
 ok(ctx.q(['the'], 10) === null, 'stopword-only query has no lookup');
 
 // --- canReview: retired and deceased closed, unverified open ---
-const reviewCtx = { INACTIVE_LIFE_SET: new Set(['deceased', 'retired', 'laicized', 'removed', 'opted_out', 'suspended', 'on_leave', 'bishop']) };
+const reviewCtx = { isVerifiedCurrent:(p)=>!!p.vc };
 vm.createContext(reviewCtx);
 vm.runInContext(extractFn(server, 'canReview') + '\nthis.canReview = canReview;', reviewCtx);
 ok(reviewCtx.canReview({ life_status: 'retired' }) === false, 'retired ratings closed');
 ok(reviewCtx.canReview({ life_status: 'deceased' }) === false, 'deceased ratings closed');
-ok(reviewCtx.canReview({ life_status: 'active' }) === true, 'active ratings open');
-ok(reviewCtx.canReview({ life_status: null }) === true, 'unverified ratings stay open, labelled');
+ok(reviewCtx.canReview({ life_status: 'active', vc:true }) === true, 'verified ratings open');
+ok(reviewCtx.canReview({ life_status: null }) === false, 'unverified ratings closed');
 
 // --- population labels ---
 const labelCtx = {

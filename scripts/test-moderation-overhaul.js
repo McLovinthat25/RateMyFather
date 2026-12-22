@@ -210,7 +210,7 @@ const longClean = 'A clear and warm homily with good music and a welcoming paris
 // Owner UI and approval wiring exist in code.
 ok(server.includes('reviewBlocked') && server.includes('screen.signalCodes'), 'owner groups and shows live signals');
 ok(server.includes("signalCodes.length === 1 && signalCodes[0] === 'length'"), 'only-length is literal');
-ok(server.includes('flagReason = flagReason ? `${flagReason}+spike` :'), 'spike does not erase text reason');
+ok(server.includes('burst_after_second_24h'), 'burst does not erase text reason');
 
 (async () => {
   // Re-screening blocks approval even when the stored flag is false,

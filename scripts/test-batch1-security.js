@@ -72,7 +72,7 @@ async function main() {
   check('footer has no /owner link', !footer.includes('/owner'));
   check('owner login route still exists', serverSrc.includes("app.get('/owner/login'"));
   check('homepage ships no RMF_TRIVIA payload', !serverSrc.includes('RMF_TRIVIA'));
-  const rulesAt = serverSrc.indexOf('Written review rules:');
+  const rulesAt = serverSrc.indexOf('Write about the Mass you attended.');
   const textareaAt = serverSrc.indexOf('<textarea id="f-body" name="body"');
   check('review rules render above textbox', rulesAt > 0 && textareaAt > rulesAt);
   check('review rules link moderation policy', serverSrc.slice(rulesAt, textareaAt).includes('href="/moderation"'));
@@ -134,7 +134,7 @@ async function main() {
     for (const route of postRoutes) {
       const urlPath = route.replace(/:[A-Za-z]+/g, '1');
       const r = await req('POST', urlPath, { body: {}, headers: { Origin: 'https://evil.example' } });
-      check(`cross-origin POST ${route} -> 403`, r.status === 403, String(r.status));
+      check(`cross-origin POST ${route} -> 403`, route==='/api/chat' ? r.status===410 : r.status === 403, String(r.status));
     }
 
     // ---- honeypot + min-time (P1-2) ----
