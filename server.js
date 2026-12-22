@@ -5088,7 +5088,7 @@ app.get('/priest/:id', async (req, res) => {
   const factRows=[
     `<div><dt>Assignment</dt><dd>${assignment(p)}</dd></div>`,
     j4Street?`<div><dt>Parish address</dt><dd>${esc(j4Street)}</dd></div>`
-      :(parishKey && p.city && p.state && j4Zip?`<div><dt>Parish location</dt><dd>${esc(cleanLocationName(parishKey))}, ${esc(p.city)}, ${esc(p.state)} ${esc(j4Zip)}</dd></div>`:''),
+      :(parishKey && p.city && p.state?`<div><dt>Parish location</dt><dd>${esc(cleanLocationName(parishKey))}, ${esc(p.city)}, ${esc(p.state)}${j4Zip?' '+esc(j4Zip):''}</dd></div>`:''),
     j4DioCode?`<div><dt>${j4DioLabel}</dt><dd><a href="${dioceseLandingPath(j4DioCode)}">${esc(dioceseOfficialName(j4DioCode))}</a></dd></div>`:'',
     j4ParishSite?`<div><dt>Parish website</dt><dd><a href="${esc(j4ParishSite)}" target="_blank" rel="noopener">${esc(cleanLocationName(parishKey || p.parish || 'Parish'))} website <span aria-hidden="true">&#8599;</span></a></dd></div>`
       :(j4PriestSite?`<div><dt>Official website</dt><dd><a href="${esc(j4PriestSite)}" target="_blank" rel="noopener">${esc(p.website_label || 'Official website')} <span aria-hidden="true">&#8599;</span></a></dd></div>`
