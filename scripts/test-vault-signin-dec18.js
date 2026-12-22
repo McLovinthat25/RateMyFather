@@ -32,16 +32,16 @@ check('button says Unlock', serverSrc.includes('>Unlock</button>'));
 check('correct secret renders unlocked door, not a bare redirect', serverSrc.includes('vaultLoginPage({ unlocked: true })'));
 check('unlock animation: wheel spin, bolts retract, door swings, sparks',
   serverSrc.includes('@keyframes vault-spin') && serverSrc.includes('@keyframes vault-bolt')
-  && serverSrc.includes('.vault--unlocked .vault-door{transform:rotateY(-68deg) translateX(-4px);')
+  && serverSrc.includes('@keyframes vault-swing') && serverSrc.includes('rotateY(-104deg)')
   && serverSrc.includes('@keyframes vault-spark'));
 check('unlocked status announced, continue link present',
   serverSrc.includes('role="status">Unlocked. Opening your owner page')
   && serverSrc.includes('>Continue to your owner page</a>'));
 check('redirect after animation, instant under reduced motion',
   serverSrc.includes("matchMedia('(prefers-reduced-motion: reduce)')")
-  && serverSrc.includes('reduced?200:1250')
+  && serverSrc.includes('reduced?200:2650')
   && serverSrc.includes("window.location.replace('/owner')"));
-check('no-JavaScript still redirects (meta refresh)', serverSrc.includes('<meta http-equiv="refresh" content="2;url=/owner">'));
+check('no-JavaScript still redirects (meta refresh)', serverSrc.includes('<meta http-equiv="refresh" content="3;url=/owner">'));
 const reducedCss = serverSrc.slice(serverSrc.indexOf('@media (prefers-reduced-motion:reduce){.vault-door'));
 check('reduced motion kills spin, shake and sparks in CSS',
   reducedCss.startsWith('@media (prefers-reduced-motion:reduce)')

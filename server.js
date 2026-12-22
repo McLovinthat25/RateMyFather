@@ -134,13 +134,11 @@ app.use((req, res, next) => {
     "base-uri 'self'",
     "form-action 'self'",
   ].join('; ');
-  // HSTS without includeSubDomains (P4-4 staged, Dec 8, 2026):
-  // www.ratemyfather.com is verified HTTPS (301 to apex), but no
-  // inventory proves every other subdomain serves HTTPS, and
-  // includeSubDomains would break any http-only subdomain for a year
-  // in browsers that saw it. Add it only after a DNS/subdomain
-  // inventory; never add preload without a separate owner decision.
-  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains'); // matches the staged comment above; includeSubDomains only after a subdomain inventory
+  // HSTS with includeSubDomains: www.ratemyfather.com is verified
+  // HTTPS (301 to apex), and the Dec 22, 2026 external subdomain
+  // probe found no other subdomains in use. Never add preload
+  // without a separate owner decision.
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   // R2-10 partial (Dec 8, 2026): cross-origin isolation headers. The
   // site has no window.opener flows (share uses navigator.share /
   // clipboard) and no cross-origin embeds of its own assets, so
@@ -2283,14 +2281,14 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     <h1 id="vault-title" class="sr-only">${unlocked ? 'Welcome back' : 'Owner sign-in'}</h1>
     <div class="vault-scene" aria-hidden="true"><span class="vault-shadow"></span><span class="vault-floor"></span><span class="vault-frame"></span><span class="vault-rim"></span>
       <div class="vault-interior"><span class="vault-check"></span></div>
-      <span class="vault-hinge h1"></span><span class="vault-hinge h2"></span><div class="vault-door">${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span><span class="vault-sweep"></span></div>
+      <span class="vault-hinge h1"></span><span class="vault-hinge h2"></span><div class="vault-door"><span class="vault-door-back"></span><span class="vault-door-rim"></span><div class="vault-door-face">${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span><span class="vault-sweep"></span></div></div>
       ${sparks}
     </div>
     <p class="vault-kicker">RateMyFather &middot; Owner only</p>
     ${unlocked
       ? `<p class="vault-status" role="status">Unlocked. Opening your owner page&hellip;</p>
     <p class="vault-continue"><a href="/owner">Continue to your owner page</a></p>
-    <script${cspNonceAttr()}>(function(){var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;window.setTimeout(function(){window.location.replace('/owner');},reduced?200:1250);})();</script>`
+    <script${cspNonceAttr()}>(function(){var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;window.setTimeout(function(){window.location.replace('/owner');},reduced?200:2650);})();</script>`
       : `<p class="vault-sub">Moderation and verification, behind one secret.</p>
     ${OWNER_SECRET ? '' : '<p class="notice">Owner moderation is not configured on this deployment (no owner secret set).</p>'}
     ${error ? `<p class="notice vault-error" id="vault-error" role="alert">${esc(error)}</p>` : ''}
@@ -2302,24 +2300,29 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     </form>
     ${process.env.OWNER_TOTP_SECRET?'<p class="vault-note">Second factor is on.</p>':'<p class="vault-note">Owner: set OWNER_TOTP_SECRET to turn on the second factor.</p>'}<p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>`}
   </section>`;
-  const head = `${unlocked ? '<meta http-equiv="refresh" content="2;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:560px;margin:44px auto 64px;padding:46px 42px 36px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#7d2231 0%,#521219 46%,#2e0810 100%);color:#faf6ec;border:1px solid #c9a44a;border-radius:26px;box-shadow:0 40px 90px -28px rgb(43 10 16/.75),inset 0 1px 0 rgb(242 226 174/.45),inset 0 0 0 6px rgb(0 0 0/.18),inset 0 0 0 7px rgb(201 164 74/.35);box-sizing:border-box;overflow-wrap:anywhere}
+  const head = `${unlocked ? '<meta http-equiv="refresh" content="3;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:560px;margin:44px auto 64px;padding:46px 42px 36px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#7d2231 0%,#521219 46%,#2e0810 100%);color:#faf6ec;border:1px solid #c9a44a;border-radius:26px;box-shadow:0 40px 90px -28px rgb(43 10 16/.75),inset 0 1px 0 rgb(242 226 174/.45),inset 0 0 0 6px rgb(0 0 0/.18),inset 0 0 0 7px rgb(201 164 74/.35);box-sizing:border-box;overflow-wrap:anywhere}
 .vault::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 42% at 50% 30%,rgb(242 226 174/.20),transparent 70%);pointer-events:none}
-.vault-scene{position:relative;width:min(332px,82vw);aspect-ratio:1;margin:4px auto 34px;perspective:1100px;animation:vault-arrive .9s cubic-bezier(.2,.8,.25,1) both}
+.vault-scene{position:relative;width:min(332px,82vw);aspect-ratio:1;margin:4px auto 34px;perspective:780px;perspective-origin:42% 50%;transform-style:preserve-3d;animation:vault-arrive .9s cubic-bezier(.2,.8,.25,1) both}
 @keyframes vault-arrive{from{opacity:0;transform:translateY(14px) scale(.965)}to{opacity:1;transform:none}}
 .vault-shadow{position:absolute;left:8%;right:8%;bottom:-26px;height:34px;border-radius:50%;background:radial-gradient(50% 50% at 50% 50%,rgb(0 0 0/.55),transparent 72%);filter:blur(3px)}
 .vault-frame{position:absolute;inset:-13px;border-radius:50%;background:conic-gradient(from 210deg,#8a6a1f,#e6d6a4 12%,#6e5212 26%,#c9a44a 42%,#5c430d 58%,#e6d6a4 74%,#8a6a1f 88%,#6e5212);box-shadow:0 24px 44px rgb(0 0 0/.55),inset 0 2px 3px rgb(255 243 196/.7),inset 0 -6px 12px rgb(0 0 0/.55)}
 .vault-frame::after{content:"";position:absolute;inset:9px;border-radius:50%;background:#2e0810;box-shadow:inset 0 0 0 2px rgb(230 214 164/.5),inset 0 10px 24px rgb(0 0 0/.8)}
 .vault-interior{position:absolute;inset:4px;border-radius:50%;background:radial-gradient(circle at 50% 44%,#fff8dc,#f2e2ae 30%,#c9a44a 58%,#7d2231 92%);box-shadow:inset 0 0 44px rgb(82 18 25/.65);display:grid;place-items:center;overflow:hidden}
-.vault-interior::before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg,transparent 0 14deg,rgb(255 248 220/.5) 18deg,transparent 26deg 44deg,rgb(255 248 220/.4) 50deg,transparent 60deg 84deg,rgb(255 248 220/.5) 90deg,transparent 100deg 128deg,rgb(255 248 220/.35) 134deg,transparent 146deg 176deg,rgb(255 248 220/.5) 182deg,transparent 192deg 224deg,rgb(255 248 220/.4) 230deg,transparent 240deg 272deg,rgb(255 248 220/.5) 278deg,transparent 288deg 320deg,rgb(255 248 220/.35) 326deg,transparent 338deg);opacity:0}
-.vault--unlocked .vault-interior::before{animation:vault-rays 1.6s ease-out .35s both}
+.vault-interior::before{content:"";position:absolute;inset:-40%;background:conic-gradient(from 0deg,transparent 0 14deg,rgb(255 248 220/.34) 18deg,transparent 26deg 44deg,rgb(255 248 220/.27) 50deg,transparent 60deg 84deg,rgb(255 248 220/.34) 90deg,transparent 100deg 128deg,rgb(255 248 220/.24) 134deg,transparent 146deg 176deg,rgb(255 248 220/.34) 182deg,transparent 192deg 224deg,rgb(255 248 220/.27) 230deg,transparent 240deg 272deg,rgb(255 248 220/.34) 278deg,transparent 288deg 320deg,rgb(255 248 220/.24) 326deg,transparent 338deg);opacity:0}
+.vault--unlocked .vault-interior::before{animation:vault-rays 1.7s ease-out 1s both}
 @keyframes vault-rays{from{opacity:0;transform:rotate(-14deg) scale(.8)}to{opacity:1;transform:rotate(6deg) scale(1)}}
-.vault-check{position:relative;width:64px;height:36px;border-left:12px solid #521219;border-bottom:12px solid #521219;border-radius:4px;transform:rotate(-45deg) translate(6px,-8px);opacity:0;transition:opacity .3s ease .65s;filter:drop-shadow(0 2px 2px rgb(255 248 220/.6))}
-.vault-door{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 36% 28%,#b04a58 0%,#7d2231 34%,#521219 68%,#320a12 100%);border:6px solid #a07c24;box-shadow:inset 0 0 0 4px #3d0d16,inset 0 0 0 7px rgb(230 214 164/.65),inset 0 0 0 13px rgb(0 0 0/.12),inset 0 0 0 15px rgb(201 164 74/.4),inset -18px -22px 44px rgb(0 0 0/.55),inset 14px 16px 34px rgb(255 214 190/.16),0 20px 38px rgb(0 0 0/.5);transform-origin:6% 50%;transition:transform .95s cubic-bezier(.22,.9,.28,1) .42s;overflow:hidden}
-.vault-door::before{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgb(255 255 255/.035) 0deg 1deg,transparent 1deg 3deg);mix-blend-mode:overlay}
-.vault-door::after{content:"";position:absolute;inset:15%;border-radius:50%;border:2px solid rgb(230 214 164/.28);box-shadow:inset 0 0 30px rgb(0 0 0/.35),0 1px 0 rgb(255 243 196/.18)}
+.vault-check{position:relative;width:80px;height:36px;border-left:13px solid #521219;border-bottom:13px solid #521219;border-radius:4px;transform:rotate(-45deg) translate(6px,-8px);opacity:0;transition:opacity .35s ease 1.85s;filter:drop-shadow(0 2px 2px rgb(255 248 220/.6))}
+.vault-door{position:absolute;inset:0;transform-origin:1% 50%;transform-style:preserve-3d;will-change:transform;z-index:2}
+.vault-door-face{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 36% 28%,#b04a58 0%,#7d2231 34%,#521219 68%,#320a12 100%);border:6px solid #a07c24;box-shadow:inset 0 0 0 4px #3d0d16,inset 0 0 0 7px rgb(230 214 164/.65),inset 0 0 0 13px rgb(0 0 0/.12),inset 0 0 0 15px rgb(201 164 74/.4),inset -18px -22px 44px rgb(0 0 0/.55),inset 14px 16px 34px rgb(255 214 190/.16);transform:translateZ(14px);backface-visibility:hidden;overflow:hidden;box-sizing:border-box}
+.vault-door-back{position:absolute;inset:0;border-radius:50%;background:radial-gradient(circle at 50% 46%,#6d1a28 0%,#521219 52%,#2e0810 100%);border:6px solid #8a6a1f;box-shadow:inset 0 0 0 5px #320a12,inset 0 0 0 9px rgb(201 164 74/.55),inset 0 0 46px rgb(0 0 0/.7),inset 18px 10px 34px rgb(255 214 190/.10);transform:translateZ(-14px) rotateY(180deg);backface-visibility:hidden;box-sizing:border-box}
+.vault-door-back::before{content:"";position:absolute;inset:11%;background:radial-gradient(circle at 50% 4%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 50% 96%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 4% 50%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 96% 50%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 17% 17%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 83% 17%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 17% 83%,#e6d6a4 0 9px,transparent 10px),radial-gradient(circle at 83% 83%,#e6d6a4 0 9px,transparent 10px);border-radius:50%;border:3px solid rgb(230 214 164/.4);box-shadow:inset 0 0 0 10px rgb(0 0 0/.18),inset 0 0 34px rgb(0 0 0/.55)}
+.vault-door-back::after{content:"";position:absolute;inset:34%;border-radius:50%;background:radial-gradient(circle at 42% 36%,#8a6a1f,#521219 70%);border:4px solid rgb(201 164 74/.65);box-shadow:inset 0 0 22px rgb(0 0 0/.65)}
+.vault-door-rim{position:absolute;inset:1px;border-radius:50%;background:linear-gradient(90deg,#4a3608,#a07c24 30%,#e6d6a4 50%,#8a6a1f 72%,#4a3608);box-shadow:inset 0 0 22px rgb(0 0 0/.75);transform:translateZ(0)}
+.vault-door-face::before{content:"";position:absolute;inset:0;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgb(255 255 255/.035) 0deg 1deg,transparent 1deg 3deg);mix-blend-mode:overlay}
+.vault-door-face::after{content:"";position:absolute;inset:15%;border-radius:50%;border:2px solid rgb(230 214 164/.28);box-shadow:inset 0 0 30px rgb(0 0 0/.35),0 1px 0 rgb(255 243 196/.18)}
 .vault-sweep{position:absolute;top:-30%;bottom:-30%;left:-45%;width:38%;background:linear-gradient(100deg,transparent,rgb(255 243 196/.30),transparent);transform:rotate(12deg);animation:vault-sweep 1.5s ease-out .45s both;pointer-events:none;z-index:4}
 @keyframes vault-sweep{from{left:-45%}to{left:118%}}
-.vault-hinge{position:absolute;left:-14px;width:32px;height:50px;background:linear-gradient(90deg,#5c430d,#c9a44a 38%,#f2e2ae 52%,#8a6a1f);border:1px solid #4a3608;border-radius:8px;box-shadow:0 4px 10px rgb(0 0 0/.55),inset 0 1px 0 rgb(255 248 220/.8);z-index:3}
+.vault-hinge{position:absolute;left:-14px;transform:translateZ(34px);width:32px;height:50px;background:linear-gradient(90deg,#5c430d,#c9a44a 38%,#f2e2ae 52%,#8a6a1f);border:1px solid #4a3608;border-radius:8px;box-shadow:0 4px 10px rgb(0 0 0/.55),inset 0 1px 0 rgb(255 248 220/.8);z-index:3}
 .vault-hinge::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:5px;margin-left:-2px;border-radius:3px;background:rgb(74 54 8/.55)}
 .vault-hinge.h1{top:19%}.vault-hinge.h2{bottom:19%}
 .vault-wheel{position:absolute;inset:21%;border:9px solid #c9a44a;border-radius:50%;background:radial-gradient(circle,rgb(0 0 0/.16),transparent 68%);box-shadow:0 6px 16px rgb(0 0 0/.5),inset 0 2px 3px rgb(255 248 220/.75),inset 0 -5px 9px rgb(74 54 8/.65),inset 0 0 26px rgb(0 0 0/.4);transition:transform 1s cubic-bezier(.2,.8,.25,1);z-index:2}
@@ -2327,24 +2330,27 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-wheel::before,.vault-wheel::after,.vault-spoke{content:"";position:absolute;left:50%;top:50%;width:103%;height:10px;margin:-5px 0 0 -51.5%;background:linear-gradient(180deg,#f2e2ae,#c9a44a 45%,#8a6a1f);border-radius:6px;box-shadow:0 3px 6px rgb(0 0 0/.45)}
 .vault-wheel::after{transform:rotate(90deg)}.vault-spoke.sp2{transform:rotate(45deg)}.vault-spoke.sp3{transform:rotate(-45deg)}
 .vault-hub{position:absolute;left:50%;top:50%;width:38px;height:38px;margin:-19px 0 0 -19px;background:radial-gradient(circle at 36% 30%,#fff3c4,#e6d6a4 34%,#b28a2e 72%,#6e5212);border:3px solid #6e5212;border-radius:50%;z-index:1;box-sizing:border-box;box-shadow:0 4px 10px rgb(0 0 0/.5),inset 0 -4px 7px rgb(74 54 8/.6)}
-.vault-hub::after{content:"";position:absolute;left:50%;top:50%;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:#521219;box-shadow:inset 0 1px 2px rgb(0 0 0/.8),0 1px 0 rgb(255 248 220/.5)}
+.vault-hub::after{content:"";position:absolute;left:50%;top:50%;width:11px;height:11px;margin:-5px 0 0 -5px;border-radius:50%;background:#521219;box-shadow:inset 0 1px 2px rgb(0 0 0/.8),0 1px 0 rgb(255 248 220/.34)}
 .vault-marker{position:absolute;top:-15px;left:calc(50% - 9px);width:18px;height:18px;background:radial-gradient(circle at 38% 32%,#ffffff,#f2e2ae 60%,#c9a44a);border:3px solid #6e5212;border-radius:50%;box-sizing:border-box;z-index:1;box-shadow:0 3px 7px rgb(0 0 0/.5)}
 .vault-bolt{position:absolute;width:21px;height:21px;background:radial-gradient(circle at 34% 28%,#fff8dc,#e6d6a4 38%,#b28a2e 74%,#6e5212);border:1px solid rgb(74 54 8/.7);border-radius:50%;box-shadow:0 3px 6px rgb(0 0 0/.55),inset 0 -3px 5px rgb(74 54 8/.55);z-index:2;box-sizing:border-box}
 .vault-bolt.b1{top:15px;left:calc(50% - 10px)}.vault-bolt.b2{bottom:15px;left:calc(50% - 10px)}.vault-bolt.b3{left:15px;top:calc(50% - 10px)}.vault-bolt.b4{right:15px;top:calc(50% - 10px)}
 .vault-bolt.b5{top:15.5%;left:15.5%}.vault-bolt.b6{top:15.5%;right:15.5%}.vault-bolt.b7{bottom:15.5%;left:15.5%}.vault-bolt.b8{bottom:15.5%;right:15.5%}
 .vault-spark{position:absolute;left:50%;top:50%;width:10px;height:10px;border-radius:50%;background:#fff3c4;box-shadow:0 0 14px 4px rgb(230 214 164/.85);opacity:0;pointer-events:none;z-index:5}
 .vault-spark.s1{--dx:-138px;--dy:-94px}.vault-spark.s2{--dx:138px;--dy:-86px}.vault-spark.s3{--dx:-152px;--dy:34px}.vault-spark.s4{--dx:152px;--dy:44px}.vault-spark.s5{--dx:-68px;--dy:-146px}.vault-spark.s6{--dx:76px;--dy:138px}
-.vault-floor{position:absolute;left:-12%;right:-12%;bottom:-44px;height:72px;background:radial-gradient(50% 100% at 50% 0%,rgb(242 226 174/.34),transparent 72%);transform:perspective(420px) rotateX(62deg);filter:blur(2px)}.vault-rim{position:absolute;inset:-22px;border-radius:50%;border:2px solid rgb(242 226 174/.28);box-shadow:0 0 44px rgb(201 164 74/.28),inset 0 0 34px rgb(0 0 0/.45);pointer-events:none}.vault--unlocked .vault-door{transform:rotateY(-68deg) translateX(-4px);box-shadow:28px 24px 54px rgb(0 0 0/.62),inset -24px -22px 44px rgb(0 0 0/.62),inset 14px 16px 34px rgb(255 214 190/.18)} .vault--unlocked .vault-interior{animation:vault-glow 1.5s ease-out both}
+.vault-floor{position:absolute;left:-12%;right:-12%;bottom:-44px;height:72px;background:radial-gradient(50% 100% at 50% 0%,rgb(242 226 174/.34),transparent 72%);transform:perspective(420px) rotateX(62deg);filter:blur(2px)}.vault-rim{position:absolute;inset:-22px;border-radius:50%;border:2px solid rgb(242 226 174/.28);box-shadow:0 0 44px rgb(201 164 74/.28),inset 0 0 34px rgb(0 0 0/.45);pointer-events:none}.vault--unlocked .vault-door{transform:rotateY(-104deg);animation:vault-swing 1.85s cubic-bezier(.3,.7,.3,1) .72s both}.vault--unlocked .vault-scene{animation:vault-make-room 1.85s cubic-bezier(.3,.7,.3,1) .72s both}.vault--unlocked .vault-shadow{animation:vault-shadow-swing 1.85s ease .72s both} .vault--unlocked .vault-interior{animation:vault-glow 1.8s ease-out .8s both}
 .vault--unlocked .vault-check{opacity:1}
 .vault--unlocked .vault-wheel{animation:vault-spin 1.05s cubic-bezier(.15,.75,.25,1) both}
 .vault--unlocked .vault-bolt{animation:vault-bolt .45s ease-in both}
 .vault--unlocked .vault-bolt.b2{animation-delay:.06s}.vault--unlocked .vault-bolt.b3{animation-delay:.12s}.vault--unlocked .vault-bolt.b4{animation-delay:.18s}.vault--unlocked .vault-bolt.b5{animation-delay:.09s}.vault--unlocked .vault-bolt.b6{animation-delay:.15s}.vault--unlocked .vault-bolt.b7{animation-delay:.21s}.vault--unlocked .vault-bolt.b8{animation-delay:.27s}
-.vault--unlocked .vault-spark{animation:vault-spark .9s ease-out .55s both}
+.vault--unlocked .vault-spark{animation:vault-spark .95s ease-out 1.55s both}
 .vault--error .vault-door{animation:vault-shake .4s ease-in-out}
-@keyframes vault-spin{from{transform:rotate(0)}55%{transform:rotate(900deg)}78%{transform:rotate(1062deg)}92%{transform:rotate(1074deg)}100%{transform:rotate(1080deg)}} @keyframes vault-glow{0%{filter:brightness(.7)}45%{filter:brightness(1.4)}100%{filter:brightness(1.1)}}
+@keyframes vault-spin{from{transform:rotate(0)}55%{transform:rotate(900deg)}78%{transform:rotate(1062deg)}92%{transform:rotate(1074deg)}100%{transform:rotate(1080deg)}} @keyframes vault-glow{0%{filter:brightness(.75)}45%{filter:brightness(1.13)}100%{filter:brightness(1.05)}}
 @keyframes vault-bolt{40%{transform:scale(1.18)}to{transform:scale(.25);opacity:.25}}
 @keyframes vault-spark{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}25%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1)}}
 @keyframes vault-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}55%{transform:translateX(6px)}80%{transform:translateX(-3px)}}
+@keyframes vault-swing{0%{transform:rotateY(0)}10%{transform:rotateY(-9deg)}17%{transform:rotateY(-6deg)}30%{transform:rotateY(-24deg)}52%{transform:rotateY(-60deg)}70%{transform:rotateY(-92deg)}82%{transform:rotateY(-112deg)}90%{transform:rotateY(-100deg)}96%{transform:rotateY(-106deg)}100%{transform:rotateY(-104deg)}}
+@keyframes vault-make-room{0%{transform:translateX(0) scale(1)}55%{transform:translateX(18px) scale(.965)}82%{transform:translateX(36px) scale(.94)}100%{transform:translateX(33px) scale(.945)}}
+@keyframes vault-shadow-swing{0%{transform:translateX(0) scaleX(1);opacity:1}70%{transform:translateX(-34px) scaleX(.72);opacity:.75}100%{transform:translateX(-26px) scaleX(.8);opacity:.85}}
 .vault-kicker{position:relative;margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
 .vault-sub{position:relative;margin:0 auto 26px;max-width:38ch;color:#f6e8d8;line-height:1.55}
 .vault-status{position:relative;margin:0 auto 10px;color:#faf6ec;font-size:22px;font-weight:800;line-height:1.4}
@@ -2361,8 +2367,8 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-form button:active{transform:translateY(1px)}
 .vault-note{position:relative;margin:20px 0 0;color:#ecdcc9;font-size:14px;line-height:1.55}
 @media(max-width:639px){.vault{margin:26px auto 44px;padding:36px 22px 30px}.vault-scene{width:min(264px,76vw);margin-bottom:30px}.vault-bolt{width:18px;height:18px}.vault-hinge{width:26px;height:40px}}
-@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important;animation:none!important}.vault-spark{display:none}.vault-scene,.vault-sweep{animation:none!important}.vault-sweep{display:none}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--unlocked .vault-interior::before,.vault--error .vault-door{animation:none!important}.vault-spark{display:none}}
-@media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door,.vault-wheel,.vault-frame{border-color:CanvasText}}</style>`;
+@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important;animation:none!important}.vault-spark{display:none}.vault-scene,.vault-sweep{animation:none!important}.vault-sweep{display:none}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--unlocked .vault-interior::before,.vault--error .vault-door,.vault--unlocked .vault-door,.vault--unlocked .vault-scene,.vault--unlocked .vault-shadow{animation:none!important}.vault-spark{display:none}}
+@media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door-face,.vault-door-back,.vault-wheel,.vault-frame{border-color:CanvasText}}</style>`;
   return page(unlocked ? 'Welcome back' : 'Owner sign-in', inner, head, { noindex: true });
 }
 // Refuses non-owners BEFORE touching data. Used on every moderation
@@ -4597,7 +4603,7 @@ app.get('/browse', async (req, res) => {
             : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.'),
   };
   const stateOpts=`<option value="">All states</option>`+Object.entries(STATE_NAMES).map(([c,n])=>`<option value="${c}"${String(state).toUpperCase()===c?' selected':''}>${esc(n)}</option>`).join('')+`<option value="outside-us"${String(state).toLowerCase()==='outside-us'?' selected':''}>Outside the United States</option>`;
-  res.send(page(heading, `<div class="section-head"><h1>${esc(heading)}</h1></div>
+  res.send(page(heading, `<div class="section-head browse-head"><h1>${esc(heading)}</h1></div>
     <div class="browse-controls"><form action="/browse" method="get" id="browse-form">
       <div class="search"><span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, city, or ZIP" aria-label="Search by name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
       <div class="browse-primary-controls">
@@ -7534,6 +7540,7 @@ const CHAT_SCAFFOLD = new Set(['who', 'which', 'where', 'when', 'whose', 'whom',
   // this set is applied to place phrases.
   'homilies', 'parishes', 'churches', 'best-rated', 'highest-rated', 'top-rated', 'fast', 'faster', 'hello', 'hi', 'hey', 'thanks', 'thank']);
 
+app.get('/api/chat',(req,res)=>res.status(410).json({error:'gone'}));
 app.post('/api/chat',(req,res)=>res.status(410).json({error:'gone'}));
 // ---------- owner moderation (every route gated server side) ----------
 app.get('/owner/login', async (req, res) => {
@@ -8567,7 +8574,7 @@ app.get('/owner/removals',requireOwner,async(req,res)=>{
   const exp=(await pool.query(`UPDATE removal_requests SET status='closed unverified',closed_at=NOW(),token_hash=NULL WHERE status='link sent' AND expires_at<NOW() RETURNING *`)).rows;
   for(const r of exp){const t=removalTemplates('expired',{});await sendSiteMail(r.requester_email,t.subject,t.text);}
   const rem=(await pool.query(`SELECT * FROM removal_requests WHERE status='link sent' AND reminder_sent_at IS NULL AND link_sent_at<NOW()-INTERVAL '7 days'`)).rows;
-  for(const r of rem){await pool.query(`UPDATE removal_requests SET reminder_sent_at=NOW() WHERE id=$1`,[r.id]);if(r.official_email)await sendSiteMail(r.official_email,'Reminder: RateMyFather confirmation','A confirmation link was sent 7 days ago and expires in 7 days. If the priest did not make this request, ignore this message.\n\nRateMyFather\nhttps://ratemyfather.com\n'+SITE_MAILBOX);}
+  for(const r of rem){if(!r.official_email)continue;const sent=await sendSiteMail(r.official_email,'Reminder: RateMyFather confirmation','A confirmation link was sent 7 days ago and expires in 7 days. If the priest did not make this request, ignore this message.\n\nRateMyFather\nhttps://ratemyfather.com\n'+SITE_MAILBOX);if(sent)await pool.query(`UPDATE removal_requests SET reminder_sent_at=NOW() WHERE id=$1`,[r.id]);}
  }catch(e){console.error('removal sweep',e.message);}
  const rows=(await pool.query(`SELECT rr.*,p.name,p.parish,p.city,p.state,p.website_url FROM removal_requests rr LEFT JOIN priests p ON p.id=rr.priest_id ORDER BY rr.created_at DESC LIMIT 200`)).rows;
  const body=rows.map(r=>`<article class="card"><h3>${esc(r.name||'Diocesan request')} — ${esc(r.status)}</h3><p>Route: ${esc(r.route)} · Role: ${esc(r.requester_role)} · Requester: ${esc(r.requester_email)}<br>Official: ${esc(r.official_email||'not set')} · Source: ${r.official_source_url?`<a href="${esc(r.official_source_url)}">${esc(r.official_source_url)}</a>`:'not set'}<br>Created ${esc(String(r.created_at))} · Link sent ${esc(String(r.link_sent_at||''))} · Expires ${esc(String(r.expires_at||''))} · Confirmed ${esc(String(r.confirmed_at||''))}</p>
