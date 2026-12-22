@@ -120,6 +120,7 @@ async function main() {
     "const abuseReportHtml = () => '<p>abuse guidance</p>';",
     "const statusLineHtml = () => '';",
     "const CONTACT_EMAIL = 'ratemyfather@gmail.com';",
+    "const INBOUND_EMAIL_LIVE = true;",
     grab(serverSrc, 'function formErrorsHtml'),
     grab(serverSrc, 'function errFor'),
     grab(serverSrc, 'function fieldErrorHtml'),
@@ -146,6 +147,7 @@ async function main() {
   check('add-priest state required select of valid codes', add.includes('<select id="f-state" name="state" required') && add.includes('<option value="PA">Pennsylvania</option>') && add.includes('<option value="PR">Puerto Rico</option>'));
   const corr = F.correctionFormHtml(9, { type: 'reply', details: 'My reply' }, [{ field: 'details', message: 'Details are required.' }]);
   check('correction preserved type/details', corr.includes('<option value="reply" selected>') && corr.includes('>My reply</textarea>'));
+  check('correction removal outcome choice (L-1)', corr.includes('name="outcome" value="remove"') && corr.includes('Keep the listing with ratings off'));
   const legal = F.legalFormHtml({ contact: 'a@b.example' }, [{ field: 'details', message: 'Notice text is required.' }]);
   check('legal preserved contact', legal.includes('value="a@b.example"') && legal.includes('href="#f-details"'));
 

@@ -33,6 +33,10 @@ const { cleanSourceTitle, normalizeParishName } = require('./lib/data-quality');
 const sourceFreshness = require('./lib/source-freshness');
 const seo = require('./lib/seo');
 const { isCacheablePublicPage, storeBody: cacheStoreBody, renderBody: cacheRenderBody, PublicPageCache } = require('./lib/page-cache');
+const inboundEmail = require('./lib/inbound-email');
+const totpLib = require('./lib/totp');
+const { qrSvg } = require('./lib/qr');
+const { selectCountedIds } = require('./lib/duplicate-counting');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -425,6 +429,7 @@ function publicFormGuard(req, res, next) {
   if (age < FORM_MIN_MS || age > FORM_MAX_MS) return refuse();
   return next();
 }
+app.use('/api/inbound-email', express.json({ limit: '256kb' }));
 app.use(express.urlencoded({ extended: true, limit: '50kb' }));
 app.use(express.json({ limit: '50kb' }));
 // Untyped HTTP input stops here (lib/site-rules.js): repeated/object
@@ -664,6 +669,30 @@ const GONE_LIFE_SQL = `'removed','opted_out','laicized'`;
 function publicReviewSql(a = 'reviews') {
   return `${a}.status='approved' AND EXISTS (SELECT 1 FROM priests pub_p WHERE pub_p.id=${a}.priest_id AND pub_p.status='approved' AND COALESCE(pub_p.life_status,'') NOT IN (${GONE_LIFE_SQL}))`;
 }
+// L-4: score aggregates read counted reviews only. Written
+// review cards and true review totals keep using
+// publicReviewSql, so both duplicates stay on file and visible;
+// one of them simply does not move the score.
+function countedReviewSql(a = 'reviews') {
+  return `${publicReviewSql(a)} AND COALESCE(${a}.counts_toward_score, TRUE)`;
+}
+async function recomputeDuplicateCounting(priestId) {
+  try {
+    const params = priestId ? [priestId] : [];
+    const { rows } = await pool.query(
+      `SELECT id, priest_id, pace, homily, likability, created_at, counts_toward_score
+       FROM reviews WHERE status='approved'${priestId ? ' AND priest_id=$1' : ''}`, params);
+    const counted = selectCountedIds(rows);
+    const flipOff = rows.filter((r) => r.counts_toward_score && !counted.has(r.id)).map((r) => r.id);
+    const flipOn = rows.filter((r) => !r.counts_toward_score && counted.has(r.id)).map((r) => r.id);
+    if (flipOff.length) await pool.query('UPDATE reviews SET counts_toward_score=FALSE WHERE id=ANY($1)', [flipOff]);
+    if (flipOn.length) await pool.query('UPDATE reviews SET counts_toward_score=TRUE WHERE id=ANY($1)', [flipOn]);
+    return { examined: rows.length, counted: counted.size, flipOff: flipOff.length, flipOn: flipOn.length };
+  } catch (e) {
+    console.error('duplicate counting recompute failed', e.message);
+    return null;
+  }
+}
 function publicResponseSql(a = 'priest_responses') {
   return `EXISTS (SELECT 1 FROM priests pub_p WHERE pub_p.id=${a}.priest_id AND pub_p.status='approved' AND COALESCE(pub_p.life_status,'') NOT IN (${GONE_LIFE_SQL}))`;
 }
@@ -718,7 +747,7 @@ async function statsFor(ids) {
   const { rows } = await pool.query(
     `SELECT priest_id, COUNT(*)::int AS n, COUNT(DISTINCT source_token_hash)::int AS sources, AVG(pace) AS pace, AVG(homily) AS homily,
             AVG(likability) AS likability FROM reviews
-     WHERE priest_id = ANY($1) AND ${publicReviewSql()} GROUP BY priest_id`, [ids]);
+     WHERE priest_id = ANY($1) AND ${countedReviewSql()} GROUP BY priest_id`, [ids]);
   for (const r of rows) out[r.priest_id] = r;
   return out;
 }
@@ -768,7 +797,7 @@ let globalMeansCache = { at: 0, pace: 3.45, homily: 3.75, likability: 3.92 };
 async function globalMeans() {
   if (globalMeansCache.at && Date.now() - globalMeansCache.at < 5 * 60 * 1000) return globalMeansCache;
   try {
-    const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE ${publicReviewSql()}`);
+    const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE ${countedReviewSql()}`);
     if (rows[0] && rows[0].pace != null) {
       globalMeansCache = { at: Date.now(), pace: Number(rows[0].pace), homily: Number(rows[0].homily), likability: Number(rows[0].likability) };
     }
@@ -801,7 +830,7 @@ async function rankingCounts() {
 }
 async function approvedReviewTotal() { return (await rankingCounts()).n; }
 let qualifiedCache={at:0,n:0};
-async function qualifiedPriestCount(){if(qualifiedCache.at&&Date.now()-qualifiedCache.at<300000)return qualifiedCache.n;try{const r=await pool.query(`SELECT COUNT(*)::int AS n FROM (SELECT r.priest_id FROM reviews r JOIN priests p ON p.id=r.priest_id WHERE ${publicReviewSql('r')} AND COALESCE(p.ratings_off,false)=false GROUP BY r.priest_id HAVING COUNT(*)>=3 AND COUNT(DISTINCT r.source_token_hash)>=3) t`);qualifiedCache={at:Date.now(),n:r.rows[0].n};}catch(e){}return qualifiedCache.n;}
+async function qualifiedPriestCount(){if(qualifiedCache.at&&Date.now()-qualifiedCache.at<300000)return qualifiedCache.n;try{const r=await pool.query(`SELECT COUNT(*)::int AS n FROM (SELECT r.priest_id FROM reviews r JOIN priests p ON p.id=r.priest_id WHERE ${countedReviewSql('r')} AND COALESCE(p.ratings_off,false)=false GROUP BY r.priest_id HAVING COUNT(*)>=3 AND COUNT(DISTINCT r.source_token_hash)>=3) t`);qualifiedCache={at:Date.now(),n:r.rows[0].n};}catch(e){}return qualifiedCache.n;}
 // Demo-port qualifier (Dec 17, 2026): the demo's Top rated section
 // states how few priests are rated, from live counts. Adapted to the
 // live headline population, with the denominator named: rated
@@ -4405,7 +4434,7 @@ app.get('/browse', async (req, res) => {
     const col = FILTERS[filter];
     const whereP = [...where.map(qualifyPriestFragment), ...dirCondsP];
     const relP = relevance ? qualifyPriestFragment(relevance) : null;
-    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    const fsql = `SELECT p.*, ${relP ? `${relP} AS relevance, ` : ''}COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' AND COALESCE(r.counts_toward_score,TRUE) WHERE ${whereP.join(' AND ')} GROUP BY p.id ORDER BY ${relP ? 'relevance DESC, ' : ''}${shrunkSql(`AVG(r.${col})`, means[col])} DESC, COUNT(r.id) DESC, p.id LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     try {
       // The page rows and the total count are independent queries;
       // run them together (performance pass, Dec 3, 2026).
@@ -4427,7 +4456,7 @@ app.get('/browse', async (req, res) => {
       : sort === 'most'
         ? `(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.n DESC, s.rank_score DESC, ${nameSortSql('priests.name')}, priests.id`
         : `(CASE WHEN s.n IS NULL THEN 1 ELSE 0 END), s.latest DESC NULLS LAST, ${nameSortSql('priests.name')}, priests.id`;
-    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, MAX(created_at) AS latest, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${whereAll.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
+    const sql = `SELECT priests.*, s.n AS n, s.pace AS pace, s.homily AS homily, s.likability AS likability FROM priests LEFT JOIN (SELECT priest_id, COUNT(*)::int AS n, AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability, MAX(created_at) AS latest, (AVG(homily) + AVG(likability)) / 2 AS overall, ((COUNT(*) * ((AVG(homily) + AVG(likability)) / 2) + ${RANK_PRIOR_WEIGHT} * ${meansOverallC(means).toFixed(4)}) / (COUNT(*) + ${RANK_PRIOR_WEIGHT})) AS rank_score FROM reviews WHERE status='approved' AND COALESCE(counts_toward_score,TRUE) GROUP BY priest_id) s ON s.priest_id = priests.id WHERE ${whereAll.join(' AND ')} ORDER BY ${order} LIMIT ${PAGE_SIZE} OFFSET ${offset}`;
     let rows = [];
     // The total count does not depend on the page rows; start it now
     // and collect it after (performance pass, Dec 3, 2026).
@@ -4442,7 +4471,7 @@ app.get('/browse', async (req, res) => {
     // score first, then priests with reviews, then A to Z. Search
     // relevance stays first for a text search, with the same
     // score/reviews order breaking ties.
-    const scoreFirstSql = `(COALESCE(priests.ratings_off, false) = false AND COALESCE((SELECT COUNT(*) >= 3 AND COUNT(DISTINCT rv.source_token_hash) >= 3 FROM reviews rv WHERE rv.priest_id = priests.id AND rv.status = 'approved'), false)) DESC, EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = priests.id AND rv.status = 'approved') DESC`;
+    const scoreFirstSql = `(COALESCE(priests.ratings_off, false) = false AND COALESCE((SELECT COUNT(*) >= 3 AND COUNT(DISTINCT rv.source_token_hash) >= 3 FROM reviews rv WHERE rv.priest_id = priests.id AND rv.status = 'approved' AND COALESCE(rv.counts_toward_score,TRUE)), false)) DESC, EXISTS (SELECT 1 FROM reviews rv WHERE rv.priest_id = priests.id AND rv.status = 'approved') DESC`;
     let sql = sort === 'name'
       ? `SELECT * FROM priests WHERE ${whereAll.join(' AND ')} ORDER BY ${nameSortSql('name')}, id LIMIT ${PAGE_SIZE} OFFSET ${offset}`
       : relevance
@@ -4975,7 +5004,8 @@ function reviewFormHtml(p, values = {}, errors = []) {
 
 app.get('/priest/:id', async (req, res) => {
   if(/^0\d+$/.test(req.params.id)) return res.redirect(301,req.path.replace(/\/priest\/0+(\d+)/,'/priest/$1'));
-  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
+  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND ${priestPublicStatusSql()}`, [req.params.id]);
+  if (rows.length && rows[0].status === 'hidden_test') res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   if (!rows.length) {
     // A merged loser's shared/indexed link redirects to the survivor.
     try {
@@ -5037,7 +5067,7 @@ app.get('/priest/:id', async (req, res) => {
               CASE WHEN $2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4 THEN 0
                    WHEN $3 <> '' AND $4 <> '' AND p2.city = $3 AND p2.state = $4 THEN 1
                    ELSE 2 END AS tier
-       FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved'
+       FROM priests p2 LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status='approved' AND COALESCE(r.counts_toward_score,TRUE)
        WHERE p2.status='approved' AND (COALESCE(p2.life_status,'') NOT IN (${INACTIVE_LIFE}) AND ((p2.parish IS DISTINCT FROM 'Retired' AND p2.parish IS DISTINCT FROM 'Laicized' AND p2.parish IS DISTINCT FROM 'Suspended' AND p2.parish IS DISTINCT FROM 'Leave of Absence') OR p2.life_status = 'active'))
          AND p2.id <> $1
          AND (($2 <> '' AND $3 <> '' AND $4 <> '' AND p2.parish = $2 AND p2.city = $3 AND p2.state = $4)
@@ -5289,7 +5319,7 @@ app.get('/priest/:id', async (req, res) => {
 
 app.get('/priest/:id/review', async (req, res) => {
   if(/^0\d+$/.test(req.params.id)) return res.redirect(301,req.path.replace(/\/priest\/0+(\d+)/,'/priest/$1'));
-  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [req.params.id]);
+  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND ${priestPublicStatusSql()}`, [req.params.id]);
   if (!rows.length) return sendErrorPage(res, 404, notFoundPage());
   const p = rows[0];
   if (['removed', 'opted_out', 'laicized'].includes(p.life_status)) {
@@ -5317,7 +5347,7 @@ ${reviewFormHtml(p)}`, reviewFormHead(), { canonical: `/priest/${p.id}/review`, 
 // duplicate and burst checks themselves are unchanged.
 app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => {
   const pid = Number(req.params.id);
-  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved'`, [pid]);
+  const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND ${priestPublicStatusSql()}`, [pid]);
   if (!rows.length) return sendErrorPage(res,404,notFoundPage());
   if (!canReview(rows[0])) return res.status(403).send(page('Ratings closed', '<h1>New ratings are closed for this priest.</h1>', '', { noindex: true }));
   // A-2: validation failures re-render the form with the visitor's
@@ -5396,6 +5426,7 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
     [pid, pace, homily, likability, null, massContext || null, attendance || null, body || null, status, token, abuseFlag, flagReason, bHash, visitTiming]);
   await audit(status === 'approved' ? 'review_auto_approved' : 'review_held', 'review', ins.rows[0].id, flagReason);
+  if (status === 'approved') await recomputeDuplicateCounting(pid);
   // K-3: an approved review clears the profile's cached page (and
   // the count-printing aggregate pages) at once. Owner approval
   // clears everything via invalidatePublicCaches.
@@ -5492,6 +5523,9 @@ function correctionFormHtml(priestOrId, values = {}, errors = []) {
     <p><label for="f-type">Type:</label> <select id="f-type" name="type" required${fieldAria(errors, 'type')}><option value="correction"${type === 'correction' ? ' selected' : ''}>Correction</option><option value="reply"${type === 'reply' ? ' selected' : ''}>Right of reply</option><option value="removal"${type === 'removal' ? ' selected' : ''}>Removal request</option></select>${fieldErrorHtml(errors, 'type')}</p>
     <p><label for="f-details">Details (required for a correction or reply; optional for removal, no reason needed):</label><br><textarea id="f-details" name="details" rows="5" maxlength="3000"${fieldAria(errors, 'details')}>${v('details')}</textarea>${fieldErrorHtml(errors, 'details')}</p>
     <p><label for="f-role">I am:</label> <select id="f-role" name="role"><option value="">Choose</option><option value="priest"${values.role==='priest'?' selected':''}>I am this priest</option><option value="office"${values.role==='office'?' selected':''}>I work for his parish or diocese and act at his request</option><option value="someone_else"${values.role==='someone_else'?' selected':''}>Someone else</option></select></p>
+    ${INBOUND_EMAIL_LIVE ? `<fieldset><legend>If this is a removal request, choose the outcome:</legend>
+    <p><label><input type="radio" name="outcome" value="remove"${values.outcome === 'remove' ? ' checked' : ''}> Remove the profile and its reviews</label></p>
+    <p><label><input type="radio" name="outcome" value="ratings_off"${values.outcome === 'ratings_off' ? ' checked' : ''}> Keep the listing with ratings off</label></p></fieldset>` : ''}
     <p><label for="f-contact">Email (required for removal, never published):</label> <input id="f-contact" name="contact" type="email" maxlength="200" value="${v('contact')}"></p>
     <p><label><input type="checkbox" name="agree" required> I agree to the Terms of Use and Content Policy.</label></p>
     <button type="submit">Submit</button></form>`;
@@ -5585,7 +5619,16 @@ app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res)
   res.send(page('Report received', '<h1>Report received</h1><p>Thank you. The report has been flagged for the moderation queue. Nothing has been removed by this report alone.</p>'));
 });
 
-// Round 7 Part B removal verification
+// Round 7 Part B removal verification, Round 8 L-1 inbound email.
+// INBOUND_EMAIL_LIVE=1 flips the public form to the incoming-
+// email flow once DNS routes remove@ to the handler; until then
+// the current form stays in place (brief fallback) and the
+// handler answers 503 without its shared secret.
+const INBOUND_EMAIL_LIVE = process.env.INBOUND_EMAIL_LIVE === '1';
+const ALLOW_HIDDEN_TEST = process.env.RMF_ALLOW_HIDDEN_TEST === '1';
+function priestPublicStatusSql() {
+  return ALLOW_HIDDEN_TEST ? "status IN ('approved','hidden_test')" : "status='approved'";
+}
 const FREE_MAIL=new Set(['gmail.com','yahoo.com','outlook.com','hotmail.com','aol.com','icloud.com','me.com','proton.me','protonmail.com']);
 const SITE_MAILBOX=process.env.SITE_MAILBOX||'ratemyfather@gmail.com';
 function hostOf(u){try{return new URL(u).hostname.replace(/^www\./,'').toLowerCase();}catch(e){return '';}}
@@ -5605,6 +5648,7 @@ async function officialDomains(priest){
  const urls=[priest.website_url];
  try{const r=await pool.query(`SELECT source_url FROM verification_facts WHERE priest_id=$1 AND status='current'`,[priest.id]);urls.push(...r.rows.map(x=>x.source_url));}catch(e){}
  try{const r=await pool.query(`SELECT website_url FROM parishes WHERE name=$1 AND city=$2 AND state=$3`,[priest.parish,priest.city,priest.state]);urls.push(...r.rows.map(x=>x.website_url));}catch(e){}
+ try{if(priest.diocese_code){const r=await pool.query(`SELECT source_url FROM diocesan_sources WHERE diocese_codes @> ARRAY[$1]`,[priest.diocese_code]);urls.push(...r.rows.map(x=>x.source_url));}}catch(e){}
  return [...new Set(urls.map(hostOf).filter(Boolean))];
 }
 async function issueRemovalLink(reqRow,priest,officialEmail,sourceUrl){
@@ -5616,21 +5660,144 @@ async function issueRemovalLink(reqRow,priest,officialEmail,sourceUrl){
  const sent=await sendSiteMail(officialEmail,t.subject,t.text);
  return{sent,link,expires};
 }
-async function applyRemovalOutcome(reqRow,outcome){
+async function applyRemovalOutcome(reqRow,outcome,opts={}){
  const ids=reqRow.priest_ids&&reqRow.priest_ids.length?reqRow.priest_ids:[reqRow.priest_id];
  for(const id of ids){
   if(outcome==='remove')await pool.query(`UPDATE priests SET life_status='removed',ratings_off=false WHERE id=$1`,[id]);
   else await pool.query(`UPDATE priests SET ratings_off=true WHERE id=$1`,[id]);
  }
- await pool.query(`UPDATE removal_requests SET status='confirmed',outcome=$1,confirmed_at=NOW(),token_hash=NULL,code_hash=NULL WHERE id=$2`,[outcome,reqRow.id]);
+ await pool.query(`UPDATE removal_requests SET status='confirmed',outcome=$1,confirmed_at=NOW(),token_hash=NULL,code_hash=NULL,code_encrypted=NULL WHERE id=$2`,[outcome,reqRow.id]);
  invalidatePublicCaches();
+ if(opts.sendMail===false)return;
  const text=`Your RateMyFather request is confirmed. ${outcome==='remove'?'The listing and its reviews have been unpublished.':'The listing remains with ratings turned off.'}\n\nRateMyFather\nhttps://ratemyfather.com\n${SITE_MAILBOX}`;
  await sendSiteMail(reqRow.requester_email,'Your RateMyFather request is confirmed',text);
  if(reqRow.official_email&&reqRow.official_email!==reqRow.requester_email)await sendSiteMail(reqRow.official_email,'RateMyFather request confirmed',text);
 }
 
+// ---- L-1 incoming-email confirmation ----
+async function createInboundRemovalRequest({ priestIds, requesterEmail, role, outcome, sourceToken, dioceseCode }) {
+  const code = inboundEmail.generateCode();
+  const statusToken = crypto.randomBytes(24).toString('hex'); // hex: the lowercase-redirect middleware would mangle a mixed-case token
+  const ins = await pool.query(
+    `INSERT INTO removal_requests
+       (priest_id, priest_ids, requester_email, requester_role, route, status, source_token_hash,
+        diocese_code, chosen_outcome, code_hash, code_encrypted, status_token_hash, expires_at)
+     VALUES ($1,$2,$3,$4,'inbound_email','received',$5,$6,$7,$8,$9,$10,NOW() + INTERVAL '14 days')
+     RETURNING *`,
+    [priestIds[0], priestIds, requesterEmail, role, sourceToken, dioceseCode || null, outcome,
+     inboundEmail.codeHash(code), totpLib.encryptText(code, atRestBase()),
+     crypto.createHash('sha256').update(statusToken).digest('hex')]);
+  return { row: ins.rows[0], code, statusToken };
+}
+function removalStatusHtml(row, code) {
+  const outcomeText = row.chosen_outcome === 'ratings_off'
+    ? 'keep the listing with ratings off' : 'remove the profile and its reviews';
+  if (row.status === 'confirmed') {
+    return `<h1>Confirmed.</h1><p>Your request was confirmed from an official parish or diocesan address, and the choice has taken effect: ${row.outcome === 'ratings_off' ? 'the listing remains with ratings turned off.' : 'the profile and its reviews have been unpublished.'} Thank you, and thank you for your ministry.</p>`;
+  }
+  if (row.status === 'closed unverified') {
+    return `<h1>Not confirmed.</h1><p>This request was not confirmed within 14 days, so nothing has changed. It can be started again from the priest's profile.</p>`;
+  }
+  const nonmatch = row.last_inbound_result && row.last_inbound_result !== 'confirmed'
+    ? `<p class="notice">${esc(inboundEmail.NONMATCH_STATUS)}</p>` : '';
+  return `<h1>Confirm your request</h1>
+  <p>Thank you. We honor every removal request from a listed priest, and no reason is needed. Your chosen outcome: <strong>${esc(outcomeText)}</strong>. Nothing changes until the request is confirmed.</p>
+  ${nonmatch}
+  <p>To confirm, send an email containing this code to <strong>remove@ratemyfather.com</strong> from an address at your parish or diocese.</p>
+  <p class="rcode verse-of-day"><strong>${esc(code || '')}</strong></p>
+  <p>Send it from the address listed on the parish or diocesan website, or ask the diocesan office to send it. The code works for 14 days. This page is private: keep its address to check the status.</p>`;
+}
+async function expireRemovalRequestIfDue(row) {
+  if (row && ['received', 'link sent'].includes(row.status) && row.expires_at && new Date(row.expires_at) < new Date()) {
+    await pool.query(`UPDATE removal_requests SET status='closed unverified', closed_at=NOW(), code_hash=NULL, code_encrypted=NULL, token_hash=NULL WHERE id=$1`, [row.id]);
+    row.status = 'closed unverified';
+  }
+  return row;
+}
+app.get('/removal/status/:token', async (req, res) => {
+  const hash = crypto.createHash('sha256').update(String(req.params.token || '')).digest('hex');
+  let row = (await pool.query('SELECT * FROM removal_requests WHERE status_token_hash=$1', [hash])).rows[0];
+  if (!row) return sendErrorPage(res, 404, notFoundPage());
+  row = await expireRemovalRequestIfDue(row);
+  const code = row.code_encrypted ? totpLib.decryptText(row.code_encrypted, atRestBase()) : null;
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  res.send(page('Request status', removalStatusHtml(row, code), '', { noindex: true }));
+});
+// The handler the mail provider's worker posts to. Authenticated
+// by a shared secret only the worker and this server hold; the
+// Authentication-Results it carries are the provider's, set on
+// receipt, which is what makes a forged sender detectable.
+app.post('/api/inbound-email', publicCsrf, async (req, res) => {
+  const secret = process.env.INBOUND_EMAIL_SECRET || '';
+  if (!secret) return res.status(503).json({ ok: false, result: 'inbound email not configured' });
+  const supplied = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const a = crypto.createHash('sha256').update(supplied).digest();
+  const b = crypto.createHash('sha256').update(secret).digest();
+  if (!crypto.timingSafeEqual(a, b)) return res.status(401).json({ ok: false, result: 'unauthorized' });
+  const body = req.body || {};
+  const from = strField(body.from, 320);
+  const to = strField(body.to, 320).toLowerCase();
+  const text = `${strField(body.subject, 500)}\n${typeof body.text === 'string' ? body.text.slice(0, 65536) : ''}`;
+  const messageId = strField(body.messageId, 500) || null;
+  const logResult = async (result, requestId) => {
+    try {
+      await pool.query('INSERT INTO inbound_email_log (message_id, from_address, removal_request_id, result) VALUES ($1,$2,$3,$4) ON CONFLICT (message_id) DO NOTHING',
+        [messageId, from || null, requestId || null, result]);
+    } catch (e) { console.error('inbound log failed', e.message); }
+  };
+  if (messageId) {
+    const seen = (await pool.query('SELECT result FROM inbound_email_log WHERE message_id=$1', [messageId]).catch(() => ({ rows: [] }))).rows[0];
+    if (seen) return res.json({ ok: seen.result === 'confirmed', result: seen.result, duplicate: true });
+  }
+  if (!/^remove(\+[^@]*)?@ratemyfather\.com$/.test(to)) {
+    await logResult('wrong-recipient', null);
+    return res.json({ ok: false, result: 'wrong-recipient' });
+  }
+  const codes = inboundEmail.extractCodes(text);
+  let row = null;
+  for (const code of codes) {
+    row = (await pool.query(
+      `SELECT * FROM removal_requests WHERE code_hash=$1 AND status IN ('received','link sent') ORDER BY created_at DESC LIMIT 1`,
+      [inboundEmail.codeHash(code)])).rows[0];
+    if (row) break;
+  }
+  if (!row) { await logResult('no-matching-code', null); return res.json({ ok: false, result: 'no-matching-code' }); }
+  row = await expireRemovalRequestIfDue(row);
+  if (row.status === 'closed unverified') { await logResult('expired', row.id); return res.json({ ok: false, result: 'expired' }); }
+  const ids = row.priest_ids && row.priest_ids.length ? row.priest_ids : [row.priest_id];
+  const priests = (await pool.query('SELECT * FROM priests WHERE id=ANY($1)', [ids])).rows;
+  const domains = [];
+  for (const pr of priests) domains.push(...await officialDomains(pr));
+  const dioceseCodes = [...new Set([row.diocese_code, ...priests.map((pr) => pr.diocese_code)].filter(Boolean))];
+  const published = (await pool.query(
+    `SELECT email, source_url FROM published_contact_emails
+     WHERE priest_id=ANY($1) OR diocese_code=ANY($2)
+        OR parish_id IN (SELECT id FROM parishes WHERE (name, city, state) IN
+             (SELECT parish, city, state FROM priests WHERE id=ANY($1)))`,
+    [ids, dioceseCodes]).catch(() => ({ rows: [] }))).rows;
+  const verdict = inboundEmail.matchSender({
+    from, authHeader: strField(body.authenticationResults, 2000),
+    officialDomains: [...new Set(domains)], publishedEmails: published,
+  });
+  if (!verdict.ok) {
+    await pool.query('UPDATE removal_requests SET last_inbound_at=NOW(), last_inbound_from=$1, last_inbound_result=$2 WHERE id=$3',
+      [verdict.from ? verdict.from.address : from, verdict.reason, row.id]);
+    await logResult(verdict.reason, row.id);
+    await audit('removal_inbound_refused', 'removal_request', row.id, verdict.reason);
+    return res.json({ ok: false, result: verdict.reason });
+  }
+  const outcome = row.chosen_outcome === 'ratings_off' ? 'ratings_off' : 'remove';
+  await pool.query('UPDATE removal_requests SET route=$1, official_email=$2, official_source_url=$3, last_inbound_at=NOW(), last_inbound_from=$2, last_inbound_result=$4 WHERE id=$5',
+    ['inbound_email', verdict.from.address, verdict.sourceUrl, 'confirmed', row.id]);
+  row.official_email = verdict.from.address;
+  await applyRemovalOutcome(row, outcome, { sendMail: false });
+  await logResult('confirmed', row.id);
+  await audit('removal_confirmed_inbound', 'removal_request', row.id, verdict.reason);
+  return res.json({ ok: true, result: 'confirmed', outcome });
+});
+
 app.get('/priest/:id/correct', async (req, res) => {
-  const hit = (await pool.query(`SELECT * FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [req.params.id])).rows[0];
+  const hit = (await pool.query(`SELECT * FROM priests WHERE id=$1 AND ${priestPublicStatusSql()} AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [req.params.id])).rows[0];
   if (!hit) return sendErrorPage(res, 404, notFoundPage());
   const type = ['correction', 'reply', 'removal'].includes(req.query.type) ? req.query.type : 'correction';
   return res.send(page('Correction or removal request',
@@ -5645,7 +5812,7 @@ app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   if (!details && req.body.type !== 'removal') return fail([{ field: 'details', message: 'Details are required for a correction or reply. A removal request needs no reason.' }]);
   if (details.length > 3000) return fail([{ field: 'details', message: 'Details must be 3000 characters or fewer.' }]);
   const type = req.body.type;
-  if (!(await pool.query(`SELECT 1 FROM priests WHERE id=$1 AND status='approved' AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [priestId])).rows.length) {
+  if (!(await pool.query(`SELECT 1 FROM priests WHERE id=$1 AND ${priestPublicStatusSql()} AND COALESCE(life_status,'') NOT IN (${GONE_LIFE_SQL})`, [priestId])).rows.length) {
     return fail([{ field: 'details', message: 'That priest is not in the directory.' }]);
   }
   const contact = strField(req.body.contact, 200) || null;
@@ -5659,6 +5826,13 @@ app.post('/correction', publicCsrf, publicFormGuard, submitLimiter, async (req, 
     const token=sourceTokenHash(req);
     const recent=await pool.query(`SELECT COUNT(*)::int AS n FROM removal_requests WHERE source_token_hash=$1 AND created_at>NOW()-INTERVAL '1 day'`,[token]);
     if(recent.rows[0].n>=3) return res.status(429).send(page('Too many requests','<h1>Too many requests today.</h1>','',{noindex:true}));
+    if(INBOUND_EMAIL_LIVE){
+      const outcome=strField(req.body.outcome);
+      if(!['remove','ratings_off'].includes(outcome)) return fail([{field:'outcome',message:'Please choose: remove the profile and its reviews, or keep the listing with ratings off.'}]);
+      const created=await createInboundRemovalRequest({priestIds:[priestId],requesterEmail:contact,role,outcome,sourceToken:token,dioceseCode:priest.diocese_code});
+      await audit('removal_request_received','removal_request',created.row.id,'inbound_email');
+      return res.redirect(303,`/removal/status/${created.statusToken}`);
+    }
     const domains=await officialDomains(priest); const dom=emailDomain(contact);
     const route=(!FREE_MAIL.has(dom)&&domains.includes(dom))?'automatic':'lookup';
     const ins=await pool.query(`INSERT INTO removal_requests (priest_id,priest_ids,requester_email,requester_role,route,status,source_token_hash) VALUES ($1,ARRAY[$1],$2,$3,$4,'received',$5) RETURNING *`,[priestId,contact,role,route,token]);
@@ -5701,13 +5875,20 @@ app.post('/removal/code',publicCsrf,publicFormGuard,submitLimiter,async(req,res)
  await applyRemovalOutcome(row,req.body.outcome==='ratings_off'?'ratings_off':'remove');
  res.send(page('Confirmed','<h1>Confirmed.</h1>','',{noindex:true}));
 });
-app.get('/diocese-request',(req,res)=>res.send(page('Diocesan request',`<h1>Diocesan office request</h1><p>One request may cover several named priests. Confirmation goes to an address published by the diocese.</p><form method="post" action="/diocese-request">${formGuardFields()}<p><label>Diocese code <input name="diocese_code" required maxlength="20"></label></p><p><label>Priest profile numbers, comma separated <input name="priest_ids" required></label></p><p><label>Your diocesan email <input name="contact" type="email" required></label></p><p><label><input type="checkbox" name="agree" required> I agree to the Terms of Use and Content Policy.</label></p><button class="btn">Submit</button></form>`,'',{noindex:true})));
+app.get('/diocese-request',(req,res)=>res.send(page('Diocesan request',`<h1>Diocesan office request</h1><p>One request may cover several named priests. Confirmation goes to an address published by the diocese.</p><form method="post" action="/diocese-request">${formGuardFields()}<p><label>Diocese code <input name="diocese_code" required maxlength="20"></label></p><p><label>Priest profile numbers, comma separated <input name="priest_ids" required></label></p><p><label>Your diocesan email <input name="contact" type="email" required></label></p>${INBOUND_EMAIL_LIVE?'<fieldset><legend>Choose the outcome:</legend><p><label><input type="radio" name="outcome" value="remove"> Remove the profiles and their reviews</label></p><p><label><input type="radio" name="outcome" value="ratings_off"> Keep the listings with ratings off</label></p></fieldset>':''}<p><label><input type="checkbox" name="agree" required> I agree to the Terms of Use and Content Policy.</label></p><button class="btn">Submit</button></form>`,'',{noindex:true})));
 app.post('/diocese-request',publicCsrf,publicFormGuard,submitLimiter,async(req,res)=>{
  const ids=String(req.body.priest_ids||'').split(',').map(x=>Number(x.trim())).filter(x=>Number.isInteger(x)&&x>0).slice(0,200);
  const email=strField(req.body.contact,200);const code=strField(req.body.diocese_code,20).toUpperCase();
  if(!ids.length||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||FREE_MAIL.has(emailDomain(email)))return res.status(400).send(page('Not submitted','<h1>Use an address on the diocese domain and name each priest.</h1>','',{noindex:true}));
  const priests=(await pool.query(`SELECT * FROM priests WHERE id=ANY($1) AND diocese_code=$2`,[ids,code])).rows;
  if(priests.length!==ids.length)return res.status(400).send(page('Not submitted','<h1>Every named priest must belong to that diocese.</h1>','',{noindex:true}));
+ if(INBOUND_EMAIL_LIVE){
+   const outcome=strField(req.body.outcome);
+   if(!['remove','ratings_off'].includes(outcome))return res.status(400).send(page('Not submitted','<h1>Please choose the outcome.</h1>','',{noindex:true}));
+   const created=await createInboundRemovalRequest({priestIds:ids,requesterEmail:email,role:'diocese',outcome,sourceToken:sourceTokenHash(req),dioceseCode:code});
+   await audit('removal_request_received','removal_request',created.row.id,'inbound_email_diocese');
+   return res.redirect(303,`/removal/status/${created.statusToken}`);
+ }
  const domains=[];for(const pr of priests)domains.push(...await officialDomains(pr));
  const route=domains.includes(emailDomain(email))?'automatic':'lookup';
  const ins=await pool.query(`INSERT INTO removal_requests (priest_id,priest_ids,requester_email,requester_role,route,status,source_token_hash,diocese_code) VALUES ($1,$2,$3,'diocese',$4,'received',$5,$6) RETURNING *`,[ids[0],ids,email,route,sourceTokenHash(req),code]);
@@ -6424,7 +6605,7 @@ async function landingTopRated(extraWhere, params, means) {
   if((await qualifiedPriestCount())<10) return [];
   return (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
-     FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     FROM priests p JOIN reviews r ON r.priest_id = p.id AND r.status='approved' AND COALESCE(r.counts_toward_score,TRUE)
      WHERE p.status='approved' AND COALESCE(p.ratings_off,false)=false AND ${CURRENT_US_PARISH_SQL_P} AND ${extraWhere}
      GROUP BY p.id HAVING COUNT(r.id)>=3 AND COUNT(DISTINCT r.source_token_hash)>=3 ORDER BY ${shrunkSql('(AVG(r.homily) + AVG(r.likability)) / 2', meansOverallC(means))} DESC, COUNT(r.id) DESC, p.id LIMIT 6`, params)).rows;
 }
@@ -6754,7 +6935,7 @@ app.get('/state/:state', async (req, res) => {
   ];
   const stateCards = (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
-     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status = 'approved'
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status = 'approved' AND COALESCE(r.counts_toward_score,TRUE)
      WHERE p.status = 'approved' AND ${CURRENT_US_PARISH_SQL_P} AND p.state = $1
      GROUP BY p.id
      ORDER BY (COALESCE(p.ratings_off, false) = false AND COUNT(r.id) >= 3 AND COUNT(DISTINCT r.source_token_hash) >= 3) DESC, (COUNT(r.id) > 0) DESC, ${nameSortSql('p.name')}, p.id
@@ -6847,7 +7028,7 @@ async function locationPage(req, res) {
   const top = await landingTopRated('p.parish=$1 AND p.city=$2 AND p.state=$3', [parish, city, state], means);
   const priests = (await pool.query(
     `SELECT p.*, COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources, AVG(r.pace) AS pace, AVG(r.homily) AS homily, AVG(r.likability) AS likability
-     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
+     FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved' AND COALESCE(r.counts_toward_score,TRUE)
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ((p.parish=$1 AND p.city=$2 AND p.state=$3)
        OR EXISTS (SELECT 1 FROM priest_assignments pa WHERE pa.priest_id=p.id AND pa.parish=$1 AND pa.city=$2 AND pa.state=$3))
      GROUP BY p.id ORDER BY p.name`, [parish, city, state])).rows;
@@ -7348,7 +7529,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> arcade best scores and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded.</li>
   <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4, only after you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you have not chosen, choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Until you choose Allow analytics, the Google script does not load and nothing is sent to Google.</li></ul>
-  <p>Removal requests: we keep the request, the official address we used to confirm it, the page where that address was published, and the dates, for 3 years.</p><p>Service providers that process data to run the site: Render (hosting), Neon (database), Cloudflare (network and security), Google Analytics (visit statistics, as described above), and Ko-fi (only if you choose to tip, on Ko-fi's own site). There is no advertising on this site, and personal information is not sold.</p>
+  <p>Removal requests: we keep the request, the official address that confirmed it and the dates, for 3 years.</p><p>Service providers that process data to run the site: Render (hosting), Neon (database), Cloudflare (network and security), Google Analytics (visit statistics, as described above), and Ko-fi (only if you choose to tip, on Ko-fi's own site). There is no advertising on this site, and personal information is not sold.</p>
   <p>When a priest opts out, the profile, reviews, and responses are unpublished and a suppression record is retained while the opt-out stands so he is not re-added. Held and rejected reviews are retained for moderation and dispute records and are not published.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>
   <h2>Who operates this site</h2>
@@ -7431,7 +7612,7 @@ app.get('/moderation', async (req, res) => {
   <p>Reports, corrections, replies, removal requests and legal notices go to one moderation queue, and a person reads each one. Public buttons only flag an item. They never approve, reject or delete anything. If you give a contact address, you get an answer by email.</p>
   ${responseTimesHtml || '<h2>Response times</h2><p>Report on a review: 3 days. Correction request: 7 days. Legal notice, reply or removal request: acknowledged in 2 business days, decided in 10 days. Privacy request: 30 days.</p>'}
   <h2>Verifying a priest or parish</h2>
-  <p>To confirm a request from a listed priest, we send a one-time link to a contact address published by his parish or diocese. We do not treat a personal email address as proof, and we never ask for identity documents. If the office has no published email, we confirm by phone through the parish office.</p>
+  <p>To confirm a request from a listed priest, we ask for an email carrying a one-time code, sent from an address at his parish or diocese or one published on its website. We do not treat any other address as proof, and we never ask for identity documents.</p>
   <h2>Published replies</h2>
   <p>A listed priest, or his parish office, may send one reply to each review. After the sender is verified, the reply is published under the review and labelled as a response from the priest or the parish. Replies follow the same content rules as reviews.</p>
   <h2>Status of listed priests</h2>
@@ -7848,12 +8029,41 @@ app.get('/owner/login', async (req, res) => {
   res.send(vaultLoginPage());
 });
 
-function ownerTotpOk(code){
-  const secret=String(process.env.OWNER_TOTP_SECRET||'').replace(/\s+/g,'').toUpperCase(); if(!secret) return true;
-  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; let bits=0,val=0; const bytes=[];
-  for(const ch of secret.replace(/=+$/,'')){const idx=alphabet.indexOf(ch); if(idx<0) return false; val=(val<<5)|idx; bits+=5; if(bits>=8){bytes.push((val>>>(bits-8))&255); bits-=8;}}
-  const key=Buffer.from(bytes); const counter=Math.floor(Date.now()/30000);
-  for(const c of [counter-1,counter,counter+1]){const buf=Buffer.alloc(8); buf.writeBigUInt64BE(BigInt(c)); const h=crypto.createHmac('sha1',key).update(buf).digest(); const off=h[h.length-1]&15; const otp=String(((h.readUInt32BE(off)&0x7fffffff)%1000000)).padStart(6,'0'); if(otp===String(code||'').trim()) return true;}
+// L-2 second factor. Required only once enrolled (env secret
+// from the earlier setup, or self-enrolment below); before
+// that, sign-in is the secret alone, so enrolment can never
+// lock the owner out. Recovery codes issued at enrolment are
+// accepted in the same field, once each.
+function atRestBase() { return SESSION_SECRET || OWNER_SECRET; }
+async function ownerTotpRow() {
+  try { return (await pool.query('SELECT * FROM owner_totp WHERE id=1')).rows[0] || null; }
+  catch (e) { return null; }
+}
+async function ownerSecondFactorOk(code) {
+  const envSecret = String(process.env.OWNER_TOTP_SECRET || '').replace(/\s+/g, '').toUpperCase();
+  if (envSecret) return totpLib.verifyTotp(envSecret, code) >= 0;
+  const row = await ownerTotpRow();
+  if (!row || !row.secret_encrypted) return true; // not enrolled yet
+  const secret = totpLib.decryptText(row.secret_encrypted, atRestBase());
+  if (!secret) {
+    // The at-rest key rotated with the owner/session secret.
+    // Never lock the owner out over it: log loudly, allow the
+    // secret-only sign-in, and the dashboard offers re-enrol.
+    console.error('owner TOTP secret does not decrypt (key rotated); second factor bypassed until re-enrolled');
+    return true;
+  }
+  const counter = totpLib.verifyTotp(secret, code);
+  if (counter >= 0) {
+    if (row.last_counter != null && counter <= Number(row.last_counter)) return false; // replay
+    await pool.query('UPDATE owner_totp SET last_counter=$1 WHERE id=1', [counter]).catch(() => {});
+    return true;
+  }
+  const hash = totpLib.recoveryCodeHash(code);
+  if (hash) {
+    const used = await pool.query(
+      'UPDATE owner_recovery_codes SET used_at=NOW() WHERE code_hash=$1 AND used_at IS NULL RETURNING id', [hash]).catch(() => ({ rows: [] }));
+    if (used.rows.length) { await audit('owner_recovery_code_used', 'owner', null, null); return true; }
+  }
   return false;
 }
 app.post('/owner/login', ownerCsrf, async (req, res) => {
@@ -7866,7 +8076,7 @@ app.post('/owner/login', ownerCsrf, async (req, res) => {
   // Timing-safe comparison against the env secret (hash both first so lengths match).
   const a = crypto.createHash('sha256').update(supplied).digest();
   const b = crypto.createHash('sha256').update(OWNER_SECRET).digest();
-  if (!crypto.timingSafeEqual(a, b) || !ownerTotpOk(req.body.code)) {
+  if (!crypto.timingSafeEqual(a, b) || !(await ownerSecondFactorOk(req.body.code))) {
     recordLoginFailure(ip);
     return res.status(403).send(vaultLoginPage({ error: 'That secret did not match. Try again.' }));
   }
@@ -7913,6 +8123,67 @@ app.post('/owner/logout', ownerCsrf, async (req, res) => {
   } catch (e) { console.error('owner session revoke failed', e.message); }
   res.setHeader('Set-Cookie', '__Host-rmf_owner=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0');
   res.redirect('/');
+});
+
+// L-2 self-service enrolment, behind a signed-in owner session.
+// Start creates a pending secret (15 minutes) and shows the QR
+// code to scan; nothing is required at sign-in until Confirm
+// proves the authenticator app holds the secret. Confirm also
+// issues one-time recovery codes, shown once.
+app.post('/owner/totp/start', ownerCsrf, requireOwner, async (req, res) => {
+  if (process.env.OWNER_TOTP_SECRET) return res.redirect(ownerResultUrl('/owner', { ok: true, note: 'totp-already-on' }));
+  const secret = totpLib.generateSecret();
+  await pool.query(
+    `INSERT INTO owner_totp (id, pending_secret_encrypted, pending_expires_at)
+     VALUES (1, $1, NOW() + INTERVAL '15 minutes')
+     ON CONFLICT (id) DO UPDATE SET pending_secret_encrypted=$1, pending_expires_at=NOW() + INTERVAL '15 minutes'`,
+    [totpLib.encryptText(secret, atRestBase())]);
+  const uri = totpLib.otpauthUri(secret);
+  res.send(page('Add an authenticator app', `<h1>Add an authenticator app</h1>
+  <p>Scan this code with your authenticator app, then enter the six-digit code it shows. The second factor is required only from the moment you confirm here, so starting this cannot lock you out. This setup code expires in 15 minutes.</p>
+  <p>${qrSvg(uri, { label: 'QR code to scan with an authenticator app' })}</p>
+  <p>No camera handy? Enter this key in the app instead:<br><strong>${esc(totpLib.groupedSecret(secret))}</strong></p>
+  <form action="/owner/totp/confirm" method="post">
+    <p><label for="totp-code">Six-digit code from the app</label><br>
+    <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" required></p>
+    <button class="btn" type="submit">Confirm and turn on the second factor</button>
+  </form>
+  <p><a href="/owner">Cancel and go back</a></p>`, '', { noindex: true }));
+});
+app.post('/owner/totp/confirm', ownerCsrf, requireOwner, async (req, res) => {
+  const row = await ownerTotpRow();
+  const pending = row && row.pending_secret_encrypted && row.pending_expires_at && new Date(row.pending_expires_at) > new Date()
+    ? totpLib.decryptText(row.pending_secret_encrypted, atRestBase()) : null;
+  const counter = pending ? totpLib.verifyTotp(pending, req.body.code) : -1;
+  if (counter < 0) {
+    return res.status(400).send(page('Code not accepted', `<h1>That code was not accepted.</h1><p>Nothing has changed: sign-in still works as before. Start again from your owner page when ready.</p><p><a href="/owner">Back to your owner page</a></p>`, '', { noindex: true }));
+  }
+  const recovery = totpLib.generateRecoveryCodes(8);
+  await pool.query(
+    `UPDATE owner_totp SET secret_encrypted=pending_secret_encrypted, enrolled_at=NOW(),
+       pending_secret_encrypted=NULL, pending_expires_at=NULL, last_counter=$1 WHERE id=1`, [counter]);
+  await pool.query('DELETE FROM owner_recovery_codes');
+  for (const code of recovery) {
+    await pool.query('INSERT INTO owner_recovery_codes (code_hash) VALUES ($1)', [totpLib.recoveryCodeHash(code)]);
+  }
+  await audit('owner_totp_enrolled', 'owner', null, null);
+  res.send(page('Second factor on', `<h1>Second factor on.</h1>
+  <p>Sign-in now asks for your secret and a code from your authenticator app.</p>
+  <h2>Recovery codes</h2>
+  <p>Save these somewhere safe. Each one works once, in place of the app code, if you lose your phone. They are shown only now.</p>
+  <ul>${recovery.map((c) => `<li><strong>${esc(c)}</strong></li>`).join('')}</ul>
+  <p><a href="/owner">Back to your owner page</a></p>`, '', { noindex: true }));
+});
+app.post('/owner/totp/disable', ownerCsrf, requireOwner, async (req, res) => {
+  // Turning it off needs a current code or a recovery code, so a
+  // borrowed signed-in session alone cannot strip the factor.
+  if (!(await ownerSecondFactorOk(req.body.code))) {
+    return res.status(400).send(page('Code not accepted', `<h1>That code was not accepted.</h1><p>The second factor is still on.</p><p><a href="/owner">Back to your owner page</a></p>`, '', { noindex: true }));
+  }
+  await pool.query('UPDATE owner_totp SET secret_encrypted=NULL, enrolled_at=NULL, last_counter=NULL WHERE id=1');
+  await pool.query('DELETE FROM owner_recovery_codes');
+  await audit('owner_totp_disabled', 'owner', null, null);
+  res.redirect(ownerResultUrl('/owner', { ok: true, note: 'totp-disabled' }));
 });
 
 // Queue page: owner-only. Showing an unauthenticated browser the
@@ -8666,11 +8937,17 @@ app.get('/owner', requireOwner, async (req, res) => {
   // until clicked. Not counted in "needs you".
   const bishopNow = bishopBrowseInclude ? 'Included' : 'Kept out';
   const checkerLabel = { apply: 'On — applies verified changes', research: 'Research only', off: 'Off' }[avModeNow];
-  // K-1/K-2 (Dec 22, 2026): setup guidance and lockout alerts live
-  // here, behind sign-in, never on the public sign-in page.
+  // K-1/K-2 + L-2: setup guidance and lockout alerts live here,
+  // behind sign-in, never on the public sign-in page. Enrolment
+  // is self-service from this card; the factor is required only
+  // after a confirmed enrolment.
+  const totpRow = await ownerTotpRow();
+  const totpEnrolled = !!(totpRow && totpRow.secret_encrypted && totpLib.decryptText(totpRow.secret_encrypted, atRestBase()));
   const totpCard = process.env.OWNER_TOTP_SECRET
     ? `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">On</span></div><p class="owner-why">Sign-in asks for the secret and a code from your authenticator app. Sessions last 12 hours, and signing out revokes access right away.</p></article>`
-    : `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">Off</span></div><p class="owner-why">Setup, when you want it: in Render, open the ratemyfather service, Environment, add OWNER_TOTP_SECRET with a base32 secret from your authenticator app, save, then Manual Deploy. The code field on the sign-in page starts being required from that deploy. Nothing to paste here, and no hurry: the lockout below already stops guessing.</p></article>`;
+    : totpEnrolled
+      ? `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">On</span></div><p class="owner-why">Sign-in asks for the secret and a code from your authenticator app. A recovery code works in place of the app code, once each. To turn it off, enter a current code:</p><form action="/owner/totp/disable" method="post" class="inline-form"><label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label> <button type="submit">Turn off</button></form></article>`
+      : `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">Off</span></div><p class="owner-why">Add an authenticator app when you want it: scan a code, confirm with the six-digit code it shows, and save the recovery codes. It is required only from that confirmation, so starting cannot lock you out. The lockout below already stops guessing in the meantime.</p><form action="/owner/totp/start" method="post" class="inline-form"><button type="submit">Add an authenticator app</button></form></article>`;
   let lockAlertHtml = '';
   try {
     const ack = decisions.get('login_lockout_ack');
@@ -8895,17 +9172,17 @@ app.get('/owner', requireOwner, async (req, res) => {
 app.get('/owner/removals',requireOwner,async(req,res)=>{
  // expiry + reminder sweep on view (also safe to run repeatedly)
  try{
-  const exp=(await pool.query(`UPDATE removal_requests SET status='closed unverified',closed_at=NOW(),token_hash=NULL WHERE status='link sent' AND expires_at<NOW() RETURNING *`)).rows;
+  const exp=(await pool.query(`UPDATE removal_requests SET status='closed unverified',closed_at=NOW(),token_hash=NULL,code_hash=NULL,code_encrypted=NULL WHERE status IN ('received','link sent') AND expires_at IS NOT NULL AND expires_at<NOW() RETURNING *`)).rows;
   for(const r of exp){const t=removalTemplates('expired',{});await sendSiteMail(r.requester_email,t.subject,t.text);}
   const rem=(await pool.query(`SELECT * FROM removal_requests WHERE status='link sent' AND reminder_sent_at IS NULL AND link_sent_at<NOW()-INTERVAL '7 days'`)).rows;
   for(const r of rem){if(!r.official_email)continue;const sent=await sendSiteMail(r.official_email,'Reminder: RateMyFather confirmation','A confirmation link was sent 7 days ago and expires in 7 days. If the priest did not make this request, ignore this message.\n\nRateMyFather\nhttps://ratemyfather.com\n'+SITE_MAILBOX);if(sent)await pool.query(`UPDATE removal_requests SET reminder_sent_at=NOW() WHERE id=$1`,[r.id]);}
  }catch(e){console.error('removal sweep',e.message);}
  const rows=(await pool.query(`SELECT rr.*,p.name,p.parish,p.city,p.state,p.website_url FROM removal_requests rr LEFT JOIN priests p ON p.id=rr.priest_id ORDER BY rr.created_at DESC LIMIT 200`)).rows;
- const body=rows.map(r=>`<article class="card"><h3>${esc(r.name||'Diocesan request')} — ${esc(r.status)}</h3><p>Route: ${esc(r.route)} · Role: ${esc(r.requester_role)} · Requester: ${esc(r.requester_email)}<br>Official: ${esc(r.official_email||'not set')} · Source: ${r.official_source_url?`<a href="${esc(r.official_source_url)}">${esc(r.official_source_url)}</a>`:'not set'}<br>Created ${esc(String(r.created_at))} · Link sent ${esc(String(r.link_sent_at||''))} · Expires ${esc(String(r.expires_at||''))} · Confirmed ${esc(String(r.confirmed_at||''))}</p>
+ const body=rows.map(r=>`<article class="card"><h3>${esc(r.name||'Diocesan request')} — ${esc(r.status)}</h3><p>Route: ${esc(r.route)} · Role: ${esc(r.requester_role)} · Requester: ${esc(r.requester_email)}<br>Official: ${esc(r.official_email||'not set')} · Source: ${r.official_source_url?`<a href="${esc(r.official_source_url)}">${esc(r.official_source_url)}</a>`:'not set'}<br>Created ${esc(String(r.created_at))} · Link sent ${esc(String(r.link_sent_at||''))} · Expires ${esc(String(r.expires_at||''))} · Confirmed ${esc(String(r.confirmed_at||''))}${r.chosen_outcome?` · Chosen outcome: ${esc(r.chosen_outcome)}`:''}${r.last_inbound_result?` · Last inbound email: ${esc(r.last_inbound_result)} from ${esc(r.last_inbound_from||'')}`:''}</p>
  ${r.website_url?`<p><a href="${esc(r.website_url)}">Parish/diocese website</a></p>`:''}
  <form method="post" action="/owner/removal-send/${r.id}">${formGuardFields()}<label>Official published email <input name="official_email" type="email" required></label> <label>Page where published <input name="source_url" type="url" required></label> <button>Send confirmation link</button></form>
- <form method="post" action="/owner/removal-code/${r.id}">${formGuardFields()}<button>Issue six-character code</button></form></article>`).join('')||'<p>No removal requests.</p>';
- res.send(page('Removal requests',`<h1>Removal requests</h1><p>Owner mailbox setup: [requests@ratemyfather.com] with SPF, DKIM and DMARC aligned. DNS records to add are prepared in the Round 7 log. Until SITE_MAIL_FROM and a mail provider are set, links are issued here and must be sent from the site mailbox.</p>${body}`,'',{noindex:true}));
+ <form method="post" action="/owner/rcode/${r.id}">${formGuardFields()}<button>Issue six-character code</button></form></article>`).join('')||'<p>No removal requests.</p>';
+ res.send(page('Removal requests',`<h1>Removal requests</h1><p>${INBOUND_EMAIL_LIVE ? 'Incoming-email confirmation is live: a priest confirms by emailing his code to remove@ratemyfather.com from an official address, and the outcome applies at once. The link and code controls below remain as a fallback.' : 'Incoming-email confirmation is built and waiting on DNS for remove@ratemyfather.com; until then the current form and the link and code controls below are the route. Nothing here needs a mailbox to be read.'}</p>${body}`,'',{noindex:true}));
 });
 app.post('/owner/removal-send/:id',ownerCsrf,requireOwner,async(req,res)=>{
  const row=(await pool.query(`SELECT * FROM removal_requests WHERE id=$1`,[Number(req.params.id)])).rows[0];
@@ -8916,7 +9193,7 @@ app.post('/owner/removal-send/:id',ownerCsrf,requireOwner,async(req,res)=>{
  const r=await issueRemovalLink(row,priest,email,src);
  res.send(page('Link issued',`<h1>Link issued</h1><p>${r.sent?'Sent to the official address.':'Mail provider not configured, so send this link from the site mailbox to the official address:'}</p><p><code>${esc(r.link)}</code></p><p><a href="/owner/removals">Back</a></p>`,'',{noindex:true}));
 });
-app.post('/owner/removal-code/:id',ownerCsrf,requireOwner,async(req,res)=>{
+app.post('/owner/rcode/:id',ownerCsrf,requireOwner,async(req,res)=>{
  const code=crypto.randomBytes(3).toString('hex').toUpperCase();
  const hash=crypto.createHash('sha256').update(code).digest('hex');
  await pool.query(`UPDATE removal_requests SET code_hash=$1,route='phone',expires_at=NOW()+INTERVAL '14 days' WHERE id=$2`,[hash,Number(req.params.id)]);
@@ -9269,9 +9546,15 @@ async function legacyOwner(req, res, fn, back) {
   } catch (e) { failed = true; console.error('owner action failed', req.path, e.message); }
   res.redirect(ownerResultUrl(back || '/owner', r, failed));
 }
-app.post('/owner/review-approve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'approve')));
-app.post('/owner/review-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'reject')));
-app.post('/owner/review-delete/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.reviewDecision(ownerQ, Number(req.params.id), 'delete')));
+async function ownerReviewDecision(id, mode) {
+  const before = (await pool.query('SELECT priest_id FROM reviews WHERE id=$1', [id])).rows[0];
+  const r = await ownerActions.reviewDecision(ownerQ, id, mode);
+  if (before) await recomputeDuplicateCounting(before.priest_id);
+  return r;
+}
+app.post('/owner/review-approve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerReviewDecision(Number(req.params.id), 'approve')));
+app.post('/owner/review-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerReviewDecision(Number(req.params.id), 'reject')));
+app.post('/owner/review-delete/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerReviewDecision(Number(req.params.id), 'delete')));
 app.post('/owner/priest-approve/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestPublishOwner(ownerQ, Number(req.params.id), req.body || {})));
 app.post('/owner/priest-website/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestWebsiteSet(ownerQ, Number(req.params.id), (req.body || {}).website_url, (req.body || {}).website_label)));
 app.post('/owner/priest-reject/:id', ownerCsrf, requireOwner, (req, res) => legacyOwner(req, res, () => ownerActions.priestRejectOwner(ownerQ, Number(req.params.id))));
@@ -9385,7 +9668,7 @@ ownerActionRoute('/owner/priest-reject-owner/:id', (req) => ownerActions.priestR
 ownerActionRoute('/owner/priest-edit/:id', (req) => ownerActions.priestEditOwner(ownerQ, Number(req.params.id), req.body || {}), (req) => ownerReturnTo(req) === '/owner' ? '/owner/data-quality' : ownerReturnTo(req));
 ownerActionRoute('/owner/report-review-reject/:id', (req) => ownerActions.reportDecision(ownerQ, Number(req.params.id), 'reject-review'));
 ownerActionRoute('/owner/report-keep/:id', (req) => ownerActions.reportDecision(ownerQ, Number(req.params.id), 'keep'));
-ownerActionRoute('/owner/review-decision/:id', (req) => ownerActions.reviewDecision(ownerQ, Number(req.params.id), String((req.body || {}).mode || '')));
+ownerActionRoute('/owner/review-decision/:id', (req) => ownerReviewDecision(Number(req.params.id), String((req.body || {}).mode || '')));
 ownerActionRoute('/owner/cluster-decision', (req) => ownerActions.clusterDecision(ownerQ,
   Number(req.body.priest_id), Number(req.body.pace), Number(req.body.homily), Number(req.body.likability),
   String(req.body.mode || '')));
@@ -9513,7 +9796,7 @@ ownerActionRoute('/owner/parked-close', async (req) => {
   const kind = parts[0];
   const id = Number(parts[1]);
   let r = null;
-  if (kind === 'review' && id) r = await ownerActions.reviewDecision(ownerQ, id, 'reject');
+  if (kind === 'review' && id) r = await ownerReviewDecision(id, 'reject');
   else if (kind === 'add' && id) r = await ownerActions.priestRejectOwner(ownerQ, id);
   else if (kind === 'report' && id) r = await ownerActions.reportDecision(ownerQ, id, 'keep');
   else if (kind === 'correction' && id) r = await ownerActions.correctionClose(ownerQ, id, 'close');
@@ -9585,7 +9868,7 @@ async function boot() {
   // Migration 027 columns are read by the verified-current predicate
   // on nearly every page, so that one idempotent migration runs before
   // listen; the rest keep the background pattern below.
-  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '034_legal_incidents.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '035_round7.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '037_round8_part_i.sql'), 'utf8')); }
+  try { await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '027_verified_current_as_of.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '034_legal_incidents.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '035_round7.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '037_round8_part_i.sql'), 'utf8')); await pool.query(fs.readFileSync(path.join(__dirname, 'migrations', '038_round8_part_l.sql'), 'utf8')); }
   catch (e) { console.error('migration 027 failed', e.message); }
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   setTimeout(() => {
@@ -9610,6 +9893,11 @@ async function boot() {
       }
     }
   }
+
+  // L-4: apply duplicate-score counting to reviews already
+  // stored, and keep it exact after any manual data repair.
+  const dupCount = await recomputeDuplicateCounting();
+  if (dupCount) console.log('duplicate counting', JSON.stringify(dupCount));
 
   // Retention job (Phase 3 T-10, Dec 8, 2026): daily deletion of
   // records past the K-11 periods published on /privacy. Each run is

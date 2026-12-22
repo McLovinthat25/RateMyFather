@@ -63,7 +63,7 @@ lacks(server, 'set OWNER_TOTP_SECRET to turn on', 'K-1 setup note off public pag
 lacks(server, 'Second factor is on.', 'K-1 no on/off tell');
 lacks(server, 'not configured on this deployment', 'K-1 no config tell');
 has(server, '<label for="owner-code">Second factor code</label>', 'K-1 code field always shown');
-has(server, 'Setup, when you want it: in Render', 'K-1 guidance behind sign-in');
+has(server, 'Add an authenticator app', 'K-1/L-2 guidance behind sign-in');
 has(server, "rec.blockedUntil = now + 15 * 60 * 1000", 'K-2 lock is 15 minutes');
 has(server, 'const newlyLocked = rec.count === 5;', 'K-2 one alert per lock');
 has(server, "audit('owner_login_lockout'", 'K-2 dashboard alert recorded');

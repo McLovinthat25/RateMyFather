@@ -646,8 +646,9 @@ main.wrap{padding-top:6px}
 .verse-of-day h2::before,.home-support h2::before,.verse-of-day .verse-text{margin-left:auto;margin-right:auto}
 .home-support{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px 24px}
 .home-support p{max-width:56ch;margin-left:auto;margin-right:auto}
-.home-support-actions{display:flex;gap:12px;justify-content:center;align-items:stretch;flex-wrap:wrap;margin-top:18px}.home-support-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:52px;margin-top:0}
+.home-support-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:18px}.home-support-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:52px;margin-top:0}
 @media(max-width:639px){.home-support{padding:22px 16px}.home-support-actions a{width:100%;text-align:center;box-sizing:border-box}}
 .verse-of-day{margin-top:36px}.games-daily{margin-top:36px}.arcade-tools{margin:14px 0 18px}.home-parish .blurb{-webkit-line-clamp:3}
 
 .related-block{margin-top:36px}.related-block h2{margin-top:0}.search button{border-radius:999px}.thank-actions{margin:18px 0}.star-opt .star-glyph{color:#d8c49a}@media (prefers-color-scheme:dark){.star-opt .star-glyph{color:#6b5836}}
+.rcode{font-size:2em;letter-spacing:.2em}
