@@ -493,7 +493,8 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // (owner-only) data, and a cached copy must never be served to anyone
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
 const publicPageCache = new PublicPageCache();
-app.use((req, res, next) => {
+const pageRenderInflight = new Map(); // key -> promise, single-flight
+app.use(async (req, res, next) => {
   req._rmfT0 = performance.now();
   if (!isCacheablePublicPage(req.method, req.path)) return next();
   // Owner-cookie requests always render fresh: the owner sees the
@@ -503,13 +504,24 @@ app.use((req, res, next) => {
   const store = cspStore.getStore() || {};
   const variant = store.consent === 'granted' && !store.gpc ? 'ga' : 'noga';
   const key = req.originalUrl + '|' + variant;
-  const hit = publicPageCache.get(key);
+  let hit = publicPageCache.get(key);
+  if (!hit && pageRenderInflight.has(key)) {
+    // Another request is rendering this page: wait for it (bounded)
+    // and serve the stored copy instead of rendering twice.
+    await Promise.race([pageRenderInflight.get(key),
+      new Promise((r) => setTimeout(r, 10000))]);
+    hit = publicPageCache.get(key);
+  }
   if (hit) {
     res.setHeader('X-RMF-Cache', 'hit');
     res.setHeader('Server-Timing', `cache;dur=${(performance.now() - req._rmfT0).toFixed(1)}`);
     return res.type('html').send(cacheRenderBody(hit, store.nonce || '',
       () => signToken('form', { iat: Date.now(), exp: Date.now() + FORM_MAX_MS, nonce: newNonce() })));
   }
+  let releaseRender;
+  pageRenderInflight.set(key, new Promise((r) => { releaseRender = r; }));
+  res.on('finish', () => { pageRenderInflight.delete(key); releaseRender(); });
+  res.on('close', () => { pageRenderInflight.delete(key); releaseRender(); });
   const origSend = res.send.bind(res);
   res.send = (body) => {
     try {
@@ -9581,7 +9593,7 @@ async function boot() {
       // K-4: warm the searches visitors actually type, so the
       // first search after a deploy is a cache hit, not a render.
       // Boot only: a repeating warmer would keep Neon awake.
-      .then(() => Promise.allSettled(['/', '/browse', '/browse?q=Erie', '/browse?q=St.+Patrick', '/browse?q=St.+Mary', '/browse?q=Smith', '/browse?q=Johnson', '/browse?q=Chicago', '/browse?q=New+York', '/browse?q=Boston', '/browse?q=Philadelphia', '/browse?q=Los+Angeles'].map((path) => fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text()))))
+      .then(async () => { for (const path of ['/', '/browse', '/browse?q=Erie', '/browse?q=St.+Patrick', '/browse?q=St.+Mary', '/browse?q=Smith', '/browse?q=Johnson', '/browse?q=Chicago', '/browse?q=New+York', '/browse?q=Boston', '/browse?q=Philadelphia', '/browse?q=Los+Angeles']) { try { await fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text()); } catch (e) { /* warm is best-effort */ } } })
       .then(() => console.log('cache warm complete'))
       .catch(() => {});
   }, 1500);
