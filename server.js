@@ -31,6 +31,7 @@ const { LOCATION_TYPES, LOCATION_TYPE_LABELS, locationTypeOf, resolveLocationTyp
 const { lookupLocationRedirect } = require('./lib/location-redirects');
 const { cleanSourceTitle, normalizeParishName } = require('./lib/data-quality');
 const sourceFreshness = require('./lib/source-freshness');
+const seo = require('./lib/seo');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -473,7 +474,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
 const pageCache=new Map();
 app.use((req,res,next)=>{
-  const cacheable=req.method==='GET'&&((req.path==='/about'&&!Object.keys(req.query).length)||(req.path==='/browse'&&!Object.keys(req.query).length)||req.path==='/sitemap.xml');
+  const cacheable=req.method==='GET'&&((req.path==='/about'&&!Object.keys(req.query).length)||(req.path==='/browse'&&!Object.keys(req.query).length));
   if(!cacheable) return next();
   const key=req.path+'|'+String(req.headers.cookie||'').includes('analytics')+'|'+String(req.headers['sec-gpc']||'');
   const hit=pageCache.get(key);
@@ -619,7 +620,7 @@ function publicResponseSql(a = 'priest_responses') {
 function invalidatePublicCaches() {
   globalMeansCache = { ...globalMeansCache, at: 0 }; reviewTotalCache = { at: 0, n: 0 }; primaryCountCache = { at: 0, n: null, territories: 0 };
   weeklyCache = { at: 0, line: '' }; placeRowsCache.clear(); browseCountCache.clear();
-  suggestCache.clear(); directoryLinksCache = null; sitemapCache = { at: 0, files: null }; browsePageCache.clear();
+  suggestCache.clear(); directoryLinksCache = null; sitemapDirty = true; refreshSitemaps(); browsePageCache.clear();
   chatCityListCache = null; chatSurnameCache = null;
   contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
 }
@@ -2665,7 +2666,7 @@ app.get('/', async (req, res) => {
   ${verseCardHtml()}
   <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only. Games are for people aged 13 or older.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
   <section class="home-section home-support"><h2>Built from the pews</h2><p>RateMyFather is free, ad free, and built for the congregation. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, a small tip keeps it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p></section>
-  <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
+  <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 
 // Diocese codes (2017 directory) to full names, for the Find by place filters.
@@ -4975,7 +4976,7 @@ app.get('/priest/:id', async (req, res) => {
   // (that block is simply not rendered); the pieces that had none
   // still fail the request exactly as before.
   const parishKey = assignmentKind(p) === 'parish' && assignmentLocationType(p) === 'parish' ? (p.parish || '') : '';
-  const [stats, revs, church, cityCount, rel, parishInfo, responses, verifFacts] = await Promise.all([
+  const [stats, revs, church, cityCount, rel, parishInfo, responses, parishEnt, verifFacts] = await Promise.all([
     statsFor([p.id]),
     p.ratings_off?Promise.resolve([]):pool.query(`SELECT id, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' AND body IS NOT NULL AND btrim(body)<>'' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows),
     // Church beauty is a separate average over the BUILDING only. It
@@ -5025,6 +5026,9 @@ app.get('/priest/:id', async (req, res) => {
     // are rendered publicly — the raw verification_source and
     // status_note columns never reach a public page. On failure the
     // block is simply omitted; the raw columns are never the fallback.
+    (parishKey && p.city && p.state)
+      ? (async () => { try { return await parishEntity(parishKey, p.city, p.state); } catch (e) { return null; } })()
+      : Promise.resolve(null),
     (async () => {
       try { return (await pool.query(`SELECT f.id, f.fact_type, f.source_name, f.source_url, f.source_date, f.current_as_of, f.evidence_basis, f.current_as_of_label, f.evidence_class, f.status, f.verified_at, f.process, (COALESCE(f.what_it_proves,'') LIKE '%backfill date%') AS backfill_contaminated, (SELECT s.accessed_date FROM verification_staging s WHERE s.record_id=f.priest_id AND s.published AND s.source_url=f.source_url AND s.accessed_date=f.verified_at ORDER BY s.id DESC LIMIT 1) AS staging_accessed_date FROM verification_facts f WHERE f.priest_id=$1 AND f.status='current' ORDER BY f.id`, [p.id])).rows; }
       catch (e) { console.error('verification facts failed', e.message); return null; }
@@ -5058,8 +5062,39 @@ app.get('/priest/:id', async (req, res) => {
   const srcFact=(verifFacts||[]).find(f=>f.fact_type==='assignment_current');
   const checkedTxt=srcFact?assignmentCheckedDate(srcFact):'';
   const publishedTxt=srcFact&&srcFact.source_date?fmtVerifiedDate(srcFact.source_date):'';
+  // Round 8 J-4: the facts a searcher wants, from data already
+  // held. Street address and parish website come from the parish
+  // entity where an official source supplied them; where the entity
+  // has no website, the verification source's own site is linked
+  // and labelled for what it is, never dressed up as the parish's.
+  const j4Serving = servingDioceseName(p, verifFacts);
+  const j4DioCode = (j4Serving
+    ? Object.keys(DIOCESE_NAMES).find((c) => DIOCESE_NAMES[c] === j4Serving)
+    : null) || (p.diocese_code && (DIOCESE_NAMES[p.diocese_code] || EPARCHY_NAMES[p.diocese_code]) ? p.diocese_code : null);
+  const j4DioLabel = j4Serving || !isVerifiedCurrent(p) ? 'Diocese' : 'Directory diocese';
+  const j4ParishSite = parishEnt && safeHttpUrl(parishEnt.website_url);
+  const j4PriestSite = safeHttpsUrl(p.website_url);
+  const j4SourceSite = (() => {
+    const f = srcFact || (verifFacts || []).find((x) => x.source_url);
+    const u = f && safeHttpUrl(f.source_url);
+    if (!u) return null;
+    try { return new URL(u).origin + '/'; } catch (e) { return null; }
+  })();
+  const j4Street = parishEnt && parishEnt.address_line
+    ? [parishEnt.address_line, parishEnt.city, parishEnt.state].filter(Boolean).join(', ') + (parishEnt.zip ? ' ' + parishEnt.zip : '')
+    : '';
+  const j4Zip = (parishEnt && parishEnt.zip) || p.zip || '';
+  const j4OrdYear = Number(p.ordination_year);
   const factRows=[
     `<div><dt>Assignment</dt><dd>${assignment(p)}</dd></div>`,
+    j4Street?`<div><dt>Parish address</dt><dd>${esc(j4Street)}</dd></div>`
+      :(parishKey && p.city && p.state && j4Zip?`<div><dt>Parish location</dt><dd>${esc(cleanLocationName(parishKey))}, ${esc(p.city)}, ${esc(p.state)} ${esc(j4Zip)}</dd></div>`:''),
+    j4DioCode?`<div><dt>${j4DioLabel}</dt><dd><a href="${dioceseLandingPath(j4DioCode)}">${esc(dioceseOfficialName(j4DioCode))}</a></dd></div>`:'',
+    j4ParishSite?`<div><dt>Parish website</dt><dd><a href="${esc(j4ParishSite)}" target="_blank" rel="noopener">${esc(cleanLocationName(parishKey || p.parish || 'Parish'))} website <span aria-hidden="true">&#8599;</span></a></dd></div>`
+      :(j4PriestSite?`<div><dt>Official website</dt><dd><a href="${esc(j4PriestSite)}" target="_blank" rel="noopener">${esc(p.website_label || 'Official website')} <span aria-hidden="true">&#8599;</span></a></dd></div>`
+      :(j4SourceSite?`<div><dt>Parish or diocese website</dt><dd><a href="${esc(j4SourceSite)}" target="_blank" rel="noopener">${esc(new URL(j4SourceSite).hostname.replace(/^www\./,''))} <span aria-hidden="true">&#8599;</span></a></dd></div>` :'')),
+    parishKey?`<div><dt>Mass times</dt><dd><a href="${esc(massTimesUrl(p))}" target="_blank" rel="noopener">Mass times at ${esc(cleanLocationName(parishKey))} on MassTimes.org <span aria-hidden="true">&#8599;</span></a>${parishEnt && parishEnt.diocese_finder_url?` &middot; <a href="${esc(safeHttpUrl(parishEnt.diocese_finder_url) || '#')}" target="_blank" rel="noopener">Diocesan parish page <span aria-hidden="true">&#8599;</span></a>`:''}</dd></div>`:'',
+    (j4OrdYear>=1930 && j4OrdYear<=new Date().getFullYear())?`<div><dt>Ordained</dt><dd>${j4OrdYear}</dd></div>`:'',
     `<div><dt>Source</dt><dd>${srcFact?factSourceLine(srcFact):p.user_added?'Community-added, approved through moderation':'2017 Official Catholic Directory listing, not yet checked against a current source'}</dd></div>`,
     checkedTxt?`<div><dt>Date checked</dt><dd>${esc(checkedTxt)}</dd></div>`:(publishedTxt?`<div><dt>Source published</dt><dd>${esc(publishedTxt)}</dd></div>`:'')
   ].filter(Boolean);
@@ -5141,32 +5176,24 @@ app.get('/priest/:id', async (req, res) => {
   // search engines attach review stars to, and embedding a
   // self-collected aggregate invites exactly the misreading the
   // site's trust posture exists to avoid).
-  const profilePlace = [p.city, p.state].filter(Boolean).join(', ');
   const locName = p.parish ? cleanLocationName(p.parish) : '';
-  const titleForms = [
-    locName && p.city && p.state ? `${displayName(p)}, ${locName}, ${p.city} ${p.state} | RateMyFather` : null,
-    locName && p.city && p.state ? `${displayName(p)}, ${locName}, ${p.city} ${p.state}` : null,
-    p.city && p.state ? `${displayName(p)}, ${p.city} ${p.state} | RateMyFather` : null,
-    p.city && p.state ? `${displayName(p)}, ${p.city} ${p.state}` : null,
-    `${displayName(p)} | RateMyFather`,
-    displayName(p),
-  ].filter(Boolean);
-  const profileTitle = titleForms.find((t) => t.length <= 65) || titleForms[titleForms.length - 1];
+  // J-7: one rule for every profile (lib/seo.js).
+  const profileTitle = seo.profileTitle(displayName(p), locName, p.city, p.state);
   // Under three reviews the search snippet carries no average at all
   // (Dec 22, 2026): a lone score in a Google result reads as a verdict
   // with no count attached. The numbers stay on the page, with counts.
-  const profileDesc = p.ratings_off ? metaDescription(`${displayName(p)} on RateMyFather. This priest has asked not to be rated here.`) : vis
-    ? metaDescription(
-      `Visitors shared ${st.n} Mass experiences of ${displayName(p)} on RateMyFather, averaging ${fmtAvg(overallAvg(st))} out of 5.`,
-      [`Homily ${fmtAvg(st.homily)}, warmth ${fmtAvg(st.likability)}, pace of Mass ${fmtAvg(st.pace)}.`,
-       canReview(p) ? 'Read the reviews or add your own.' : 'New ratings are closed for this priest.'])
-    : st && st.n
-    ? metaDescription(
-      `Visitors shared ${st.n} Mass experience${st.n === 1 ? '' : 's'} of ${displayName(p)} on RateMyFather.`,
-      [canReview(p) ? 'Read the reviews or add your own.' : 'New ratings are closed for this priest.'])
-    : metaDescription(
-      `Ratings and reviews for ${displayName(p)} on RateMyFather. ${assignmentText(p)}.`,
-      [canReview(p) ? 'No reviews yet. Share the first Mass experience from the pews.' : 'No reviews yet. New ratings are closed for this priest.']);
+  // J-3: description by review count (lib/seo.js); a profile with
+  // no reviews never promises ratings and reviews.
+  const j3 = seo.profileDescription({
+    name: displayName(p), parish: locName, city: p.city, state: p.state,
+    n: st ? st.n : 0, scoreVisible: vis, ratingsOff: !!p.ratings_off,
+    verifiedCurrent: isVerifiedCurrent(p), canReview: canReview(p),
+    avg: vis ? fmtAvg(overallAvg(st)) : null,
+    homily: vis ? fmtAvg(st.homily) : null,
+    likability: vis ? fmtAvg(st.likability) : null,
+    pace: vis ? fmtAvg(st.pace) : null,
+  });
+  const profileDesc = typeof j3 === 'string' ? metaDescription(j3) : metaDescription(j3.required, j3.optional);
   // Thin-profile indexation rule (canonical-integrity pass): a profile
   // with no approved reviews, no sweep verification, and no city on
   // record carries nothing a searcher can act on, so it is kept out of
@@ -6065,14 +6092,15 @@ async function parishPageInfo(parish, city, state) {
   const r = (await pool.query(
     `SELECT COUNT(DISTINCT p.id)::int AS n,
             COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P})::int AS vc,
+            COUNT(DISTINCT p.id) FILTER (WHERE ${CURRENT_US_PARISH_SQL_P})::int AS current,
             COUNT(DISTINCT r.priest_id)::int AS rated
      FROM priests p LEFT JOIN reviews r ON r.priest_id = p.id AND r.status='approved'
      WHERE p.status='approved' AND ${ACTIVE_WHERE_P} AND ((p.parish=$1 AND p.city=$2 AND p.state=$3)
        OR EXISTS (SELECT 1 FROM priest_assignments pa WHERE pa.priest_id=p.id AND pa.parish=$1 AND pa.city=$2 AND pa.state=$3))`,
     [parish, city, state])).rows[0];
-  const n = r ? r.n : 0, vc = r ? r.vc : 0, rated = r ? r.rated : 0;
+  const n = r ? r.n : 0, vc = r ? r.vc : 0, rated = r ? r.rated : 0, current = r ? (r.current || 0) : 0;
   if (n >= 1) {
-    return { n, vc, rated, indexable: vc >= 1 || rated >= 1 };
+    return { n, vc, rated, current, indexable: vc >= 1 || rated >= 1 };
   }
   // Schedule path (see PARISH_PAGE_MIN above): a live published
   // schedule earns the page on its own content. The indexable test
@@ -6081,7 +6109,7 @@ async function parishPageInfo(parish, city, state) {
   // clears PARISH_INDEX_MIN or has a rated priest.
   const ent = await parishEntity(parish, city, state);
   if (ent && await parishEntityHasLiveSchedule(ent)) {
-    return { n, vc, rated, indexable: vc >= 1 || rated >= 1, viaSchedule: true };
+    return { n, vc, rated, current, indexable: vc >= 1 || rated >= 1, viaSchedule: true };
   }
   return null;
 }
@@ -6288,17 +6316,50 @@ async function landingPaths() {
        HAVING COUNT(DISTINCT p.id) FILTER (WHERE ${VERIFIED_CURRENT_SQL_P}) >= 1 OR COUNT(DISTINCT r.priest_id) >= 1`)).rows;
     parishGroups.push(...sec);
   } catch (e) { console.error('secondary parish groups failed', e.message); }
+  // J-1: the sitemap is built only from addresses that return 200
+  // and are their own canonical. Best group first, so every dedupe
+  // below keeps the strongest address: no section headings, no
+  // job-named pages (I-6), no address the redirect map moves, no
+  // duplicate canonical, and one address per look-alike parish name
+  // in a city (I-5) unless the parish entities carry different
+  // street addresses, which makes them different churches.
+  parishGroups.sort((a, b) => (b.vc - a.vc) || (b.rated - a.rated) || (b.n - a.n));
+  let redirectPaths = new Set();
+  try {
+    redirectPaths = new Set((await pool.query('SELECT from_path FROM location_redirects')).rows.map((r) => r.from_path));
+  } catch (e) { /* table absent: no redirects to exclude */ }
   const seenLoc = new Set();
   const parishes = [];
   for (const g of parishGroups) {
     if (locationKind(g.parish) === 'section') continue;
+    if (seo.isJobNamedParish(g.parish)) continue;
     g.location_type = consensusLocationType(g.location_types, g.parish);
     const path = locationLandingPath(g.state, g.city, g.parish, g.location_type);
-    if (seenLoc.has(path)) continue;
+    if (seenLoc.has(path) || redirectPaths.has(path)) continue;
     seenLoc.add(path);
+    g.path = path;
     parishes.push(g);
   }
-  return { cities, dioceses, states, parishes };
+  const lookAlike = new Map();
+  for (const g of parishes) {
+    const key = `${g.state}|${String(g.city).toLowerCase()}|${normalizeParishName(cleanLocationName(g.parish))}`;
+    if (!lookAlike.has(key)) lookAlike.set(key, []);
+    lookAlike.get(key).push(g);
+  }
+  const dropPaths = new Set();
+  for (const group of lookAlike.values()) {
+    if (group.length < 2) continue;
+    let addresses = [];
+    try {
+      const keys = group.map((g) => parishMatchKey(g.parish, g.city, g.state));
+      addresses = (await pool.query(
+        "SELECT address_line FROM parishes WHERE status='active' AND match_key = ANY($1) AND address_line IS NOT NULL AND address_line <> ''",
+        [keys])).rows.map((r) => String(r.address_line).trim().toLowerCase());
+    } catch (e) { addresses = []; }
+    const distinctChurches = addresses.length === group.length && new Set(addresses).size === group.length;
+    if (!distinctChurches) for (const g of group.slice(1)) dropPaths.add(g.path);
+  }
+  return { cities, dioceses, states, parishes: parishes.filter((g) => !dropPaths.has(g.path)) };
 }
 function breadcrumbsHtml(items) {
   const parts = items.map((it, i) => {
@@ -6486,7 +6547,7 @@ app.get('/place/:state/:city', async (req, res) => {
     canonical: cityLandingPath(state, city),
     noindex: (stats.indexable >= 3) ? undefined : true,
     jsonLd: cityLd,
-    description: metaDescription(`${stats.current_us_parish} Catholic priests in ${city}, ${state}. Find your parish priest and read what parishioners shared about Mass.`),
+    description: metaDescription(seo.locationDescription(stats.current_us_parish, `${city}, ${state}`)),
   }));
 });
 app.get('/diocese/:code', async (req, res) => {
@@ -6582,7 +6643,7 @@ app.get('/diocese/:code', async (req, res) => {
     canonical: dioceseLandingPath(code),
     fullTitle: cappedTitle([`${kindLabel} priests | RateMyFather`, `${kindLabel} priests`, kindLabel]),
     jsonLd: dioceseLd,
-    description: metaDescription(`${stats.current_us_parish} Catholic priests in the ${kindLabel}. Find your parish priest and read what parishioners shared about Mass.`),
+    description: metaDescription(seo.locationDescription(stats.current_us_parish, `the ${kindLabel}`)),
   }));
 });
 app.get('/state/:state', async (req, res) => {
@@ -6609,7 +6670,7 @@ app.get('/state/:state', async (req, res) => {
     <p><a class="btn btn--gold btn-pill" href="/browse?state=outside-us&amp;assign=listing">Browse these other listings</a></p></div>
     ${listHtml}
   `, '', { canonical: '/state/outside-us', noindex: true,
-      description: 'Catholic priest listings outside the United States on RateMyFather.' }));
+      description: 'Catholic priests outside the United States on RateMyFather. Find your parish priest and read what parishioners shared about Mass.' }));
   }
   const state = resolved;
   if (!state || !STATE_NAMES[state]) {
@@ -6673,7 +6734,7 @@ app.get('/state/:state', async (req, res) => {
   `, '', {
     canonical: stateLandingPath(state),
     jsonLd: stateLd,
-    description: metaDescription(`${stats.current_us_parish} Catholic priests in ${name}. Find your parish priest and read what parishioners shared about Mass.`),
+    description: metaDescription(seo.locationDescription(stats.current_us_parish, name)),
   }));
 });
 async function locationPage(req, res) {
@@ -6735,7 +6796,7 @@ async function locationPage(req, res) {
   // URL is gone for good (410), not a missing page that might return.
   if (kind === 'section') return res.status(410).send(page('Gone', '<h1>Gone</h1><p>That was a directory section heading, not a parish. <a href="/browse">Browse the directory</a> instead.</p>', '', { noindex: true }));
   const displayParish = cleanLocationName(parish);
-  const canonicalPath = locationLandingPath(state, city, parish, groupType).replace(/-parish(?=$)/,'');
+  const canonicalPath = locationLandingPath(state, city, parish, groupType); // J-1: self-canonical, exactly the sitemap address
   if (req.path !== canonicalPath) return res.redirect(301, canonicalPath);
   const info = await parishPageInfo(parish, city, state);
   if (!info) return notFound();
@@ -6848,7 +6909,7 @@ async function locationPage(req, res) {
     ogImage: `${SITE_URL}/og/parish/${canonicalPath.split('/').slice(2).join('/')}.png`,
     jsonLd: parishLd,
     noindex: info.indexable ? undefined : true,
-    description: metaDescription(`${info.n} Catholic ${info.n === 1 ? 'priest' : 'priests'} listed at ${parishLabel} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', `${info.rated} rated, ${info.vc} with a verified current assignment.`]),
+    description: metaDescription(info.current > 0 ? seo.locationDescription(info.current, parishLabel, 'at') : `${info.n} Catholic ${info.n === 1 ? 'priest' : 'priests'} at ${parishLabel} on RateMyFather. Find your parish priest and read what parishioners shared about Mass.`),
   }));
 }
 app.get('/parish/:state/:city/:parish', locationPage);
@@ -6873,6 +6934,8 @@ function xmlDate(v) {
   return isNaN(d.getTime()) ? '2017-01-01' : d.toISOString().slice(0, 10);
 }
 function urlsetXml(entries) {
+  const seen = new Set();
+  entries = entries.filter((e) => e.path && !seen.has(e.path) && seen.add(e.path));
   const lines = entries.map((e) => `  <url><loc>${SITE_URL}${e.path}</loc>${e.lastmod ? `<lastmod>${xmlDate(e.lastmod)}</lastmod>` : ''}</url>`);
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${lines.join('\n')}\n</urlset>\n`;
 }
@@ -6905,10 +6968,29 @@ async function buildSitemaps() {
   files.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${indexLines.join('\n')}\n</sitemapindex>\n`);
   return files;
 }
-async function sitemapFile(name) {
-  if (!sitemapCache.files || Date.now() - sitemapCache.at > 600e3) {
-    sitemapCache = { at: Date.now(), files: await buildSitemaps() };
+// J-2: the index (and every child file) is served from cache in
+// well under 500 ms. A stale cache is served while one rebuild runs
+// in the background; only the first build after boot, or a rebuild
+// an owner action forced (a removal must leave the sitemap at
+// once), is waited on. Boot warms the cache (see boot()).
+let sitemapBuild = null;
+let sitemapDirty = false;
+function refreshSitemaps() {
+  if (!sitemapBuild) {
+    sitemapBuild = buildSitemaps()
+      .then((files) => { sitemapCache = { at: Date.now(), files }; sitemapDirty = false; return files; })
+      .catch((e) => { console.error('sitemap rebuild failed', e.message); return sitemapCache.files; })
+      .finally(() => { sitemapBuild = null; });
   }
+  return sitemapBuild;
+}
+async function sitemapFile(name) {
+  if (!sitemapCache.files || sitemapDirty) {
+    const files = await refreshSitemaps();
+    if (!files) throw new Error('sitemap unavailable');
+    return files.get(name) || null;
+  }
+  if (Date.now() - sitemapCache.at > 3600e3) refreshSitemaps();
   return sitemapCache.files.get(name) || null;
 }
 app.get('/sitemap.xml', async (req, res) => {
@@ -9447,7 +9529,7 @@ async function boot() {
   catch (e) { console.error('migration 027 failed', e.message); }
   const server = app.listen(PORT, () => console.log(`RateMyFather listening on port ${PORT}`));
   setTimeout(() => {
-    Promise.allSettled([primaryPriestCount(), qualifiedPriestCount(), globalMeans(), recentWrittenReviews(), contentGateSets()])
+    Promise.allSettled([primaryPriestCount(), qualifiedPriestCount(), globalMeans(), recentWrittenReviews(), contentGateSets(), refreshSitemaps()])
       .then(() => Promise.allSettled(['/browse', '/browse?q=Erie', '/browse?q=St.+Patrick', '/'].map((path) => fetch(`http://127.0.0.1:${PORT}${path}`).then((r) => r.text()))))
       .then(() => console.log('cache warm complete'))
       .catch(() => {});
