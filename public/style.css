@@ -621,3 +621,41 @@ html,body{overflow-x:clip}body{overflow-wrap:break-word}h1,h2,h3,p,li,dt,dd,td,t
 
 
 .glass-strip{display:none!important} .hero-photo{background:linear-gradient(90deg,rgba(46,8,16,.92) 0 58%,rgba(46,8,16,.72) 72%,rgba(46,8,16,.25)),url('/mural.jpg') right center/cover no-repeat;color:#fff} .hero-copy{background:rgba(46,8,16,.88);color:#fff;max-width:620px;padding:28px;border-radius:18px} .hero-copy h1,.hero-copy p,.hero-kicker{color:#fff!important} @media(min-width:900px){.hero-photo{display:grid;grid-template-columns:minmax(0,58%) 42%}.hero-copy{grid-column:1}} .btn,.btn--review,.btn--gold,button[type=submit]{background:#7d2231!important;color:#fff!important;border-color:#521219!important} a{color:#5b2a86}.stars,.star-glyph{color:#5b2a86} .notice{background:#fff8e6!important;color:inherit;border:1px solid #d8c49a!important} .notice[role=alert],.form-errors{background:#fdecec!important;border-color:#c0392b!important} .prose p,.prose li,main p{max-width:65ch} .priest-card{min-height:0}.priest-card .priest-link{display:flex;justify-content:space-between;gap:16px;align-items:center;min-height:56px;max-height:72px;padding:8px 12px;box-sizing:border-box} .priest-card .priest-name{padding-right:0!important;font-weight:700}.priest-card .assign{display:block;color:var(--dim);font-size:14px} .card-score{white-space:nowrap;text-align:right}.card-score.unrated{font-weight:400;color:var(--dim)} .site-footer{padding:20px 16px}.footer-nav{display:flex;flex-wrap:wrap;gap:8px 16px} .browse-primary-controls{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}.browse-primary-controls label{display:flex;gap:8px;align-items:center} @media(max-width:639px){.site-footer{max-height:250px}.hero-copy{padding:20px}.priest-card .priest-link{max-height:72px}}
+
+/* Round 7 QA fixes Dec 22 2026: score sentences wrap, never clip name/parish */
+.priest-card .priest-link{max-height:none}
+.priest-card .priest-main{overflow:visible}
+.priest-card .priest-name,.priest-card .assign{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word}
+.card-score{white-space:normal;overflow-wrap:break-word;min-width:0;max-width:min(360px,45%);flex:0 1 auto;line-height:1.3}
+.profile-head{justify-content:normal}
+.profile-head .score-box-lg{width:auto;max-width:min(340px,100%);height:auto;min-height:72px;padding:10px 14px;box-sizing:border-box}
+.profile-head .score-box-lg:not(.unrated){min-width:96px}
+.score-box-lg.unrated,.score-box .lbl,.score-box-lg .lbl{white-space:normal;overflow-wrap:break-word}
+.score-box-lg.unrated{line-height:1.35}
+.profile-name,.profile-meta{overflow-wrap:break-word}
+.footer-nav a,.footer-nav .footer-btn{min-width:44px;min-height:44px;justify-content:center;padding:0 4px}
+.prose a[href^="mailto:"]{display:inline-flex;align-items:center;min-height:44px;padding:0 2px}
+@media(min-width:640px){.profile-head{grid-template-columns:minmax(0,1fr) auto auto}.profile-head:has(.score-box-lg.unrated){grid-template-columns:minmax(0,1fr) minmax(0,340px) auto}}
+@media(max-width:639px){
+main.wrap{padding-top:6px}
+.browse-head{margin-bottom:4px}.browse-head h1{font-size:24px;line-height:1.15}
+.browse-controls{padding:8px 8px 6px;margin-top:6px}
+.browse-controls .search input{min-height:44px;padding:9px 12px 9px 40px}
+.browse-controls .search button{min-height:44px;padding:9px 14px}
+.browse-primary-controls{flex-wrap:nowrap;gap:8px;margin:6px 0 4px}
+.browse-primary-controls label{flex:1 1 0;min-width:0;flex-direction:column;align-items:stretch;gap:2px;font-size:14px;line-height:1.2}
+.browse-primary-controls select{width:100%;min-width:0;min-height:44px;padding:8px 24px 8px 10px}
+.browse-filters{margin-top:4px}.browse-filters>summary{min-height:44px;padding:0}
+.match-count{margin:6px 0 0;font-size:14px;line-height:1.35;color:var(--dim)}
+.cards{gap:8px;margin-top:6px}
+.priest-card{padding:0}
+.priest-card .priest-link{min-height:56px;padding:8px 12px;gap:12px}
+.priest-card .priest-main{gap:1px}
+.priest-card .priest-name{font-size:16px;line-height:1.2}
+.priest-card .assign{font-size:14px;line-height:1.3}
+.card-score{max-width:138px;font-size:14px;line-height:1.25}
+.profile-head:has(.score-box-lg.unrated){grid-template-columns:minmax(0,1fr)}
+.profile-head .score-box-lg.unrated{width:100%;max-width:none;min-height:0;padding:10px 12px}
+.profile-head-review{grid-column:1/-1}
+.profile-head-review .btn--review{width:100%;max-width:100%;box-sizing:border-box}
+}
