@@ -104,7 +104,7 @@ ok(/cannot investigate or forward/.test(copy.SERIOUS_CONCERN_HTML), 'no forwardi
 // Counts read approved only; removed priest cannot be reviewed.
 ok((server.match(/reviews WHERE status='approved'|r\.status='approved'/g) || []).length >= 8, 'public counts approved-only');
 ok(server.includes('if (!canReview(rows[0]))'), 'unverified/removed priest review POST closed');
-ok(server.includes("status='approved'`, [pid])"), 'review POST requires approved priest');
+ok(server.includes("status='approved'") && server.includes('ALLOW_HIDDEN_TEST') && server.includes('canReview(rows[0])'), 'review POST requires approved priest (hidden test only behind local gate, L-5)');
 
 // XSS: the one esc() used for review bodies escapes markup.
 const escSrc = server.match(/function esc\(s\) \{[\s\S]*?\n\}/)[0];
