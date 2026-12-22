@@ -1429,7 +1429,7 @@ function priestCard(p, st) {
   const avg = overallAvg(st);
   const scoreBox = avg == null
     ? ''
-    : `<span class="score-box"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span></span>`;
+    : `<span class="score-box"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span>${st && st.n <= 2 ? `<span class="lbl score-count">${st.n} review${st.n === 1 ? '' : 's'}</span>` : ''}</span>`;
   return `<div class="card card--ruled card-lift priest-card${avg == null ? ' priest-card--unrated' : ''}">
     <a class="priest-link" href="/priest/${p.id}" title="${esc(displayName(p))} — ${esc(assignmentText(p))}">
     ${scoreBox}
@@ -5163,9 +5163,12 @@ app.get('/priest/:id', async (req, res) => {
   }).join('')
     : '<p>No published reviews for this priest yet.</p>';
   const avg = overallAvg(st);
+  // Small-sample framing (Dec 22, 2026): with two or fewer reviews the
+  // count rides inside the score box itself, so the number never reads
+  // as a verdict before its context. Same rule for a lone 5.0.
   const scoreBoxLg = avg == null
     ? `<span class="score-box-lg unrated">${UNRATED_LABEL}</span>`
-    : `<span class="score-box-lg"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span></span>`;
+    : `<span class="score-box-lg"><span class="num">${fmtAvg(avg)}</span><span class="lbl">out of 5</span>${st && st.n <= 2 ? `<span class="lbl score-count">${st.n} review${st.n === 1 ? '' : 's'}</span>` : ''}</span>`;
   const bar = (label, key, v) => `<div class="bar-row"><span class="bar-label">${label}<span class="bar-desc">${esc(anchorLabelForAvg(key, v))}</span></span><span class="bar-track"><span class="bar-fill w-${Math.round(Number(v) / 5 * 100)}"></span></span><span class="bar-value">${fmtAvg(v)}</span></div>`;
   const barsHtml = st && st.n
     ? bar('Pace of Mass', 'pace', st.pace) + bar('Homily', 'homily', st.homily) + bar('Warmth', 'likability', st.likability)
@@ -5301,11 +5304,18 @@ app.get('/priest/:id', async (req, res) => {
     displayName(p),
   ].filter(Boolean);
   const profileTitle = titleForms.find((t) => t.length <= 65) || titleForms[titleForms.length - 1];
-  const profileDesc = st && st.n
+  // Under three reviews the search snippet carries no average at all
+  // (Dec 22, 2026): a lone score in a Google result reads as a verdict
+  // with no count attached. The numbers stay on the page, with counts.
+  const profileDesc = st && st.n >= 3
     ? metaDescription(
-      `Visitors shared ${st.n} Mass experience${st.n === 1 ? '' : 's'} of ${displayName(p)} on RateMyFather, averaging ${fmtAvg(overallAvg(st))} out of 5.`,
+      `Visitors shared ${st.n} Mass experiences of ${displayName(p)} on RateMyFather, averaging ${fmtAvg(overallAvg(st))} out of 5.`,
       [`Homily ${fmtAvg(st.homily)}, warmth ${fmtAvg(st.likability)}, pace of Mass ${fmtAvg(st.pace)}.`,
        canReview(p) ? 'Read the reviews or add your own.' : 'New ratings are closed for this priest.'])
+    : st && st.n
+    ? metaDescription(
+      `Visitors shared ${st.n} Mass experience${st.n === 1 ? '' : 's'} of ${displayName(p)} on RateMyFather.`,
+      [canReview(p) ? 'Read the reviews or add your own.' : 'New ratings are closed for this priest.'])
     : metaDescription(
       `Ratings and reviews for ${displayName(p)} on RateMyFather. ${assignmentText(p)}.`,
       [canReview(p) ? 'No reviews yet. Share the first Mass experience from the pews.' : 'No reviews yet. New ratings are closed for this priest.']);
@@ -5358,6 +5368,7 @@ app.get('/priest/:id', async (req, res) => {
       </header>
       <section class="rating-summary band" aria-labelledby="rating-summary-heading">
         <h2 id="rating-summary-heading">What visitors shared</h2>
+        ${st && st.n === 1 ? '<p class="small">This score reflects one visitor&rsquo;s Mass experience so far. A single visit is a beginning, not a verdict, and more experiences will round out the picture.</p>' : ''}
         ${barsHtml ? `<div class="score-row"><div class="bars">${barsHtml}</div></div>` : ''}
         ${st && st.n ? `<p class="profile-count">Based on ${st.n} review${st.n === 1 ? '' : 's'} &middot; ${reviewVolumeLabel(st.n)}.</p>` : `<p class="profile-count">No published reviews yet.${canReview(p) ? ' Share the first experience.' : ''}</p>`}
         ${distHtml}
