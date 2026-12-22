@@ -494,6 +494,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
 const publicPageCache = new PublicPageCache();
 app.use((req, res, next) => {
+  req._rmfT0 = performance.now();
   if (!isCacheablePublicPage(req.method, req.path)) return next();
   // Owner-cookie requests always render fresh: the owner sees the
   // current state after every action, and no owner-flavoured page
@@ -505,6 +506,7 @@ app.use((req, res, next) => {
   const hit = publicPageCache.get(key);
   if (hit) {
     res.setHeader('X-RMF-Cache', 'hit');
+    res.setHeader('Server-Timing', `cache;dur=${(performance.now() - req._rmfT0).toFixed(1)}`);
     return res.type('html').send(cacheRenderBody(hit, store.nonce || '',
       () => signToken('form', { iat: Date.now(), exp: Date.now() + FORM_MAX_MS, nonce: newNonce() })));
   }
@@ -515,6 +517,7 @@ app.use((req, res, next) => {
         && !res.getHeader('Set-Cookie')) {
         publicPageCache.set(key, cacheStoreBody(body, store.nonce || ''));
         res.setHeader('X-RMF-Cache', 'miss');
+        res.setHeader('Server-Timing', `render;dur=${(performance.now() - req._rmfT0).toFixed(1)}`);
       }
     } catch (e) { /* caching must never break the response */ }
     return origSend(body);
