@@ -3,9 +3,10 @@ const s=fs.readFileSync('server.js','utf8');const css=fs.readFileSync('public/st
 const about=s.slice(s.indexOf("app.get('/about'"),s.indexOf('// Star tables'));
 assert(about.includes('About RateMyFather'));
 assert(about.includes('Warmth')&&!about.includes('likability'));
-assert(about.includes('takes no profits')&&about.includes('keep that priest in their prayers'));
-assert(about.includes('Removal requests are honored'));
-assert(about.includes('about-stat-grid')&&about.includes('about-details'));
+assert(about.includes('No profits')&&about.includes('invites prayer'));
+assert(!about.includes('about-priests')&&!about.includes('Find a parish priest'),'no duplicate For priests section or Find CTA on About (Dec 22)');
+assert(s.includes("app.get('/for-priests'")&&s.includes('Be removed.'),'For priests content lives on /for-priests');
+assert(about.includes('about-stat-grid')&&!about.includes('about-details')&&!about.includes('about-stats'),'succinct: no breakdown tables');
 assert(about.includes('never his holiness or worth'));
 assert(css.includes('.about-cards')&&css.includes('@media(max-width:700px)'));
 assert(about.indexOf('tip-box')>-1 && about.indexOf('tip-box')<about.indexOf('What gets rated'),'tip box above first section, not buried');

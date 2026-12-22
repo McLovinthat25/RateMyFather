@@ -74,8 +74,8 @@ ok(suggest.includes("add.href = '/add-priest'"), 'no-match offers Add this pries
 // Dec 11 Find a parish priest CTA on About and How.
 ok(server.includes('bracket codes in this listing'), 'bracket-code note present');
 ok(server.includes('/\\[[A-Z]{1,3}\\]/.test(p.parish'), 'bracket note gated on an actual code');
-ok((server.match(/<h2>Find a parish priest<\/h2>/g) || []).length === 2,
-  'Find a parish priest CTA on About and How');
+ok((server.match(/<h2>Find a parish priest<\/h2>/g) || []).length === 1,
+  'Find a parish priest CTA on How only, not About (Dec 22)');
 
 // 6. Dec 9 descriptor parity for sabbatical/awaiting labels (server
 // and lib twin), Dec 8 Terms quoting the live correction button

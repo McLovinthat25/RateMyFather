@@ -162,7 +162,7 @@ ok(server.includes('const INDEXABLE_PROFILE_SQL = `((${CURRENT_US_PARISH_SQL_P})
 ok(server.includes('const profileNoindex = !(st && st.n > 0) && !isCurrentUsParish(p);'),
   'profile noindex matches sitemap rule');
 ok(server.includes('populationCells(popRows)'), 'About/owner use shared cells helper');
-ok(server.includes('data-cell="${c.key}"'), 'About cells carry data attributes');
+ok(!server.includes('data-cell='), 'About succinct: no population cells table (Dec 22)');
 ok(coverage.includes('populationCells(rows)') && coverage.includes('sqlPrimary !== cov.usParish'),
   'coverage-counts emits cells and asserts SQL/JS parity');
 ok(server.includes('new reviews are closed') && !server.includes('Retired priests\n// stay ratable'),

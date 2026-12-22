@@ -220,7 +220,7 @@ async function main() {
   check('about query buckets are mutually exclusive priority cases',
     serverSrc.includes('bucket_verified_current') && serverSrc.includes('checked AND NOT vc') && serverSrc.includes('${vcSql} AS vc')); // predicates once in a MATERIALIZED CTE, Dec 15
   check('about fallback is number-free copy with no table by default',
-    serverSrc.includes("let statsTable = '';"));
+    !serverSrc.includes('about-stats') && !serverSrc.includes('about-details'));
 
   // ---- structured data ----
   const ldCtx = evalIn([
@@ -423,7 +423,7 @@ async function main() {
     const about = await get('/about');
     check('about query failure falls back number-free, no table',
       about.status === 200 && !about.text.includes('about-stats')
-      && about.text.includes('that work is still going'));
+      && about.text.includes('only a priest confirmed'));
   } finally {
     child.kill('SIGTERM');
     await sleep(300);
