@@ -8,4 +8,5 @@ assert(about.includes('Removal requests are honored'));
 assert(about.includes('about-stat-grid')&&about.includes('about-details'));
 assert(about.includes('never his holiness or worth'));
 assert(css.includes('.about-cards')&&css.includes('@media(max-width:700px)'));
+assert(about.indexOf('tip-box')>-1 && about.indexOf('tip-box')<about.indexOf('What gets rated'),'tip box above first section, not buried');
 console.log('about dec21 ok');

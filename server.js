@@ -7168,6 +7168,12 @@ app.get('/about', async (req, res) => {
     <p class="about-intro">New to town, travelling, or looking for a parish that fits? RateMyFather collects honest, anonymous ratings of one visitor's experience of a priest's Mass and homily, so you can find a place to worship with a little more confidence.</p>
   </div>
 
+  <section class="tip-box">
+    <h2>Support the site</h2>
+    <p>Free and ad free, kept that way by readers. If it helped you find a Mass you love, a small tip helps cover hosting.</p>
+    <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
+  </section>
+
   <section class="about-section" aria-labelledby="about-rated">
     <h2 id="about-rated">What gets rated</h2>
     <div class="about-cards">
@@ -7207,11 +7213,6 @@ app.get('/about', async (req, res) => {
     <p class="about-note">RateMyFather is independent. It is not affiliated with, endorsed by, or operated by the Catholic Church or any diocese, parish, or religious order, and it is not affiliated with the publisher of the 2017 Official Catholic Directory.</p>
   </section>
 
-  <section class="tip-box">
-    <h2>Support the site</h2>
-    <p>Free and ad free, kept that way by readers. If it helped you find a Mass you love, a small tip helps cover hosting.</p>
-    <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
-  </section>
   <section class="how-section"><h2>Find a parish priest</h2><p><a class="btn" href="/browse">Search current US parish priests</a></p></section>
   </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings from the pews, where the priest directory comes from, how profiles are verified, and priest reply and removal rights.' }));
 });
