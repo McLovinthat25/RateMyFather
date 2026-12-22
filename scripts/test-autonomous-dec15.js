@@ -40,6 +40,6 @@ ok(arcade.includes('Easy, Medium and Hard share one board'), 'difficulty disclos
 ok(server.includes('let styleCssCache = null;'), 'css once');
 ok((server.match(/readFileSync\(path\.join\(__dirname, 'public', 'style\.css'\)/g) || []).length === 1, 'one css read site');
 ok(server.includes('WITH flags AS MATERIALIZED'), 'about predicates once');
-ok(server.includes('browsePageCache') && server.includes('__RMF_NONCE__'), 'browse page cache nonce-safe');
-ok(server.includes('browseCacheKey') && server.includes('rmf_consent=granted'), 'consent variant in browse cache key');
+ok(server.includes('publicPageCache') && require('fs').readFileSync('lib/page-cache.js','utf8').includes('__RMF_NONCE__'), 'browse page cache nonce-safe (K-3)');
+ok(server.includes("store.consent === 'granted'"), 'consent variant in page cache key (K-3)');
 console.log(`autonomous-dec15: ${n} checks passed`);

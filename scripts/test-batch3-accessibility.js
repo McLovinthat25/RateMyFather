@@ -116,7 +116,7 @@ async function main() {
     grab(serverSrc, 'const ANCHORS'),
     grab(serverSrc, 'const STATE_NAMES'),
     "const MASS_TIMING_NOTE = 'timing note';",
-    "const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML } = require('../lib/review-copy');",
+    "const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML, REVIEW_READ_DAYS } = require('../lib/review-copy');",
     "const abuseReportHtml = () => '<p>abuse guidance</p>';",
     "const statusLineHtml = () => '';",
     "const CONTACT_EMAIL = 'ratemyfather@gmail.com';",

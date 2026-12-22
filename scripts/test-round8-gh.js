@@ -124,7 +124,7 @@ lacks(citySeg, 'Share this page', 'H-9 no share button on city page');
 ok(citySeg.indexOf('priestCard(p, statsFor(p))') < citySeg.indexOf('massTimesSectionHtml'), 'H-9 cards before mass times');
 
 // H-10: dark-mode link contrast.
-has(css, 'a{color:#c9a0f0}', 'H-10 dark link color');
+has(css, 'a{color:#e8a3ac}', 'H-10 dark link color (polish: burgundy family, not violet)');
 
 // H-12: indexes, caches, warm.
 const mig = fs.readFileSync(path.join(root, 'migrations', '036_round8_search_indexes.sql'), 'utf8');
@@ -132,7 +132,7 @@ has(mig, 'CREATE EXTENSION IF NOT EXISTS pg_trgm', 'H-12 pg_trgm');
 for (const idx of ['priests_search_name_trgm_idx', 'priests_search_parish_trgm_idx', 'priests_search_city_trgm_idx']) {
   has(mig, idx, 'H-12 index ' + idx);
 }
-has(server, 'browsePageCache', 'H-12 browse cache');
+has(server, 'publicPageCache', 'H-12/K-4 browse cache (superseded by K-3 page cache)');
 has(server, "fetch(`http://127.0.0.1:${PORT}${path}`)", 'H-12 browse warm after deploy');
 
 // H-13: voluntary sentence in correct order everywhere.

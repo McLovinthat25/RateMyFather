@@ -42,6 +42,6 @@ ok(copy.MASS_HOMILY_GUIDE_HTML === copy.MASS_HOMILY_INTRO_HTML + '\n' + copy.MAS
 ok(server.includes('Write about the Mass you attended.'), 'one-line guidance in form');
 ok(server.indexOf('Write about the Mass you attended.') < server.indexOf('id="f-body"'), 'guidance above written box');
 ok(server.includes('To report abuse or a crime, do not use this form.'), 'serious concern one line');
-ok(server.includes("page('Your review is being reviewed'"), 'held title');
+ok(server.includes("page('Thank you'") && server.includes('reviewThankYouHtml'), 'K-5 one thank-you screen');
 ok(!/grievance.*<form|action="\/grievance/.test(server), 'no grievance form');
 console.log(`mass-homily clarity: ${n} checks passed`);

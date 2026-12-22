@@ -14,7 +14,7 @@ const path = require('path');
 const { AsyncLocalStorage } = require('async_hooks');
 const { Pool } = require('pg');
 const { screenBody, screenReview, sourceTokenHash, BURST_LIMIT, SPIKE_THRESHOLD, SIGNAL_LABELS } = require('./lib/screening');
-const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml } = require('./lib/review-copy');
+const { MASS_HOMILY_GUIDE_HTML, MASS_HOMILY_INTRO_HTML, MASS_HOMILY_LEAVE_OUT_HTML, SERIOUS_CONCERN_HTML, SERIOUS_CONCERN_TEXT, isSeriousConcernChat, refusedReviewMessage, reviewConfirmationHtml, reviewThankYouHtml, REVIEW_READ_DAYS } = require('./lib/review-copy');
 const { strField, normalizeRequestInput, wrapAsyncRoutes, siteDate, safeHttpUrl, safeHttpsUrl, browseSurnameSql, chatNameTerms, nameTermSql, scoreRateDecision } = require('./lib/site-rules');
 const { realClientIp } = require('./lib/client-ip');
 const { cleanTriviaName, containsProfanity } = require('./lib/profanity');
@@ -32,6 +32,7 @@ const { lookupLocationRedirect } = require('./lib/location-redirects');
 const { cleanSourceTitle, normalizeParishName } = require('./lib/data-quality');
 const sourceFreshness = require('./lib/source-freshness');
 const seo = require('./lib/seo');
+const { isCacheablePublicPage, storeBody: cacheStoreBody, renderBody: cacheRenderBody, PublicPageCache } = require('./lib/page-cache');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -252,10 +253,16 @@ function submitLimiter(req, res, next) {
 }
 // 30 chat messages / hour / IP.
 const chatLimiter = makeRateLimiter({ windowMs: 60 * 60 * 1000, max: 30, message: 'Too many messages. Please try again later.' });
-// Owner-login brute-force protection (audit F-03): 5 failed attempts per
-// IP per 15 minutes, then 429 with a growing back-off. A successful login
-// resets the counter. Failed attempts are logged server-side with a hash
-// of the IP only — never the supplied secret.
+// Owner-login brute-force protection (audit F-03, Round 8 K-2):
+// 5 failed attempts from one source lock the sign-in for exactly
+// 15 minutes for that source; a sixth attempt, right or wrong,
+// gets 429 until the lock expires. A successful login resets the
+// counter. Failed attempts are logged server-side with a hash of
+// the IP only, never the supplied secret. The lock fires exactly
+// one owner alert: an email when a mail service is configured,
+// and always a log line plus a dashboard alert the owner can
+// acknowledge (the fallback when no mail service exists, so the
+// owner never waits on a mailbox that is not set up).
 const loginAttempts = new Map(); // ip -> { count, firstAt, blockedUntil }
 setInterval(() => { const now = Date.now(); for (const m of rateLimiterMaps) for (const [k,v] of m) if (now >= v.resetAt) m.delete(k); for (const [k,v] of loginAttempts) if (now - v.firstAt > 86400000) loginAttempts.delete(k); for (const [k,v] of crawlerCache) if (now - v.at > 86400000) crawlerCache.delete(k); }, 3600000).unref();
 function loginBlocked(ip) {
@@ -271,14 +278,27 @@ function recordLoginFailure(ip) {
   rec.count += 1;
   const ipHash = crypto.createHash('sha256').update(ip).digest('hex').slice(0, 12);
   console.error(`owner login failed ip_hash=${ipHash} count=${rec.count} at=${new Date(now).toISOString()}`);
-  if (rec.count >= 5) {
-    // Growing back-off: 15 min, doubling per further failure, capped at 4 h.
-    const backoffMs = Math.min(15 * 60 * 1000 * Math.pow(2, rec.count - 5), 4 * 60 * 60 * 1000);
-    rec.blockedUntil = now + backoffMs;
-  }
+  const newlyLocked = rec.count === 5;
+  if (rec.count >= 5) rec.blockedUntil = now + 15 * 60 * 1000;
   loginAttempts.set(ip, rec);
+  if (newlyLocked) ownerLoginLockAlert(ipHash, rec.blockedUntil);
 }
 function resetLoginAttempts(ip) { loginAttempts.delete(ip); }
+// K-2 alert, once per lock episode. Fire and forget: alerting must
+// never slow or break the sign-in response. sendSiteMail and audit
+// are function declarations later in this file (hoisted); the mail
+// constants they read are initialized by the time a login happens.
+function ownerLoginLockAlert(ipHash, blockedUntil) {
+  const until = new Date(blockedUntil).toISOString();
+  console.error(`owner login LOCKED ip_hash=${ipHash} until=${until} alert=dashboard`);
+  audit('owner_login_lockout', 'owner', null, `ip_hash=${ipHash} until=${until}`).catch(() => {});
+  const to = process.env.OWNER_ALERT_EMAIL || (typeof SITE_MAILBOX !== 'undefined' ? SITE_MAILBOX : '');
+  if (!to) return;
+  sendSiteMail(to, 'RateMyFather owner sign-in locked',
+    `Five failed owner sign-in attempts from one source locked the sign-in for 15 minutes, until ${until}.\n\nIf this was not you, your secret was not guessed: every attempt failed. The lock lifts on its own.\n\nRateMyFather\nhttps://ratemyfather.com`)
+    .then((sent) => console.error(`owner login lock alert email ${sent ? 'sent' : 'not sent (no mail service); dashboard alert stands'}`))
+    .catch(() => console.error('owner login lock alert email failed; dashboard alert stands'));
+}
 // CSRF guard for owner POSTs (audit F-06, Iteration 2): an Origin /
 // Referer allow-list check, in one middleware used by every owner POST
 // (login, logout, all moderation mutations). SameSite=Lax on the owner
@@ -472,16 +492,34 @@ app.use(express.static(path.join(__dirname, 'public'), {
 // Owner routes must never be cached: the queue renders user-specific
 // (owner-only) data, and a cached copy must never be served to anyone
 // else — or back to the owner after sign-out (audit F-19, Iteration 2).
-const pageCache=new Map();
-app.use((req,res,next)=>{
-  const cacheable=req.method==='GET'&&((req.path==='/about'&&!Object.keys(req.query).length)||(req.path==='/browse'&&!Object.keys(req.query).length));
-  if(!cacheable) return next();
-  const key=req.path+'|'+String(req.headers.cookie||'').includes('analytics')+'|'+String(req.headers['sec-gpc']||'');
-  const hit=pageCache.get(key);
-  if(hit&&Date.now()-hit.at<600000){res.setHeader('Content-Type',hit.type);if(hit.csp)res.setHeader('Content-Security-Policy',hit.csp);return res.send(hit.body);}
-  const orig=res.send.bind(res);
-  res.send=(body)=>{if(res.statusCode===200&&typeof body==='string')pageCache.set(key,{at:Date.now(),body,type:res.getHeader('Content-Type')||'text/html; charset=utf-8',csp:res.getHeader('Content-Security-Policy')});return orig(body);};
-  next();
+const publicPageCache = new PublicPageCache();
+app.use((req, res, next) => {
+  if (!isCacheablePublicPage(req.method, req.path)) return next();
+  // Owner-cookie requests always render fresh: the owner sees the
+  // current state after every action, and no owner-flavoured page
+  // can ever be stored for a visitor.
+  if (/(?:^|;\s*)__Host-rmf_owner=/.test(req.headers.cookie || '')) return next();
+  const store = cspStore.getStore() || {};
+  const variant = store.consent === 'granted' && !store.gpc ? 'ga' : 'noga';
+  const key = req.originalUrl + '|' + variant;
+  const hit = publicPageCache.get(key);
+  if (hit) {
+    res.setHeader('X-RMF-Cache', 'hit');
+    return res.type('html').send(cacheRenderBody(hit, store.nonce || '',
+      () => signToken('form', { iat: Date.now(), exp: Date.now() + FORM_MAX_MS, nonce: newNonce() })));
+  }
+  const origSend = res.send.bind(res);
+  res.send = (body) => {
+    try {
+      if (res.statusCode === 200 && typeof body === 'string' && body.includes('<!DOCTYPE html>')
+        && !res.getHeader('Set-Cookie')) {
+        publicPageCache.set(key, cacheStoreBody(body, store.nonce || ''));
+        res.setHeader('X-RMF-Cache', 'miss');
+      }
+    } catch (e) { /* caching must never break the response */ }
+    return origSend(body);
+  };
+  return next();
 });
 app.use('/owner', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 app.set('trust proxy', 1);
@@ -620,7 +658,7 @@ function publicResponseSql(a = 'priest_responses') {
 function invalidatePublicCaches() {
   globalMeansCache = { ...globalMeansCache, at: 0 }; reviewTotalCache = { at: 0, n: 0 }; primaryCountCache = { at: 0, n: null, territories: 0 };
   weeklyCache = { at: 0, line: '' }; placeRowsCache.clear(); browseCountCache.clear();
-  suggestCache.clear(); directoryLinksCache = null; sitemapDirty = true; refreshSitemaps(); browsePageCache.clear();
+  suggestCache.clear(); directoryLinksCache = null; sitemapDirty = true; refreshSitemaps(); publicPageCache.clear(); canonicalCountCache.clear();
   chatCityListCache = null; chatSurnameCache = null;
   contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
 }
@@ -2363,16 +2401,15 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
       ? `<p class="vault-status" role="status">Unlocked. Opening your owner page&hellip;</p>
     <p class="vault-continue"><a href="/owner">Continue to your owner page</a></p>
     <script${cspNonceAttr()}>(function(){var reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;window.setTimeout(function(){window.location.replace('/owner');},reduced?200:2650);})();</script>`
-      : `<p class="vault-sub">Moderation and verification, behind one secret.</p>
-    ${OWNER_SECRET ? '' : '<p class="notice">Owner moderation is not configured on this deployment (no owner secret set).</p>'}
+      : `<p class="vault-sub">Moderation and verification.</p>
     ${error ? `<p class="notice vault-error" id="vault-error" role="alert">${esc(error)}</p>` : ''}
     <form class="vault-form" action="/owner/login" method="post">
       <label for="owner-secret">Owner secret</label>
       <input id="owner-secret" type="password" name="secret" required autocomplete="current-password" autofocus${error ? ' aria-invalid="true" aria-describedby="vault-error"' : ''}>
-      ${process.env.OWNER_TOTP_SECRET?'<label for="owner-code">Second factor code</label><input id="owner-code" name="code" inputmode="numeric" autocomplete="one-time-code" required>':''}
+      <label for="owner-code">Second factor code</label>
+      <input id="owner-code" name="code" inputmode="numeric" autocomplete="one-time-code"${process.env.OWNER_TOTP_SECRET ? ' required' : ''}>
       <button type="submit">Unlock</button>
-    </form>
-    ${process.env.OWNER_TOTP_SECRET?'<p class="vault-note">Second factor is on.</p>':'<p class="vault-note">Owner: set OWNER_TOTP_SECRET to turn on the second factor.</p>'}<p class="vault-note">Sessions last 12 hours. Signing out revokes access right away.</p>`}
+    </form>`}
   </section>`;
   const head = `${unlocked ? '<meta http-equiv="refresh" content="3;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:560px;margin:44px auto 64px;padding:46px 42px 36px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#7d2231 0%,#521219 46%,#2e0810 100%);color:#faf6ec;border:1px solid #c9a44a;border-radius:26px;box-shadow:0 40px 90px -28px rgb(43 10 16/.75),inset 0 1px 0 rgb(242 226 174/.45),inset 0 0 0 6px rgb(0 0 0/.18),inset 0 0 0 7px rgb(201 164 74/.35);box-sizing:border-box;overflow-wrap:anywhere}
 .vault::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 42% at 50% 30%,rgb(242 226 174/.20),transparent 70%);pointer-events:none}
@@ -2456,7 +2493,7 @@ async function requireOwner(req, res, next) {
     const isOwnerHome = (req.method === 'GET' || req.method === 'HEAD') && req.path === '/owner';
     if (!OWNER_SECRET) return isOwnerHome
       ? res.status(403).send(vaultLoginPage())
-      : res.status(403).send(page('Forbidden', '<h1>Moderation unavailable</h1><p>Owner moderation is not configured on this deployment.</p>'));
+      : res.status(403).send(page('Forbidden', '<h1>Owner access required</h1><p>This area is owner-only. <a href="/owner/login">Sign in as owner</a>.</p>'));
     if (!(await isOwner(req))) return isOwnerHome
       ? res.status(401).send(vaultLoginPage())
       : res.status(403).send(page('Forbidden', '<h1>Owner access required</h1><p>This area is owner-only. <a href="/owner/login">Sign in as owner</a>.</p>'));
@@ -2933,13 +2970,10 @@ function massTimesHtml(p, opts) {
 const placeRowsCache = new Map();
 let directoryLinksCache = null; // { key, at, rows } browse hub aggregates, see below
 const browseCountCache = new Map();
-// Round 8 H-12: common browse searches are cached as rendered HTML
-// for 60 seconds. The per-request CSP nonce is stored as a
-// placeholder and swapped back in on serve, and the consent variant
-// is part of the key, so a cached page is byte-equivalent to a
-// fresh render for that visitor class. Owner actions clear it via
-// invalidatePublicCaches.
-const browsePageCache = new Map();
+// Round 8 H-12/K-4: browse searches are cached as rendered HTML
+// by the K-3 public page cache (lib/page-cache.js, 10 minutes,
+// nonce and form tokens re-minted per serve, consent variant in
+// the key). Owner actions clear it via invalidatePublicCaches.
 // Landing-page existence counts for browse canonicals change slowly;
 // cache them ten minutes instead of recounting on every search.
 const canonicalCountCache = new Map();
@@ -3888,23 +3922,6 @@ app.get('/search', (req, res) => {
   res.redirect(302, '/browse' + (qs.toString() ? `?${qs.toString()}` : ''));
 });
 app.get('/browse', async (req, res) => {
-  const browseCacheKey = req.originalUrl + '|' + (/rmf_consent=granted/.test(req.headers.cookie || '') ? 'ga' : 'noga');
-  const browseCacheHit = browsePageCache.get(browseCacheKey);
-  if (browseCacheHit && Date.now() - browseCacheHit.at < 60 * 1000) {
-    const nonce = (cspStore.getStore() || {}).nonce || '';
-    return res.type('html').send(browseCacheHit.body.split('__RMF_NONCE__').join(nonce));
-  }
-  const origSend = res.send.bind(res);
-  res.send = (body) => {
-    try {
-      if (typeof body === 'string' && res.statusCode === 200 && body.includes('<!DOCTYPE html>')) {
-        const nonce = (cspStore.getStore() || {}).nonce || '';
-        if (browsePageCache.size > 100) browsePageCache.clear();
-        browsePageCache.set(browseCacheKey, { at: Date.now(), body: nonce ? body.split(nonce).join('__RMF_NONCE__') : body });
-      }
-    } catch (e) { /* caching must never break the response */ }
-    return origSend(body);
-  };
   let { q = '', city = '', diocese: rawDiocese = '', region = '', zip: legacyZip = '', filter: rawFilter = '' } = req.query; q=String(q).replace(/\b(\d{5})-\d{4}\b/g,'$1');
   // A bare search for the exact word "owner" goes straight to owner
   // sign-in: that is the first page the search shows, before any
@@ -4934,6 +4951,7 @@ function reviewFormHtml(p, values = {}, errors = []) {
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors,'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors,'body')}</p>
       <p class="small">To report abuse or a crime, do not use this form. <a href="/moderation#serious">See how to report</a>.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I am 18 or older, this is my own honest experience of a Mass I attended, and I agree to the Terms of Use and Content Policy.</label>${fieldErrorHtml(errors, 'attest')}</p>
+      <p class="small">What happens next: your ratings are counted. Written comments are read by a person before they appear, usually within ${REVIEW_READ_DAYS} days. ${esc(displayName(p))}\u2019s score appears once three visitors have shared.</p>
       <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 chosen</span><button type="submit" class="btn btn--review${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? '' : ' is-disabled'}" data-submit-review>Submit review</button></p>
     </form>
   </section>`;
@@ -5363,6 +5381,10 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
     [pid, pace, homily, likability, null, massContext || null, attendance || null, body || null, status, token, abuseFlag, flagReason, bHash, visitTiming]);
   await audit(status === 'approved' ? 'review_auto_approved' : 'review_held', 'review', ins.rows[0].id, flagReason);
+  // K-3: an approved review clears the profile's cached page (and
+  // the count-printing aggregate pages) at once. Owner approval
+  // clears everything via invalidatePublicCaches.
+  if (status === 'approved') publicPageCache.invalidateProfile(pid);
   // Post-review next steps (audit item 12): the confirmation page is a
   // working page, not a dead end — view the profile, rate another priest
   // at the same parish (the profile's related block), save the priest,
@@ -5379,10 +5401,6 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
       if (info) { parishHref = parishLandingPath(prow.state, prow.city, prow.parish, prow.assignment_location_type); parishPriestCount = info.n; }
     } catch (e) { console.error('confirmation parish link failed', e.message); }
   }
-  const nextSteps = `<h2>What next?</h2><ul class="next-steps">
-    <li><a href="/priest/${pid}">View the profile</a></li>
-    <li><a href="/browse">Browse more priests</a></li>
-  </ul>`;
   // "Bring your pew" (review acquisition strategy T1, Dec 1, 2026):
   // the one person qualified to recruit the next reviewer of this
   // priest is the person who just reviewed him. The prompt asks them
@@ -5399,14 +5417,17 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const pewShare = `<section class="pew-share card--ruled">
     <h2>Bring your pew</h2>
     <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share ${shareIsParish ? 'this parish page' : 'his page'} with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
-    <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience of ${fatherName} on RateMyFather.`, title: displayName(prow) })}${parishPriestCount >= 2 ? ` <a class="btn--review" href="${parishHref}#listed-priests">Rate another priest here</a>` : ''}</p>
+    <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience of ${fatherName} on RateMyFather.`, title: displayName(prow) })}</p>
     <p>RateMyFather is free and ad free. If it helped you, an optional tip helps cover hosting. It never affects ratings or placement.</p><p><a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p>
   </section>`;
-  if (status === 'approved') {
-    res.send(page('Review published', `${reviewConfirmationHtml(status, { pace, homily, likability })}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'published', noindex: true }));
-  } else {
-    res.send(page('Your review is being reviewed', `${reviewConfirmationHtml(status, { pace, homily, likability })}${pewShare}${nextSteps}`, '', { gaEvent: 'review_submit', gaLabel: 'held', noindex: true }));
-  }
+  // K-5: one thank-you screen, exact brief wording, two links
+  // (back to the profile; rate another priest at the parish).
+  const thankYou = reviewThankYouHtml({
+    displayName: displayName(prow), parish: parishBit,
+    parishHref: shareIsParish ? `${parishHref}#listed-priests` : parishHref,
+    priestId: pid, status, ratings: { pace, homily, likability }, esc,
+  });
+  res.send(page('Thank you', `${thankYou}${pewShare}`, '', { gaEvent: 'review_submit', gaLabel: status === 'approved' ? 'published' : 'held', noindex: true }));
 });
 
 // ---------- public feed-in: add priest, report, correction, legal ----------
@@ -5729,9 +5750,10 @@ app.post('/legal', publicCsrf, publicFormGuard, submitLimiter, async (req, res) 
   let interimHidden = false;
   const exactWords = strField(req.body.exact, 1500).trim();
   if (reviewM && contact && exactWords.length >= 12 && ['defamation','privacy','copyright','safety'].includes(req.body.category)) {
-    const rv = (await pool.query(`SELECT id, body FROM reviews WHERE id=$1 AND status='approved'`, [Number(reviewM[1])])).rows[0];
+    const rv = (await pool.query(`SELECT id, body, priest_id FROM reviews WHERE id=$1 AND status='approved'`, [Number(reviewM[1])])).rows[0];
     if (rv && String(rv.body || '').toLowerCase().includes(exactWords.toLowerCase())) {
       await pool.query(`UPDATE reviews SET status='pending' WHERE id=$1 AND status='approved'`, [rv.id]);
+      publicPageCache.invalidateProfile(rv.priest_id); // K-3: hidden means hidden on the next serve
       await audit('legal_interim_hide', 'review', rv.id, `legal_notice:${inserted.rows[0].id}`);
       interimHidden = true;
     }
@@ -7858,6 +7880,13 @@ app.post('/owner/login', ownerCsrf, async (req, res) => {
   // continue link and the meta refresh both land signed in.
   res.send(vaultLoginPage({ unlocked: true }));
 });
+app.post('/owner/login-alert-ack', ownerCsrf, requireOwner, async (req, res) => {
+  try {
+    await pool.query(`INSERT INTO owner_decisions (key, value, updated_at) VALUES ('login_lockout_ack', $1, NOW())
+      ON CONFLICT (key) DO UPDATE SET value=$1, updated_at=NOW()`, [JSON.stringify({ at: new Date().toISOString() })]);
+  } catch (e) { console.error('login alert ack failed', e.message); }
+  res.redirect('/owner');
+});
 app.post('/owner/logout', ownerCsrf, async (req, res) => {
   // Logout revokes: delete the session row, so the signed cookie stops
   // working even though its 12-hour expiry has not passed (F-05). The
@@ -8622,6 +8651,21 @@ app.get('/owner', requireOwner, async (req, res) => {
   // until clicked. Not counted in "needs you".
   const bishopNow = bishopBrowseInclude ? 'Included' : 'Kept out';
   const checkerLabel = { apply: 'On — applies verified changes', research: 'Research only', off: 'Off' }[avModeNow];
+  // K-1/K-2 (Dec 22, 2026): setup guidance and lockout alerts live
+  // here, behind sign-in, never on the public sign-in page.
+  const totpCard = process.env.OWNER_TOTP_SECRET
+    ? `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">On</span></div><p class="owner-why">Sign-in asks for the secret and a code from your authenticator app. Sessions last 12 hours, and signing out revokes access right away.</p></article>`
+    : `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">Off</span></div><p class="owner-why">Setup, when you want it: in Render, open the ratemyfather service, Environment, add OWNER_TOTP_SECRET with a base32 secret from your authenticator app, save, then Manual Deploy. The code field on the sign-in page starts being required from that deploy. Nothing to paste here, and no hurry: the lockout below already stops guessing.</p></article>`;
+  let lockAlertHtml = '';
+  try {
+    const ack = decisions.get('login_lockout_ack');
+    const ackAt = ack && ack.at ? new Date(ack.at) : new Date(0);
+    const locks = (await pool.query(
+      `SELECT created_at, detail FROM moderation_audit WHERE action='owner_login_lockout' AND created_at > $1 ORDER BY created_at DESC LIMIT 20`, [ackAt])).rows;
+    if (locks.length) {
+      lockAlertHtml = `<section class="od-overview od-attention" aria-label="Sign-in lockout alert"><div class="od-overview-main"><p class="od-eyebrow">Security alert</p><h2>Owner sign-in was locked</h2><p>${locks.length} lockout${locks.length === 1 ? '' : 's'} since you last acknowledged this. Latest ${esc(fmtShort(locks[0].created_at))}: five failed attempts from one source locked sign-in for 15 minutes. Every attempt failed, so the secret was not guessed, and the lock lifts on its own. ${process.env.RESEND_API_KEY || process.env.MAIL_WEBHOOK_URL ? 'An email alert was also sent.' : 'No mail service is configured, so this dashboard alert is the alert.'}</p></div><form action="/owner/login-alert-ack" method="post" class="inline-form"><button type="submit">Acknowledge and clear</button></form></section>`;
+    }
+  } catch (e) { /* audit table read is best-effort on this page */ }
   const seg = (choice, label, current, confirm) => current
     ? `<button type="button" class="od-seg-btn is-current" aria-pressed="true" disabled>${label} <span class="od-current-tag">Current</span></button>`
     : `<form action="/owner/site-choice" method="post" class="inline-form"${confirm ? ` data-confirm="${esc(confirm)}"` : ''}><input type="hidden" name="choice" value="${choice}"><button type="submit" class="od-seg-btn" aria-pressed="false">${label}</button></form>`;
@@ -8781,6 +8825,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="od-head"><h1>Owner dashboard</h1>
     <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
     ${ownerBanner(req)}
+    ${lockAlertHtml}
     ${dioceseDatalist}
     <section class="od-overview od-${overviewState}" aria-label="Owner overview">
       <div class="od-overview-main"><p class="od-eyebrow">Owner overview</p>
@@ -8798,7 +8843,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     ${stagingNotFoundHtml}
     </section>
     <section aria-label="Site configuration"><h2 class="od-section-title">Site configuration</h2>
-    ${configCards}
+    ${configCards}${totpCard}
     </section>
     <section aria-label="Administrative workflows"><h2 class="od-section-title">Administrative workflows</h2>
     ${workflowCards}
