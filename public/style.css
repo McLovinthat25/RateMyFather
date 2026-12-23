@@ -673,3 +673,12 @@ main.wrap{padding-top:6px}
 .score-box .score-sub{letter-spacing:.08em}
 .review-card .report-link,.report-review{font-size:14px;color:var(--dim)}
 h2{margin-top:36px}
+
+/* Polish pass 5: final sweep */
+footer.site-footer{margin-top:56px}
+.section-more{margin-top:14px}
+.state-grid{gap:8px}
+@media(max-width:639px){.home-section{margin-top:36px}h2{font-size:24px}}
+.chat-hidden{visibility:hidden!important}
+#chat-widget.chat-hidden #chat-toggle{opacity:0;pointer-events:none;visibility:hidden}
+@media(max-width:639px){select{font-size:14px}}
