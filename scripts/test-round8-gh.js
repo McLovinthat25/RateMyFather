@@ -51,11 +51,11 @@ has(server, 'Source: ESV&reg; Bible, &copy; 2001 by Crossway.', 'Dec 23 ESV sour
 const homeAt = server.indexOf("app.get('/',");
 const homeEnd = server.indexOf("app.get('/api/places/states'", homeAt);
 const home = server.slice(homeAt, homeEnd);
-// Dec 23: no daily trivia on home; clean breather games block.
-has(home, 'Take a breather', 'Dec 23 breather games block');
-has(home, '12 games, one for each apostle', 'Dec 23 apostles games copy');
+// Dec 23 later: no games or coffee/tip block on the homepage.
+lacks(home, 'Take a breather', 'Dec 23 no breather games block on homepage');
+lacks(home, 'Play the 12 games', 'Dec 23 no games link on homepage');
+lacks(home, 'ko-fi.com', 'Dec 23 no coffee link on homepage');
 lacks(home, 'Daily trivia', 'Dec 23 no daily trivia on homepage');
-has(home, '>Play the 12 games</a>', 'Dec 23 games link');
 lacks(home, 'arcade.js', 'G-6 no arcade script on homepage');
 lacks(home, 'trivia.js?v=', 'Dec 23 no trivia script on homepage');
 
@@ -75,7 +75,7 @@ has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among 
 has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
-   home.indexOf('verseCardHtml()') < home.indexOf('Take a breather'), 'G-8 homepage order');
+   home.indexOf('verseCardHtml()') < home.indexOf('home-support'), 'G-8 homepage order');
 
 // H-11: exact homepage title.
 has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');

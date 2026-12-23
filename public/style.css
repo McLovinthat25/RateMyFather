@@ -615,15 +615,15 @@ footer.site-footer{margin-top:56px}
 footer.site-footer{padding-top:28px}.home-support{border:0;background:none}
 @media(max-width:639px){.home-section{margin-top:44px}}.chat-hidden{visibility:hidden!important}#chat-widget.chat-hidden #chat-toggle{opacity:0;pointer-events:none;visibility:hidden}
 .games-head{margin-bottom:8px}.games-arcade{margin-top:10px}.arcade-head{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.arcade-head h2,.arcade-head p{margin:0}.arcade-tools{margin:10px 0 4px}.arcade-cat-head{margin:26px 0 10px}.game-card{padding:16px}
-.hero-search .search{display:flex;flex-direction:row;align-items:center;gap:6px;background:#fffdf7;border-radius:999px;padding:6px;border:2px solid transparent;box-shadow:0 14px 34px -12px rgb(0 0 0/.55)}
+.hero-search .search{display:flex;flex-direction:row;align-items:stretch;gap:0;background:#fffdf7;border-radius:14px;padding:0;border:2px solid transparent;box-shadow:0 14px 34px -12px rgb(0 0 0/.55);overflow:hidden}
 .hero-search .search:focus-within{border-color:var(--gold-bright);box-shadow:0 0 0 4px rgb(201 164 74/.35)}
-.hero-search .search-field{position:relative;flex:1;min-width:0;display:flex}
-.hero-search .search-field svg{position:absolute;left:16px;top:20px;width:22px;height:22px;fill:none;stroke:#6e1a26;stroke-width:2.2;stroke-linecap:round}
-.hero-search .search input{flex:1;min-width:0;min-height:52px;border:0!important;box-shadow:none!important;background:transparent!important;color:#2a211a;font-size:17px;padding:12px 8px 12px 48px;outline:none}
-.hero-search .search button{flex:none;width:auto;min-height:52px;padding:0 30px;border-radius:999px;background:#6e1a26;color:#fffdf7;font-size:17px;font-weight:700;border:0}
+.hero-search .search-field{position:relative;flex:1;min-width:0;display:flex;align-items:center}
+.hero-search .search-field svg{position:absolute;left:16px;top:50%;transform:translateY(-50%);width:20px;height:20px;fill:none;stroke:#6e1a26;stroke-width:2.2;stroke-linecap:round;pointer-events:none}
+.hero-search .search input{flex:1;min-width:0;height:56px;border:0!important;box-shadow:none!important;background:transparent!important;color:#2a211a;font-size:17px;padding:0 10px 0 46px;outline:none}
+.hero-search .search button{flex:none;width:auto;height:56px;padding:0 28px;border-radius:0;background:#6e1a26;color:#fffdf7;font-size:17px;font-weight:700;border:0;cursor:pointer}
+.hero-search .search button:hover{background:#57131e}
 .suggest-box{border-radius:18px}.suggest-item{padding:11px 12px;border-radius:12px;min-height:44px}
-.home-breather{text-align:center}.home-breather h2::before{margin-inline:auto}.home-breather .section-more a{padding:12px 28px;border-radius:999px}.home-breather p{max-width:52ch;margin-inline:auto}
-@media(max-width:480px){.hero-search .search button{padding:0 20px}.hero-search .search input{font-size:16px}}
+@media(max-width:480px){.hero-search .search button{padding:0 18px}.hero-search .search input{font-size:16px;padding-left:42px}.hero-search .search-field svg{left:13px}}
 .board-row{position:relative;display:flex;align-items:center;gap:12px;margin:0 0 8px;padding:10px 14px;border-radius:14px;overflow:hidden;background:rgb(201 164 74/.07)}
 .board-bar{position:absolute;inset:0 auto 0 0;background:rgb(201 164 74/.28)}
 .board-mine{outline:2px solid var(--accent);font-weight:700}
