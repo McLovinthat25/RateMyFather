@@ -36,7 +36,8 @@ has(css, '.hero-photo .hero-copy h1 .accent{color:var(--gold-soft)}', 'G-2 gold 
 has(css, 'search input{width:100%;min-height:54px;border-radius:999px', 'G-2 rounded search box');
 has(css, '.hero-search .search button{width:100%', 'G-2 full-width search button');
 has(server, '<span class="accent">Read what parishioners shared.</span>', 'G-2 headline');
-has(server, 'Anonymous</span><span>No account</span><span>Free</span>', 'G-2 assurance line diamonds');
+lacks(server, 'hero-assurance', 'Dec 23: Anonymous/No account/Free selling line removed from homepage');
+lacks(css, 'hero-assurance', 'Dec 23: assurance line CSS removed');
 
 // G-3: striped bar on homepage only.
 has(server, "glassStrip('home-strip')", 'G-3 homepage striped bar');
