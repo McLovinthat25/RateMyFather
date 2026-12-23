@@ -71,7 +71,7 @@ has(server, 'No mail service is configured, so this dashboard alert is the alert
 has(server, "app.post('/owner/login-alert-ack'", 'K-2 alert acknowledgeable, never a dead end');
 
 // Preserve prior steers in the touched surfaces.
-has(server, 'Bring your pew', 'share block preserved');
+has(server, 'Invite your parish', 'share block preserved');
 has(server, 'Buy the creator a coffee', 'coffee support preserved');
 has(server, 'vault--unlocked', 'vault swing preserved');
 

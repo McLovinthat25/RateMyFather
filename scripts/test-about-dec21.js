@@ -5,7 +5,7 @@ assert(about.includes('About RateMyFather'));
 assert(about.includes('Warmth')&&!about.includes('>Likability<'),'visible copy says Warmth (likability is only the internal ANCHORS key)');
 assert(about.includes('No profits')&&about.includes('invites prayer'));
 assert(!about.includes('about-priests')&&!about.includes('Find a parish priest'),'no duplicate For priests section or Find CTA on About (Dec 22)');
-assert(s.includes("app.get('/for-priests'")&&s.includes('Be removed.'),'For priests content lives on /for-priests');
+assert(s.includes("app.get('/for-priests'")&&s.includes('Be removed</h3>'),'For priests content lives on /for-priests');
 assert(about.includes('about-stat-grid')&&!about.includes('about-details')&&!about.includes('about-stats'),'succinct: no breakdown tables');
 assert(about.includes('never his holiness or worth'));
 assert(css.includes('.about-cards')&&css.includes('@media(max-width:700px)'));

@@ -556,10 +556,10 @@
   function homeParishPanel() {
     var hp = readHomeParish();
     var panel = el('div', 'game-card home-parish');
-    panel.style.marginBottom = '14px';
+    panel.style.cssText='margin-bottom:14px;padding:16px 18px';
     panel.appendChild(el('h3', '', 'Your home parish'));
     if (hp) {
-      var line = el('p', 'blurb', 'Playing for <strong>' + esc(homeParishLabel(hp)) + '</strong>. When you finish a game, its score and your parish\u2019s name, city and state are sent and added to your parish\u2019s public total on the leaderboard below — your individual scores are never shown. Each game can add up to 5,000 points a day. The choice lives only in this browser: no account, nothing else collected, and you can change or clear it any time.');
+      var line = el('p', 'blurb', 'Playing for <strong>' + esc(homeParishLabel(hp)) + '</strong>. Finished games add to its leaderboard total. Stored only in this browser.');
       panel.appendChild(line);
       var row = el('div', 'play-row');
       var change = el('button', 'press', 'Change'); change.type = 'button';
@@ -569,7 +569,7 @@
       row.appendChild(change); row.appendChild(clear);
       panel.appendChild(row);
     } else {
-      panel.appendChild(el('p', 'blurb', 'Optional. Pick your home parish and finished games count toward it on the leaderboard. Stored only in this browser; change or clear it any time.'));
+      panel.appendChild(el('p', 'blurb', 'Optional. Pick yours and finished games count toward it.'));
       showParishSearch(panel, false);
     }
     return panel;
@@ -581,9 +581,9 @@
     wrap.style.marginTop = '10px';
     var input = document.createElement('input');
     input.type = 'search';
-    input.placeholder = 'Search parish name or city';
+    input.placeholder = 'Parish name or city';
     input.setAttribute('aria-label', 'Search for your home parish');
-    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:10px 12px;border:2px solid #6e1a26;border-radius:8px;background:#fff;font-family:Georgia,serif;font-size:16px;';
+    input.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:12px 18px;border:2px solid #b28a2e;border-radius:999px;background:#fff;font-size:16px;outline:none;';
     var results = el('div', 'parish-results');
     wrap.appendChild(input); wrap.appendChild(results);
     panel.appendChild(wrap);
@@ -628,7 +628,7 @@
     var panel = el('div', 'game-card');
     panel.style.marginTop = '14px';
     panel.appendChild(el('h3', '', 'Parish leaderboard'));
-    panel.appendChild(el('p', 'blurb', 'Top parishes across the country, by game. Set a home parish above and your scores count toward it. These are parish totals — your own best scores stay on the game cards above, and only yours. Easy, Medium and Hard share one board and one daily limit, so totals are parish bragging rights, not a difficulty ranking.'));
+    panel.appendChild(el('p', 'blurb', 'Top parishes by game. Easy, Medium and Hard share one board.'));
     var chips = el('div', 'chip-row');
     chips.style.marginTop = '4px';
     var list = el('div', 'board-list');
@@ -685,11 +685,10 @@
       var hpKey = homeParishKey(hp);
       rows.forEach(function (r, i) {
         var mine = hpKey && [r.parish, r.city, r.state].map(function (s) { return String(s || '').toLowerCase().replace(/\./g, '').replace(/\s+/g, ' ').trim(); }).join('|') === hpKey;
-        var row = el('p', 'board-row');
-        row.style.cssText = 'margin:0 0 6px;font-size:14px;' + (mine ? 'font-weight:700;' : '');
-        row.innerHTML = '<strong>#' + (i + 1) + '</strong> ' + esc(r.parish) + ', ' + esc(r.city) + (r.state ? ', ' + esc(r.state) : '') +
-          ' — <strong>' + Number(r.total_score).toLocaleString() + ' pts</strong> <span class="small">· ' + r.games_played + ' game' + (r.games_played === 1 ? '' : 's') + ' · best ' + Number(r.best_score).toLocaleString() + '</span>' +
-          (mine ? ' <span class="small ax-your-parish">Your parish</span>' : '');
+        var row = el('div', 'board-row' + (mine ? ' board-mine' : ''));
+        var pct = rows[0] && rows[0].total_score ? Math.max(5, Math.round(20 * r.total_score / rows[0].total_score) * 5) : 5;
+        row.innerHTML = '<span class="board-bar w-' + pct + '"></span><span class="board-medal medal-' + Math.min(i + 1, 4) + '">' + (i + 1) + '</span><span class="board-name"><strong>' + esc(r.parish) + '</strong>, ' + esc(r.city) + (r.state ? ', ' + esc(r.state) : '') +
+          '<span class="small board-sub">' + r.games_played + ' game' + (r.games_played === 1 ? '' : 's') + ' \u00b7 best ' + Number(r.best_score).toLocaleString() + (mine ? ' \u00b7 Your parish' : '') + '</span></span><strong class="board-pts">' + Number(r.total_score).toLocaleString() + ' pts</strong>';
         list.appendChild(row);
       });
       if (data.yours && data.yours.rank > rows.length) {

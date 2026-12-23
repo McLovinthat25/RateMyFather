@@ -10,7 +10,7 @@ has('Operated by RateMyFather');has('No designated agent registration is claimed
 for(const x of ['[legal name]','[site mailbox]','[Mail provider]','Designated agent for copyright notices: [name]','[Lawyer to confirm','Registered with the U.S. Copyright Office'])hasnt(x);
 for(const x of ['who asks to be removed is removed','Negative written reviews','run by a private operator','Star-only review (no written comment)'])hasnt(x);
 has('More filters');has('Outside the United States');has('parish_beauty_ratings');hasnt('OWNER_TOTP_SECRET');
-has('First name or nickname only');assert(css.includes('.glass-strip{display:none'));
+has('Daily trivia: best performances');hasnt('id="trivia-name"');assert(css.includes('.glass-strip{display:none'));
 assert(fs.existsSync('migrations/035_round7.sql'));
 // Round 7 QA fixes (Dec 22, 2026)
 has("app.get('/api/chat',(req,res)=>res.status(410)",'GET /api/chat is 410 like POST');

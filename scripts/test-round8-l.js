@@ -103,7 +103,7 @@ has(server, 'recomputeDuplicateCounting(pid)', 'L-4 recompute on review insert')
 // Preserve prior steers in touched surfaces.
 has(server, 'vault--unlocked', 'vault swing preserved');
 has(server, 'Buy the creator a coffee', 'coffee support preserved');
-has(server, 'Bring your pew', 'share block preserved');
+has(server, 'Invite your parish', 'share block preserved');
 
 if (failures) { console.error(failures + ' Round 8 Part L failures'); process.exit(1); }
 console.log('test-round8-l: all assertions passed');

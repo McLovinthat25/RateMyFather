@@ -46,16 +46,18 @@ has(css, '.glass-strip.home-strip{display:flex!important;', 'G-3 strip visible o
 // G-5 (Dec 23): verse on home only, off games, ESV credit.
 has(server, 'function verseCardHtml()', 'G-5 verse helper');
 ok((server.match(/verseCardHtml\(\)/g) || []).length === 2, 'G-5 verse home only');
-has(server, 'Scripture quotations are from the ESV', 'G-5 ESV credit');
+has(server, 'Source: ESV&reg; Bible, &copy; 2001 by Crossway.', 'Dec 23 ESV source credit');
 
-// G-6: one trivia card, Play starts in place, no arcade on home.
-has(server, 'Daily trivia</h2><p>Three questions.</p>', 'G-6 trivia card');
-has(server, '>All 12 games</a>', 'G-6 all games link');
 const homeAt = server.indexOf("app.get('/',");
 const homeEnd = server.indexOf("app.get('/api/places/states'", homeAt);
 const home = server.slice(homeAt, homeEnd);
+// Dec 23: no daily trivia on home; clean breather games block.
+has(home, 'Take a breather', 'Dec 23 breather games block');
+has(home, '12 games, one for each apostle', 'Dec 23 apostles games copy');
+lacks(home, 'Daily trivia', 'Dec 23 no daily trivia on homepage');
+has(home, '>Play the 12 games</a>', 'Dec 23 games link');
 lacks(home, 'arcade.js', 'G-6 no arcade script on homepage');
-has(home, 'trivia.js?v=', 'G-6 trivia script on homepage');
+lacks(home, 'trivia.js?v=', 'Dec 23 no trivia script on homepage');
 
 // G-7 superseded Dec 23: no Browse by state on the homepage at
 // all; Search/Browse carries the state grid.
@@ -68,12 +70,12 @@ has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 gr
 // G-8 order; selection overridden Dec 22: good reviews only,
 // most recent among good.
 has(server, '>1</span>Find your priest.</li>', 'G-8 step 1');
-has(server, 'From the pews', 'G-8 from the pews');
+has(server, 'What parishioners shared', 'Dec 23 reviews heading');
 has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among good');
 has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
-   home.indexOf('verseCardHtml()') < home.indexOf('Daily trivia'), 'G-8 homepage order');
+   home.indexOf('verseCardHtml()') < home.indexOf('Take a breather'), 'G-8 homepage order');
 
 // H-11: exact homepage title.
 has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');

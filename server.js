@@ -2647,7 +2647,7 @@ app.get('/og/priest/:id.png', async (req, res) => {
     if (['removed', 'opted_out', 'laicized'].includes(p.life_status)) return res.status(410).type('text/plain').send('Gone');
     const st = (await statsFor([p.id]))[p.id];
     const avg = overallAvg(st);
-    const score = 'Mass and homily experiences from the pews'; // Priest-friendly Dec 21: no score on the share card; the average lives on the profile with its count and context.
+    const score = 'Mass and homily experiences shared by parishioners'; // Priest-friendly Dec 21: no score on the share card; the average lives on the profile with its count and context.
     const qualifier = p.life_status === 'deceased' ? 'Deceased - historical listing'
       : p.life_status === 'retired' ? 'Retired'
       : p.life_status === 'bishop' ? 'Bishop listing'
@@ -2739,7 +2739,7 @@ function fromThePewsHtml(rows) {
     const place = [r.city, r.state].filter(Boolean).join(', ');
     return `<article class="pew-card"><p class="pew-text">${esc(String(r.body).replace(/\s+,/g,',').replace(/\s+/g,' ').trim())}</p><p class="small pew-meta">${place ? `${esc(place)} &middot; ` : ''}${esc(month)} &middot; <a href="/priest/${r.priest_id}">${esc(displayName(r))}</a></p></article>`;
   }).join('');
-  return `<section class="home-section from-pews"><h2>From the pews</h2><div class="pew-grid">${cards}</div></section>`;
+  return `<section class="home-section from-pews"><h2>What parishioners shared</h2><div class="pew-grid">${cards}</div></section>`;
 }
 
 // ---------- public pages ----------
@@ -2752,8 +2752,8 @@ app.get('/', async (req, res) => {
   <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Find your priest.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own Mass.</li></ol></section>
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
-  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
-  <section class="home-section home-support"><h2>Built from the pews</h2><p>RateMyFather is free, ad free, and built for the congregation. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, buying the creator a coffee helps keep it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee</a></p></section>
+  <section class="home-section home-breather"><h2>Take a breather</h2><p>Between Masses, a little Catholic fun: 12 games, one for each apostle. No account, just play.</p><p class="section-more"><a class="btn btn--gold" href="/games">Play the 12 games</a></p></section>
+  <section class="home-section home-support"><h2>Built for the congregation</h2><p>RateMyFather is free and ad free. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, buying the creator a coffee helps keep it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee</a></p></section>
 `, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 
@@ -3746,10 +3746,21 @@ app.get('/games', async (req, res) => {
   // no path into the directory beyond the nav, even though games
   // traffic is a researched acquisition channel. It is server
   // rendered, so crawlers see the links too.
+  // Dec 23, 2026: daily trivia play removed; its best performances
+  // stay visible as a clean all-time leaderboard.
+  let triviaBoard = '';
+  try {
+    const { rows } = await pool.query(
+      `SELECT name, points, correct, day FROM trivia_daily_scores ORDER BY points DESC, ms ASC LIMIT 5`);
+    if (rows.length) {
+      const items = rows.map((r) => `<li><span class="trivia-board-name">${esc(r.name)}</span> <span class="trivia-board-points">${r.points} pts</span> <span class="small">${r.correct}/3 &middot; ${new Date(r.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span></li>`).join('');
+      triviaBoard = `<section class="home-section games-daily" aria-label="Daily trivia best performances"><h2>Daily trivia: best performances</h2><ol class="trivia-board">${items}</ol></section>`;
+    }
+  } catch (e) { console.error('trivia board failed', e.message); }
   res.send(page('Games', `
   <div class="section-head games-head">
   <h1>Games</h1>
-  <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
+  <p class="lede">Twelve games for the Twelve Apostles, made for a quiet moment.</p>
   </div>
   <section class="games-arcade" aria-label="All games">
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
@@ -3767,7 +3778,7 @@ app.get('/games', async (req, res) => {
     }, 6000);
   })();</script>
   </section>
-  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  ${triviaBoard}
   <section class="home-section games-close">
   <h2>Find your own priest</h2>
   <p>The games are the warm-up act; the directory is the point.</p>
@@ -4011,7 +4022,7 @@ app.get('/browse', async (req, res) => {
       </div>
     </form></div>
     <p class="browse-prompt">Enter your city or ZIP</p>
-    <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/browse', description: 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.' }));
+    <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/browse', description: 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews shared by parishioners.' }));
   }
   const qualifiedCount=await qualifiedPriestCount(); const rankedAllowed=qualifiedCount>=10; if(!rankedAllowed){if(sort==='top')sort='';filter='';}
   // Pagination: 50 priests a page. A page past the end redirects to the
@@ -4657,7 +4668,7 @@ app.get('/browse', async (req, res) => {
       : filter === 'lovable'
         ? 'Current US parish priests people would cross town to see, ranked by warmth, highest first. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
         : regionValid && region !== 'Other listings'
-          ? `Current US parish priests in the ${region} (${REGIONS[region].map((c) => stateName(c)).join(', ')}), verified against current sources, with ratings and reviews from the pews where they exist.`
+          ? `Current US parish priests in the ${region} (${REGIONS[region].map((c) => stateName(c)).join(', ')}), verified against current sources, with ratings and reviews shared by parishioners where they exist.`
           : region === 'Other listings'
             ? 'Current US parish priests outside the four census regions, including US territories. Other listings matching a name appear in their own labelled section.'
             : 'Search current US parish priests by name, parish, or city. A 5-digit ZIP in the box finds priests near that area. Other and historical listings matching a name appear below, labelled.';
@@ -4818,12 +4829,12 @@ app.get('/browse', async (req, res) => {
     description: filter
       ? metaDescription(`${baseHeading} on RateMyFather: priests ranked by ${FILTERS[filter] === 'pace' ? 'pace of Mass' : FILTERS[filter]} from approved parishioner reviews.`, ['Review counts are always shown.'])
       : regionValid && region !== 'Other listings' && !state && !city && !diocese
-        ? metaDescription(`Catholic priests listed in the ${region} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.', 'Search by state, city, or diocese.'])
+        ? metaDescription(`Catholic priests listed in the ${region} on RateMyFather.`, ['Ratings and reviews shared by parishioners where they exist.', 'Search by state, city, or diocese.'])
         : region === 'Other listings'
-          ? metaDescription('Catholic priest listings outside the four census regions on RateMyFather.', ['Ratings and reviews from the pews where they exist.'])
+          ? metaDescription('Catholic priest listings outside the four census regions on RateMyFather.', ['Ratings and reviews shared by parishioners where they exist.'])
           : (state || city || diocese
-            ? metaDescription(`Priests listed ${diocese ? `under ${dioceseName(diocese)}` : `in ${[city, state ? state.toUpperCase() : ''].filter(Boolean).join(', ')}`} on RateMyFather.`, ['Ratings and reviews from the pews where they exist.'])
-            : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews from the pews.'),
+            ? metaDescription(`Priests listed ${diocese ? `under ${dioceseName(diocese)}` : `in ${[city, state ? state.toUpperCase() : ''].filter(Boolean).join(', ')}`} on RateMyFather.`, ['Ratings and reviews shared by parishioners where they exist.'])
+            : 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews shared by parishioners.'),
   };
   const stateOpts=`<option value="">All states</option>`+Object.entries(STATE_NAMES).map(([c,n])=>`<option value="${c}"${String(state).toUpperCase()===c?' selected':''}>${esc(n)}</option>`).join('')+`<option value="outside-us"${String(state).toLowerCase()==='outside-us'?' selected':''}>Outside the United States</option>`;
   res.send(page(heading, `<div class="section-head browse-head"><h1>${esc(heading)}</h1></div>
@@ -5467,9 +5478,9 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const parishBit = prow.parish && assignmentKind(prow) === 'parish' ? prow.parish : null;
   const shareIsParish = parishHref.startsWith('/parish/') || parishHref.startsWith('/location/');
   const pewShare = `<section class="pew-share card--ruled">
-    <h2>Bring your pew</h2>
-    <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the pews'} know ${esc(fatherName)} better than any directory does. Share ${shareIsParish ? 'this parish page' : 'his page'} with someone who sits in those pews, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
-    <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience.` : `If you sit in the pews${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience of ${fatherName} on RateMyFather.`, title: displayName(prow) })}</p>
+    <h2>Invite your parish</h2>
+    <p>Others ${parishBit ? `at ${esc(parishBit)}` : 'in the parish'} know ${esc(fatherName)} better than any directory does. Share ${shareIsParish ? 'this parish page' : 'his page'} with someone who goes to Mass there, and invite them to say what they found. Honest ratings, good or bad, are what make this useful.</p>
+    <p class="thank-actions">${shareBtnHtml({ label: shareIsParish ? 'Share this parish' : 'Share his page', cls: 'btn btn--gold', path: shareIsParish ? parishHref : `/priest/${pid}`, medium: 'post_review', text: status === 'approved' ? `I just rated ${fatherName} on RateMyFather. If you go to Mass there${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience.` : `If you go to Mass there${parishBit ? ` at ${parishBit}` : ''}, share your own honest experience of ${fatherName} on RateMyFather.`, title: displayName(prow) })}</p>
     <p>RateMyFather is free and ad free. If it helped you, buying the creator a coffee helps cover hosting. It never affects ratings or placement.</p><p><a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee</a></p>
   </section>`;
   // K-5: one thank-you screen, exact brief wording, two links
@@ -6635,7 +6646,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
     <p class="small">Current US parish priests, plus rated other or historical listings so their reviews stay findable. Each row is labelled.</p><p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
     <ul class="landing-list">${listHtml || '<li>No indexable profiles under this letter.</li>'}</ul>
   `, '', { canonical: `/state/${state.toLowerCase()}/priests/${letter.toLowerCase()}`,
-    description: metaDescription(`Catholic priests in ${stateName(state)} whose surnames begin with ${letter}, on RateMyFather.`, ['Ratings and reviews from the pews where they exist.']) }));
+    description: metaDescription(`Catholic priests in ${stateName(state)} whose surnames begin with ${letter}, on RateMyFather.`, ['Ratings and reviews shared by parishioners where they exist.']) }));
 });
 app.get('/place/:state/:city', async (req, res) => {
   const state = resolveStateSegment(req.params.state);
@@ -7118,7 +7129,7 @@ async function locationPage(req, res) {
     <div class="section-head"><h1>${esc(displayParish)}, ${esc(city)}, ${esc(state)}</h1>
     <p class="lede">${locationLede}</p>
     ${rateCta}
-    <p class="small">${kind === 'parish' ? 'Sit in these pews? Share this page with a fellow parishioner.' : `Share this ${esc(placeWord)} page.`} ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
+    <p class="small">${kind === 'parish' ? 'Go to Mass here? Share this page with a fellow parishioner.' : `Share this ${esc(placeWord)} page.`} ${shareBtnHtml({ label: 'Share this page', path: canonicalPath, medium: 'parish', text: `The priests of ${parishLabel} on RateMyFather`, title: `${parishLabel}` })}</p>
     ${parishIdentityHtml(ent)}</div>
     ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
@@ -7345,16 +7356,17 @@ app.get('/accessibility', (req, res) => res.send(infoPage('Accessibility', `
 app.get('/for-priests', (req, res) => res.send(page('For priests', `<div class="prose">
   <div class="section-head"><h1>For priests</h1>
   <p class="lede">Father, thank you for your ministry.</p></div>
-  <p>A rating here is one visitor&rsquo;s experience of one Mass and homily. It never measures your holiness, worth, or fitness for ministry. Every profile invites visitors to keep you in their prayers.</p>
-  <ul>
-    <li><strong>Reply.</strong> Your words, published above the reviews on your profile.</li>
-    <li><strong>Correct.</strong> Tell us if your listing is wrong.</li>
-    <li><strong>Be removed.</strong> This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</li>
-  </ul>
-  <p>Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical. Mockery and unverified serious allegations do not belong here.</p>
+  <p>A rating here is one visitor&rsquo;s experience of one Mass and homily. It never measures your holiness, worth, or fitness for ministry. Scores appear only once three visitors have shared, every written review is read by a person before it is published, and every profile invites visitors to keep you in their prayers.</p>
   <h2>Find your profile</h2>
   <form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg><label class="sr-only" for="for-priests-q">Search for your profile</label><input id="for-priests-q" name="q" type="search" placeholder="Your name, parish, or city" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>
-  <p class="small">Use the correction, reply, or removal form on your profile, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Removal requests are handled first.</p>
+  <div class="about-cards">
+    <article class="about-card"><h3>Reply</h3><p>Your words, published above the reviews on your profile.</p></article>
+    <article class="about-card"><h3>Correct</h3><p>Tell us if your listing is wrong or out of date.</p></article>
+    <article class="about-card"><h3>Be removed</h3><p>No reason needed. Removal requests are handled first.</p></article>
+  </div>
+  <p>Use the reply, correction, or removal form on your profile, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We acknowledge replies and removal requests within 2 business days and decide them within 10 days.</p>
+  <p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p>
+  <p>Reviews are held or declined under the same rules whether they are favorable or critical. Mockery and unverified serious allegations do not belong here.</p>
   </div>`, '', { canonical: '/for-priests', description: 'A note to priests listed on RateMyFather: what ratings do and do not mean, and how to reply, request a correction, or be removed, no reason needed.' })));
 app.get('/about', async (req, res) => {
   // The verification statistics are computed from the database at
@@ -7421,7 +7433,7 @@ app.get('/about', async (req, res) => {
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
     <h1>About RateMyFather</h1>
-    <p class="lede">A guide to Sunday Mass, from the people in the pews.</p>
+    <p class="lede">A guide to Sunday Mass, shared by parishioners.</p>
     <p class="about-intro">Anonymous ratings of one visitor's Mass and homily, so you can find a parish with a little more confidence.</p>
   </div>
 
@@ -7458,7 +7470,7 @@ app.get('/about', async (req, res) => {
     ${operatorLineHtml()}<p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p><p class="about-note">Independent: not affiliated with the Catholic Church, any diocese or parish, or the 2017 Directory publisher.</p>
   </section>
   ${statusLineHtml()}
-  </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings from the pews, where the priest directory comes from, and how profiles are verified.' }));
+  </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings shared by parishioners, where the priest directory comes from, and how profiles are verified.' }));
 });
 // How ratings work merged into About (Dec 23, 2026): the star cards there
 // are canonical, so /how redirects to that section.
@@ -7504,7 +7516,7 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose a
   <p>We may update these terms. The date at the top of this page shows the latest change. Continued use of the site after a change means you accept the updated terms.</p>`, { canonical: '/terms', statusLine: true, description: 'Terms of Use for RateMyFather: a respectful Mass and homily guide, reviews are anonymous opinions, rules for ratings, moderation, corrections, and removals.' })));
 app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What is collected:</p>
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, warmth), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
-  <li><strong>Daily trivia:</strong> an optional display name you type for the day's leaderboard, plus your points, how many questions you answered correctly, and how long the round took. No account, no email.</li>
+  <li><strong>Daily trivia leaderboard:</strong> display names and scores from past daily trivia rounds, shown on the Games page. No account, no email.</li>
   <li><strong>Arcade parish leaderboard:</strong> if you pick a home parish in the games, the parish name, city, and state you picked, together with your finished game scores, are sent to and stored on the server, and parish totals are shown on the public per-game leaderboards. The pick itself is kept only in your browser, and if you never pick a home parish, no scores are submitted. No name or account is attached to a score.</li>
   <li><strong>Abuse-prevention token:</strong> a keyed HMAC hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
   <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
