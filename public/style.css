@@ -666,3 +666,10 @@ main.wrap{padding-top:6px}
 .priest-card{padding:14px 16px}
 .assign{margin-top:2px}
 .about-note{color:var(--dim)}
+
+/* Polish pass 4: profile */
+.badge-verified{white-space:normal;max-width:100%}
+.score-box{min-width:118px;padding:14px 12px}
+.score-box .score-sub{letter-spacing:.08em}
+.review-card .report-link,.report-review{font-size:14px;color:var(--dim)}
+h2{margin-top:36px}
