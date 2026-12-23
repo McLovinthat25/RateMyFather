@@ -4001,7 +4001,7 @@ app.get('/browse', async (req, res) => {
       <div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="browse-q">Search by name, parish, city, or ZIP</label><input id="browse-q" name="q" type="search" placeholder="Name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
       <div class="browse-primary-controls">
         <label>State <select name="state" aria-label="State"><option value="">All states</option>${Object.entries(STATE_NAMES).map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('')}<option value="outside-us">Outside the United States</option></select></label>
-        <label>Sort <select name="sort" aria-label="Sort"><option value="" selected>Score, then reviews, then A to Z</option><option value="name">Name, A to Z</option><option value="most">Most reviewed</option><option value="recent">Recently reviewed</option></select></label>
+        <label>Sort <select name="sort" aria-label="Sort"><option value="" selected>Score first</option><option value="name">Name, A to Z</option><option value="most">Most reviewed</option><option value="recent">Recently reviewed</option></select></label>
       </div>
     </form></div>
     <p class="browse-prompt">Enter your city or ZIP</p>
@@ -4825,7 +4825,7 @@ app.get('/browse', async (req, res) => {
       <div class="search"><span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, city, or ZIP" aria-label="Search by name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
       <div class="browse-primary-controls">
         <label>State <select name="state" aria-label="State">${stateOpts}</select></label>
-        <label>Sort <select name="sort" aria-label="Sort"><option value=""${sort===''?' selected':''}>${words.length?'Best matches':'Score, then reviews, then A to Z'}</option><option value="name"${sort==='name'?' selected':''}>Name, A to Z</option>${rankedAllowed?`<option value="top"${sort==='top'?' selected':''}>Highest averages first</option>`:''}<option value="most"${sort==='most'?' selected':''}>Most reviewed</option><option value="recent"${sort==='recent'?' selected':''}>Recently reviewed</option></select></label>
+        <label>Sort <select name="sort" aria-label="Sort"><option value=""${sort===''?' selected':''}>${words.length?'Best matches':'Score first'}</option><option value="name"${sort==='name'?' selected':''}>Name, A to Z</option>${rankedAllowed?`<option value="top"${sort==='top'?' selected':''}>Highest averages first</option>`:''}<option value="most"${sort==='most'?' selected':''}>Most reviewed</option><option value="recent"${sort==='recent'?' selected':''}>Recently reviewed</option></select></label>
       </div>
       ${city?`<input type="hidden" name="city" value="${esc(city)}">`:''}${diocese?`<input type="hidden" name="diocese" value="${esc(diocese)}">`:''}${region?`<input type="hidden" name="region" value="${esc(region)}">`:''}
       <details class="browse-filters"><summary>More filters</summary><div class="filter-grid">
@@ -7439,7 +7439,7 @@ app.get('/about', async (req, res) => {
   <section class="about-section band" aria-labelledby="about-why">
     <h2 id="about-why">Why this exists</h2>
     <p>Built for the congregation, giving back to the community that raised its creator. No profits, no ads, no paid placement.</p>
-    <p>Not meant to be harsh: Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical., and every profile invites prayer for that priest.</p>
+    <p>Not meant to be harsh: Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical, and every profile invites prayer for that priest.</p>
   </section>
 
   <section class="about-section" aria-labelledby="about-directory">

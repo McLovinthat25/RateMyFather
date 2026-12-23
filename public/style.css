@@ -661,3 +661,8 @@ main.wrap{padding-top:6px}
 .home-parish{padding:16px 20px}
 .home-parish h3{font-size:18px}
 .arcade-head{margin-top:8px}
+
+/* Polish pass 3: about + browse */
+.priest-card{padding:14px 16px}
+.assign{margin-top:2px}
+.about-note{color:var(--dim)}
