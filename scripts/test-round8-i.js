@@ -84,10 +84,10 @@ has(server, '<a href="/about">About</a><a href="/games">', 'About in header nav'
 lacks(server, 'class="nav-tip"', 'Tip out of header nav (Dec 23)');
 has(server, 'footer-strong" href="/about">About</a>', 'About prominent in footer');
 has(server, 'footer-strong" href="https://ko-fi.com/ratemyfather"', 'Tip prominent in footer');
-has(server, 'home-support', 'homepage About/Tip block');
+lacks(server, 'home-support', 'Dec 23 no About section on homepage');
 has(server, '(r.pace + r.homily + r.likability) >= 12', 'pews average at least 4');
 const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');
-has(css, '.verse-of-day,.home-support{text-align:center;width:min(760px,100%)', 'verse centered column');
+has(css, '.verse-of-day{text-align:center;width:min(760px,100%)', 'verse centered column');
 has(css, '.home-section{width:100%', 'homepage blocks one column');
 
 if (failures) { console.error(failures + ' Round 8 Part I failures'); process.exit(1); }

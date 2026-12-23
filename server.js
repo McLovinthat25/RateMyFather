@@ -2754,7 +2754,6 @@ app.get('/', async (req, res) => {
   <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Search by name, parish, or city.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own experience of Mass.</li></ol></section>
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
-  <section class="home-section home-support"><h2>Built for the congregation</h2><p>RateMyFather is free and ad free, with no paid placement. Here is what it is and how profiles are verified.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a></p></section>
 `, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 

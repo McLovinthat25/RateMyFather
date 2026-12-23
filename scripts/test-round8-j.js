@@ -98,7 +98,7 @@ lacks(server, 'class="nav-tip"', 'Tip out of header nav (Dec 23)');
 has(server, '(r.pace + r.homily + r.likability) >= 12', 'pews average at least 4');
 has(server, 'verseCardHtml()', 'verse/games preserved');
 const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');
-has(css, '.verse-of-day,.home-support{text-align:center;width:min(760px,100%)', 'centering preserved');
+has(css, '.verse-of-day{text-align:center;width:min(760px,100%)', 'centering preserved');
 
 if (failures) { console.error(failures + ' Round 8 Part J failures'); process.exit(1); }
 console.log('test-round8-j: all assertions passed');

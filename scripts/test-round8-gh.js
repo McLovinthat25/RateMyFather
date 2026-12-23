@@ -75,7 +75,9 @@ has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among 
 has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
-   home.indexOf('verseCardHtml()') < home.indexOf('home-support'), 'G-8 homepage order');
+   home.indexOf('verseCardHtml()') > 0, 'G-8 homepage order');
+lacks(home, 'home-support', 'Dec 23 no About section on homepage');
+lacks(home, 'Built for the congregation', 'Dec 23 no About block heading on homepage');
 
 // H-11: exact homepage title.
 has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');
