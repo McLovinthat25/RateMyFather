@@ -569,7 +569,7 @@ main.wrap{padding-top:6px}
 .home-section{width:100%;margin-left:auto;margin-right:auto}
 .verse-of-day,.home-support{text-align:center;width:min(760px,100%);margin-left:auto;margin-right:auto}
 .verse-of-day h2,.verse-of-day .verse-text,.verse-of-day .verse-ref,.verse-of-day .verse-credit,.home-support h2{text-align:center}
-.verse-of-day h2::before,.home-support h2::before,.verse-of-day .verse-text{margin-left:auto;margin-right:auto}
+.verse-of-day h2::before,.home-support h2::before,.verse-of-day .verse-text,.verse-of-day p{margin-left:auto;margin-right:auto}
 .home-support{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:28px 24px}
 .home-support p{max-width:56ch;margin-left:auto;margin-right:auto}
 .home-support-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:18px}.home-support-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:52px;margin-top:0}
