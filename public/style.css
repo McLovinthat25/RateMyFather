@@ -682,3 +682,4 @@ footer.site-footer{margin-top:56px}
 .chat-hidden{visibility:hidden!important}
 #chat-widget.chat-hidden #chat-toggle{opacity:0;pointer-events:none;visibility:hidden}
 @media(max-width:639px){select{font-size:14px}}
+@media(max-width:639px){.steps li{flex-direction:column;align-items:flex-start;gap:6px;min-width:0}}
