@@ -72,7 +72,7 @@ has(server, "app.post('/owner/login-alert-ack'", 'K-2 alert acknowledgeable, nev
 
 // Preserve prior steers in the touched surfaces.
 has(server, 'Bring your pew', 'share block preserved');
-has(server, 'Tip on Ko-fi', 'tip preserved');
+has(server, 'Buy the creator a coffee', 'coffee support preserved');
 has(server, 'vault--unlocked', 'vault swing preserved');
 
 async function localLockTest() {
