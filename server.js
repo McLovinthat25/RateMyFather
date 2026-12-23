@@ -7420,18 +7420,12 @@ app.get('/about', async (req, res) => {
     <p class="about-intro">Anonymous ratings of one visitor's Mass and homily, so you can find a parish with a little more confidence.</p>
   </div>
 
-  <section class="tip-box">
-    <h2>Support the site</h2>
-    <p>Free and ad free. A small tip helps cover hosting.</p>
-    <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee on Ko-fi</a>
-  </section>
-
   <section class="about-section" aria-labelledby="about-rated">
     <h2 id="about-rated">What gets rated</h2>
     <div class="about-cards">
-      <article class="about-card"><h3>Pace of Mass</h3><p>Speed only, never quality.</p></article>
-      <article class="about-card"><h3>Homily</h3><p>How it landed for that visitor.</p></article>
-      <article class="about-card"><h3>Warmth</h3><p>An experience, never his holiness or worth.</p></article>
+      <article class="about-card"><h3>Pace of Mass</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>Speed only, never quality.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.pace[1].label)}</span><span><b>5</b> ${esc(ANCHORS.pace[5].label)}</span></p></article>
+      <article class="about-card"><h3>Homily</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>How it landed for that visitor.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.homily[1].label)}</span><span><b>5</b> ${esc(ANCHORS.homily[5].label)}</span></p></article>
+      <article class="about-card"><h3>Warmth</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>An experience, never his holiness or worth.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.likability[1].label)}</span><span><b>5</b> ${esc(ANCHORS.likability[5].label)}</span></p></article>
     </div>
     <p>1 to 5. A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating. <a href="/how">How ratings work</a></p>
   </section>
@@ -7440,6 +7434,11 @@ app.get('/about', async (req, res) => {
     <h2 id="about-why">Why this exists</h2>
     <p>Built for the congregation, giving back to the community that raised its creator. No profits, no ads, no paid placement.</p>
     <p>Not meant to be harsh: Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical, and every profile invites prayer for that priest.</p>
+  </section>
+
+  <section class="tip-strip" aria-label="Support the site">
+    <p><strong>Free and ad free.</strong> If it helped you find a Mass, an optional tip helps cover hosting. It never affects ratings or placement.</p>
+    <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a>
   </section>
 
   <section class="about-section" aria-labelledby="about-directory">
