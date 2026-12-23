@@ -2730,7 +2730,7 @@ function fromThePewsHtml(rows) {
   const cards = rows.map((r) => {
     const month = new Date(r.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'America/New_York' });
     const place = [r.city, r.state].filter(Boolean).join(', ');
-    return `<article class="pew-card"><p class="pew-text">${esc(r.body)}</p><p class="small pew-meta">${place ? `${esc(place)} &middot; ` : ''}${esc(month)} &middot; <a href="/priest/${r.priest_id}">${esc(displayName(r))}</a></p></article>`;
+    return `<article class="pew-card"><p class="pew-text">${esc(String(r.body).replace(/\s+,/g,',').replace(/\s+/g,' ').trim())}</p><p class="small pew-meta">${place ? `${esc(place)} &middot; ` : ''}${esc(month)} &middot; <a href="/priest/${r.priest_id}">${esc(displayName(r))}</a></p></article>`;
   }).join('');
   return `<section class="home-section from-pews"><h2>From the pews</h2><div class="pew-grid">${cards}</div></section>`;
 }
