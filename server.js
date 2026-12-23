@@ -2690,15 +2690,8 @@ app.get('/og/parish/:state/:city/:parish.png', async (req, res) => {
 // State grid (G-7, H-3): every state one tap away. Two-letter codes
 // on a phone, full names on desktop (CSS swaps the spans; the
 // aria-label always carries the full name).
-// Homepage state selector (Dec 23, 2026, owner direction): one
-// clean dropdown instead of listing every state. The full grid
-// stays on /browse. Submits to /go-state, which redirects to the
-// state page; works without JavaScript.
-function statePickerHtml() {
-  const options = Object.entries(STATE_NAMES).map(([code, name]) =>
-    `<option value="${code.toLowerCase()}">${esc(name)}</option>`).join('');
-  return `<form class="state-picker" action="/go-state" method="get"><label class="sr-only" for="home-state">Choose a state</label><select id="home-state" name="state" required><option value="" selected>Choose a state</option>${options}<option value="outside-us">Outside the United States</option></select><button type="submit" class="btn">Browse</button></form>`;
-}
+// State browsing lives on Search/Browse (owner direction Dec 23, 2026);
+// /go-state remains only as a redirect for old links.
 app.get('/go-state', (req, res) => {
   const code = String(req.query.state || '').trim().toLowerCase();
   if (code === 'outside-us' || STATE_NAMES[code.toUpperCase()]) return res.redirect(302, `/state/${code}`);
@@ -2714,7 +2707,7 @@ function stateGridHtml() {
 // homepage and /games so the two can never drift.
 function verseCardHtml() {
   const verse = dailyVerse();
-  return `<section class="home-section verse-of-day"><h2>Verse of the day</h2><blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote><p class="verse-ref">${esc(verse.ref)} (ESV)</p><p class="verse-credit small">Scripture quotations are from the ESV&reg; Bible, &copy; 2001 by Crossway. Used by permission.</p></section>`;
+  return `<section class="home-section verse-of-day"><h2>Verse of the day</h2><blockquote class="verse-text">&ldquo;${esc(verse.text)}&rdquo;</blockquote><p class="verse-ref">${esc(verse.ref)} (ESV)</p><p class="verse-credit small">Source: ESV&reg; Bible, &copy; 2001 by Crossway.</p></section>`;
 }
 // From the pews: good reviews only (owner override Dec 22, 2026,
 // superseding G-8 date-only): homily and warmth at least 4 and the
@@ -2761,7 +2754,7 @@ app.get('/', async (req, res) => {
   ${verseCardHtml()}
   <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
   <section class="home-section home-support"><h2>Built from the pews</h2><p>RateMyFather is free, ad free, and built for the congregation. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, a small tip keeps it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p></section>
-  <section class="home-section home-states"><h2>Browse by state</h2>${statePickerHtml()}</section>`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
+`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 
 // Diocese codes (2017 directory) to full names, for the Find by place filters.
