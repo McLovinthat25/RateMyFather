@@ -2737,7 +2737,9 @@ function fromThePewsHtml(rows) {
   const cards = rows.map((r) => {
     const month = new Date(r.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'America/New_York' });
     const place = [r.city, r.state].filter(Boolean).join(', ');
-    return `<article class="pew-card"><p class="pew-text">${esc(String(r.body).replace(/\s+,/g,',').replace(/\s+/g,' ').trim())}</p><p class="small pew-meta">${place ? `${esc(place)} &middot; ` : ''}${esc(month)} &middot; <a href="/priest/${r.priest_id}">${esc(displayName(r))}</a></p></article>`;
+    const body = String(r.body).replace(/\s+,/g,',').replace(/\s+/g,' ').trim();
+    const excerpt = body.length > 220 ? body.slice(0, 220).replace(/\s+\S*$/, '') + '\u2026' : body;
+    return `<article class="pew-card"><p class="pew-text">${esc(excerpt)}</p><p class="small pew-meta">${place ? `${esc(place)} &middot; ` : ''}${esc(month)}<br><a href="/priest/${r.priest_id}">${esc(displayName(r))}</a>${body.length > 220 ? ` &middot; <a href="/priest/${r.priest_id}">Read more</a>` : ''}</p></article>`;
   }).join('');
   return `<section class="home-section from-pews"><h2>What parishioners shared</h2><div class="pew-grid">${cards}</div></section>`;
 }
@@ -2749,10 +2751,10 @@ app.get('/', async (req, res) => {
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
   res.send(page('RateMyFather: Catholic priest ratings from the pews', `<section class="hero"><div class="hero-photo"><div class="hero-copy"><p class="hero-kicker">Catholic priest ratings</p><h1>Find your priest. <span class="accent">Hear it from the pews.</span></h1><p class="tagline">Real experiences of Mass, shared by parishioners.</p><form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="home-q">Search by priest, parish, city or ZIP</label><input id="home-q" name="q" type="search" placeholder="Name or parish" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>${heroCountHtml}</div></div></section>
   ${glassStrip('home-strip')}
-  <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Find your priest.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own Mass.</li></ol></section>
+  <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Search by name, parish, or city.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own experience of Mass.</li></ol></section>
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
-  <section class="home-section home-support"><h2>Built for the congregation</h2><p>RateMyFather is free and ad free. Read <a href="/about">what it is and how profiles are verified</a>.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a></p></section>
+  <section class="home-section home-support"><h2>Built for the congregation</h2><p>RateMyFather is free and ad free, with no paid placement. Here is what it is and how profiles are verified.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a></p></section>
 `, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
 
@@ -3752,7 +3754,7 @@ app.get('/games', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT name, points, correct, day FROM trivia_daily_scores ORDER BY points DESC, ms ASC LIMIT 5`);
     if (rows.length) {
-      const items = rows.map((r) => `<li><span class="trivia-board-name">${esc(r.name)}</span> <span class="trivia-board-points">${r.points} pts</span> <span class="small">${r.correct}/3 &middot; ${new Date(r.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span></li>`).join('');
+      const items = rows.map((r, i) => `<li><span class="board-medal medal-${i + 1}" aria-hidden="true">${i + 1}</span><span class="trivia-board-name">${esc(r.name)}</span> <span class="trivia-board-points">${r.points} pts</span> <span class="small">${r.correct}/3 &middot; ${new Date(r.day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })}</span></li>`).join('');
       triviaBoard = `<section class="home-section games-daily" aria-label="Daily trivia best performances"><h2>Daily trivia: best performances</h2><ol class="trivia-board">${items}</ol></section>`;
     }
   } catch (e) { console.error('trivia board failed', e.message); }
@@ -3780,7 +3782,7 @@ app.get('/games', async (req, res) => {
   ${triviaBoard}
   <section class="home-section games-close">
   <h2>Find your own priest</h2>
-  <p>The games are the warm-up act; the directory is the point.</p>
+  <p>Between games, find your priest and read what parishioners shared.</p>
   <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a class="tap-link" href="/about#how-ratings-work">How ratings work</a></p>
   </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: twelve games for the Twelve Apostles, with a leaderboard for every game.' }));
 });
@@ -4014,13 +4016,13 @@ app.get('/browse', async (req, res) => {
     const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
     return res.send(page('Search', `<div class="section-head browse-head"><h1>Search</h1></div>
     <div class="browse-controls"><form action="/browse" method="get" id="browse-form">
-      <div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="browse-q">Search by name, parish, city, or ZIP</label><input id="browse-q" name="q" type="search" placeholder="Name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
+      <div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="browse-q">Search by name, parish, city, or ZIP</label><input id="browse-q" name="q" type="search" placeholder="Name, parish, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
       <div class="browse-primary-controls">
         <label>State <select name="state" aria-label="State"><option value="">All states</option>${Object.entries(STATE_NAMES).map(([c, n]) => `<option value="${c}">${esc(n)}</option>`).join('')}<option value="outside-us">Outside the United States</option></select></label>
-        <label>Sort <select name="sort" aria-label="Sort"><option value="" selected>Score, then reviews, then A to Z</option><option value="name">Name, A to Z</option><option value="most">Most reviewed</option><option value="recent">Recently reviewed</option></select></label>
+        <label>Sort <select name="sort" aria-label="Sort"><option value="" selected>Highest rated</option><option value="name">Name, A to Z</option><option value="most">Most reviewed</option><option value="recent">Recently reviewed</option></select></label>
       </div>
     </form></div>
-    <p class="browse-prompt">Enter your city or ZIP</p>
+    <p class="browse-prompt">Search by name, parish, city, or ZIP, or pick a state below.</p>
     <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/browse', description: 'Browse the RateMyFather directory of Catholic priests by state, city, or diocese, with ratings and reviews shared by parishioners.' }));
   }
   const qualifiedCount=await qualifiedPriestCount(); const rankedAllowed=qualifiedCount>=10; if(!rankedAllowed){if(sort==='top')sort='';filter='';}
@@ -4838,10 +4840,10 @@ app.get('/browse', async (req, res) => {
   const stateOpts=`<option value="">All states</option>`+Object.entries(STATE_NAMES).map(([c,n])=>`<option value="${c}"${String(state).toUpperCase()===c?' selected':''}>${esc(n)}</option>`).join('')+`<option value="outside-us"${String(state).toLowerCase()==='outside-us'?' selected':''}>Outside the United States</option>`;
   res.send(page(heading, `<div class="section-head browse-head"><h1>${esc(heading)}</h1></div>
     <div class="browse-controls"><form action="/browse" method="get" id="browse-form">
-      <div class="search"><span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, city, or ZIP" aria-label="Search by name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
+      <div class="search"><span class="search-field">${searchIcon}<input name="q" value="${esc(q)}" placeholder="Name, parish, or ZIP" aria-label="Search by name, parish, city, or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div>
       <div class="browse-primary-controls">
         <label>State <select name="state" aria-label="State">${stateOpts}</select></label>
-        <label>Sort <select name="sort" aria-label="Sort"><option value=""${sort===''?' selected':''}>${words.length?'Best matches':'Score, then reviews, then A to Z'}</option><option value="name"${sort==='name'?' selected':''}>Name, A to Z</option>${rankedAllowed?`<option value="top"${sort==='top'?' selected':''}>Highest averages first</option>`:''}<option value="most"${sort==='most'?' selected':''}>Most reviewed</option><option value="recent"${sort==='recent'?' selected':''}>Recently reviewed</option></select></label>
+        <label>Sort <select name="sort" aria-label="Sort"><option value=""${sort===''?' selected':''}>${words.length?'Best matches':'Highest rated'}</option><option value="name"${sort==='name'?' selected':''}>Name, A to Z</option>${rankedAllowed?`<option value="top"${sort==='top'?' selected':''}>Highest averages first</option>`:''}<option value="most"${sort==='most'?' selected':''}>Most reviewed</option><option value="recent"${sort==='recent'?' selected':''}>Recently reviewed</option></select></label>
       </div>
       ${city?`<input type="hidden" name="city" value="${esc(city)}">`:''}${diocese?`<input type="hidden" name="diocese" value="${esc(diocese)}">`:''}${region?`<input type="hidden" name="region" value="${esc(region)}">`:''}
       <details class="browse-filters"><summary>More filters</summary><div class="filter-grid">
@@ -5231,7 +5233,7 @@ app.get('/priest/:id', async (req, res) => {
       const hasParishTier = rel.some((r) => Number(r.tier) === 0);
       relatedHtml = `<section class="related-block" id="related">
     <div class="section-head">
-      <h2>Other priests at this parish</h2>
+      <h2>${hasParishTier ? 'Other priests at this parish' : 'Priests nearby'}</h2>
     </div>
     <div class="cards">${rel.map((q) => priestCard(q, q)).join('')}</div>
   </section>`;
@@ -7358,10 +7360,10 @@ app.get('/for-priests', (req, res) => res.send(page('For priests', `<div class="
   <p>A rating here is one visitor&rsquo;s experience of one Mass and homily. It never measures your holiness, worth, or fitness for ministry. Scores appear only once three visitors have shared, every written review is read by a person before it is published, and every profile invites visitors to keep you in their prayers.</p>
   <h2>Find your profile</h2>
   <form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg><label class="sr-only" for="for-priests-q">Search for your profile</label><input id="for-priests-q" name="q" type="search" placeholder="Your name or parish" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>
-  <div class="about-cards">
-    <article class="about-card"><h3>Reply</h3><p>Your words, published above the reviews on your profile.</p></article>
-    <article class="about-card"><h3>Correct</h3><p>Tell us if your listing is wrong or out of date.</p></article>
-    <article class="about-card"><h3>Be removed</h3><p>No reason needed. Removal requests are handled first.</p></article>
+  <div class="about-cards fp-cards">
+    <a class="about-card fp-card" href="/browse"><h3>Reply</h3><p>Your words, published above the reviews on your profile.</p><p class="fp-card-go">Find your profile</p></a>
+    <a class="about-card fp-card" href="/browse"><h3>Correct</h3><p>Tell us if your listing is wrong or out of date.</p><p class="fp-card-go">Find your profile</p></a>
+    <a class="about-card fp-card" href="/browse"><h3>Be removed</h3><p>No reason needed. Removal requests are handled first.</p><p class="fp-card-go">Find your profile</p></a>
   </div>
   <p>Use the reply, correction, or removal form on your profile, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We acknowledge replies and removal requests within 2 business days and decide them within 10 days.</p>
   <p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p>
@@ -7525,7 +7527,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <li><strong>How long things are kept:</strong> see "How long data is kept" below. Failed owner sign-in attempts are recorded in the server's logs with a hash of the IP address, never the raw address, to slow guessing.</li>
   <li><strong>Review submission outcomes:</strong> when a review submission is refused or fails validation, the outcome and the reason category (for example, a missing confirmation, contact details in the text, or a repeat review) are recorded in the owner's internal moderation log, together with the profile's id only. The refused text is not stored, and no source token is recorded with these entries; they exist so the owner can count how many submissions are turned away and why.</li>
   <li><strong>Kept only in your browser:</strong> arcade best scores and your trivia display name are stored in your browser's local storage, on your own device. They are not accounts and are not uploaded.</li>
-  <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4, only after you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you have not chosen, choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google. Until you choose Allow analytics, the Google script does not load and nothing is sent to Google.</li></ul>
+  <li><strong>Visit statistics:</strong> aggregate page-view counts through Google Analytics 4, only after you choose "Allow analytics" in the Privacy &amp; cookies control in the footer. If you have not chosen, choose "Essential only", or your browser sends a Global Privacy Control signal, the analytics script does not load and nothing is sent to Google.</li></ul>
   <p>Removal requests: we keep the request, the official address that confirmed it and the dates, for 3 years.</p><p>Service providers that process data to run the site: Render (hosting), Neon (database), Cloudflare (network and security), Google Analytics (visit statistics, as described above), and Ko-fi (only if you choose to buy the creator a coffee, on Ko-fi's own site). There is no advertising on this site, and personal information is not sold.</p>
   <p>When a priest opts out, the profile, reviews, and responses are unpublished and a suppression record is retained while the opt-out stands so he is not re-added. Held and rejected reviews are retained for moderation and dispute records and are not published.</p>
   <p>To request removal of personal information you submitted, use the <a href="/legal">Legal notices</a> page. Contact details you provide in a legal notice are never published.</p>

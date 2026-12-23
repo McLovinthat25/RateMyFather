@@ -69,7 +69,7 @@ has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 gr
 
 // G-8 order; selection overridden Dec 22: good reviews only,
 // most recent among good.
-has(server, '>1</span>Find your priest.</li>', 'G-8 step 1');
+has(server, '>1</span>Search by name, parish, or city.</li>', 'G-8 step 1');
 has(server, 'What parishioners shared', 'Dec 23 reviews heading');
 has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among good');
 has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
@@ -93,8 +93,8 @@ for (const id of ['home-q', 'for-priests-q']) {
 
 // H-3: short card count, empty browse prompt, default order.
 has(server, "`${st.n} review${st.n===1?'':'s'}`", 'H-3 short card count');
-has(server, '<p class="browse-prompt">Enter your city or ZIP</p>', 'H-3 empty browse prompt');
-has(server, 'Score, then reviews, then A to Z', 'H-3 sort label');
+has(server, '<p class="browse-prompt">Search by name, parish, city, or ZIP, or pick a state below.</p>', 'H-3 empty browse prompt');
+has(server, 'Highest rated', 'H-3 sort label');
 has(server, 'scoreFirstSql', 'H-3 score-first default order');
 
 // H-4: parish in many places, grouped, bracket repair.
