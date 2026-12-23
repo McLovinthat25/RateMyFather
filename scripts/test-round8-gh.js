@@ -57,10 +57,13 @@ const home = server.slice(homeAt, homeEnd);
 lacks(home, 'arcade.js', 'G-6 no arcade script on homepage');
 has(home, 'trivia.js?v=', 'G-6 trivia script on homepage');
 
-// G-7: state-link grid replaces dropdown on home.
-has(server, 'function stateGridHtml()', 'G-7 state grid');
-has(home, '${stateGridHtml()}', 'G-7 grid on homepage');
-has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 four across on phone');
+// G-7 superseded Dec 23: homepage is one clean state selector,
+// not a list of every state; the grid stays on /browse.
+has(server, 'function statePickerHtml()', 'Dec 23 state picker');
+has(home, '${statePickerHtml()}', 'Dec 23 picker on homepage');
+lacks(home, '${stateGridHtml()}', 'Dec 23 no state grid on homepage');
+has(server, "app.get('/go-state'", 'Dec 23 picker redirect route');
+has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 grid kept on browse');
 
 // G-8 order; selection overridden Dec 22: good reviews only,
 // most recent among good.
@@ -71,7 +74,7 @@ has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&
    home.indexOf('verseCardHtml()') < home.indexOf('Daily trivia') &&
-   home.indexOf('Daily trivia') < home.indexOf('stateGridHtml()'), 'G-8 homepage order');
+   home.indexOf('Daily trivia') < home.indexOf('statePickerHtml()'), 'G-8 homepage order');
 
 // H-11: exact homepage title.
 has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');
