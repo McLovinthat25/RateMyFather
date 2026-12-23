@@ -2747,7 +2747,7 @@ app.get('/', async (req, res) => {
   const [primaryCount, recent] = await Promise.all([primaryPriestCount(), recentWrittenReviews()]);
   const heroCountHtml = primaryCount.n == null ? '' : `<p class="hero-count">${primaryCount.n.toLocaleString()} priests verified</p>`;
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
-  res.send(page('RateMyFather: Catholic priest ratings from the pews', `<section class="hero"><div class="hero-photo"><div class="hero-copy"><p class="hero-kicker">Catholic priest ratings</p><h1>Find a priest. <span class="accent">Read what parishioners shared.</span></h1><p class="tagline">Share your own experience of Mass.</p><form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="home-q">Search by priest, parish, city or ZIP</label><input id="home-q" name="q" type="search" placeholder="Priest, parish, city or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>${heroCountHtml}</div></div></section>
+  res.send(page('RateMyFather: Catholic priest ratings from the pews', `<section class="hero"><div class="hero-photo"><div class="hero-copy"><p class="hero-kicker">Catholic priest ratings</p><h1>Find your priest. <span class="accent">Hear it from the pews.</span></h1><p class="tagline">Real experiences of Mass, shared by parishioners.</p><form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="home-q">Search by priest, parish, city or ZIP</label><input id="home-q" name="q" type="search" placeholder="Priest, parish, city or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>${heroCountHtml}</div></div></section>
   ${glassStrip('home-strip')}
   <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Find your priest.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own Mass.</li></ol></section>
   ${fromThePewsHtml(recent)}
@@ -7421,7 +7421,6 @@ app.get('/about', async (req, res) => {
   res.send(page('About', `<div class="prose about-page">
   <div class="section-head">
     <h1>About RateMyFather</h1>
-    ${statusLineHtml()}
     <p class="lede">A guide to Sunday Mass, from the people in the pews.</p>
     <p class="about-intro">Anonymous ratings of one visitor's Mass and homily, so you can find a parish with a little more confidence.</p>
   </div>
@@ -7458,7 +7457,7 @@ app.get('/about', async (req, res) => {
     <p>Every profile has a correction form. ${DISCLAIMER}</p>
     ${operatorLineHtml()}<p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p><p class="about-note">Independent: not affiliated with the Catholic Church, any diocese or parish, or the 2017 Directory publisher.</p>
   </section>
-
+  ${statusLineHtml()}
   </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings from the pews, where the priest directory comes from, and how profiles are verified.' }));
 });
 // How ratings work merged into About (Dec 23, 2026): the star cards there
