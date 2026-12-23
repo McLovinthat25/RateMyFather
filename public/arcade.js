@@ -737,8 +737,8 @@
       tools.appendChild(chip);
     });
     root.appendChild(head); root.appendChild(tools);
-    if (currentFilter === 'all') root.appendChild(todayGameCard());
-    root.appendChild(homeParishPanel());
+    // Shelf first (Dec 23, 2026): games on screen immediately; today's
+    // game and the home-parish panel sit below the shelf.
     // The shelf is grouped by kind (arcade overhaul, Dec 6, 2026):
     // action, puzzles and precision, strategy and management. The
     // filters still apply inside each group, and a group with nothing
@@ -795,6 +795,7 @@
     if (!anyShown) {
       root.appendChild(el('p', 'small', currentFilter === 'trophies' ? 'No trophies yet. Play a game to earn your first best score.' : 'You have played them all.'));
     }
+    if (currentFilter === 'all') { root.appendChild(todayGameCard()); root.appendChild(homeParishPanel()); }
     if (currentFilter === 'all') root.appendChild(honoursPanel());
     root.appendChild(leaderboardPanel());
   }

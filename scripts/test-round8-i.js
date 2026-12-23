@@ -80,8 +80,8 @@ has(script, 'async function undo', 'repair script undo');
 has(script, 'i5Held', 'I-5 address conflicts held, no blind merges');
 
 // Dec 22 polish: About/Tip prominent, pews good only, alignment.
-has(server, '<a href="/about">About</a><a href="/how">', 'About in header nav');
-has(server, 'class="nav-tip" href="https://ko-fi.com/ratemyfather"', 'Tip in header nav');
+has(server, '<a href="/about">About</a><a href="/games">', 'About in header nav');
+lacks(server, 'class="nav-tip"', 'Tip out of header nav (Dec 23)');
 has(server, 'footer-strong" href="/about">About</a>', 'About prominent in footer');
 has(server, 'footer-strong" href="https://ko-fi.com/ratemyfather"', 'Tip prominent in footer');
 has(server, 'home-support', 'homepage About/Tip block');

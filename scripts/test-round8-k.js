@@ -62,7 +62,7 @@ lacks(server, 'browsePageCache', 'K-4 old 60s browse cache superseded');
 lacks(server, 'set OWNER_TOTP_SECRET to turn on', 'K-1 setup note off public page');
 lacks(server, 'Second factor is on.', 'K-1 no on/off tell');
 lacks(server, 'not configured on this deployment', 'K-1 no config tell');
-has(server, '<label for="owner-code">Second factor code</label>', 'K-1 code field always shown');
+has(server, 'Second factor code <span class="vault-optional">(only if you turned it on)</span>', 'K-1 code field always shown');
 has(server, 'Add an authenticator app', 'K-1/L-2 guidance behind sign-in');
 has(server, "rec.blockedUntil = now + 15 * 60 * 1000", 'K-2 lock is 15 minutes');
 has(server, 'const newlyLocked = rec.count === 5;', 'K-2 one alert per lock');
@@ -98,8 +98,8 @@ async function localLockTest() {
     ok(up, 'local server came up');
     if (!up) return;
     // K-3 integration: static public page caches, nonce re-minted.
-    const r1 = await fetch(base + '/how'); const b1 = await r1.text();
-    const r2 = await fetch(base + '/how'); const b2 = await r2.text();
+    const r1 = await fetch(base + '/terms'); const b1 = await r1.text();
+    const r2 = await fetch(base + '/terms'); const b2 = await r2.text();
     ok(r2.headers.get('x-rmf-cache') === 'hit', 'K-3 second serve is a cache hit');
     const nonceOf = (h) => (h.match(/nonce="([^"]+)"/) || [])[1];
     ok(nonceOf(b1) && nonceOf(b2) && nonceOf(b1) !== nonceOf(b2), 'K-3 cached serve carries a fresh nonce');

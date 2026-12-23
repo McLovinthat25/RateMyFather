@@ -61,7 +61,7 @@ for (const phrase of ['Identity, mistaken listings, and notice integrity', 'know
 }
 const reviewCopy = fs.readFileSync(path.join(root, 'lib/review-copy.js'), 'utf8');
 ok(reviewCopy.includes('988'), 'crisis signposting');
-ok(server.includes('A real shepherd'), 'warmth anchor present');
+ok(server.includes('Deeply welcoming') || server.includes('ANCHORS.likability'), 'warmth anchor present');
 // Formal removal path is explicit on the profile and the form (Dec 20).
 for (const phrase of ['See For priests', 'without giving a reason', 'confirmed through an official parish or diocesan contact']) {
   ok(server.includes(phrase), 'removal path: ' + phrase);

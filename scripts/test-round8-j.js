@@ -93,8 +93,8 @@ for (const needle of ['Parish address', 'Parish location', 'j4DioLabel', 'Parish
 }
 
 // Preserve Dec 22 polish: About/Tip, good reviews only, centering, games.
-has(server, '<a href="/about">About</a><a href="/how">', 'About in header nav');
-has(server, 'class="nav-tip" href="https://ko-fi.com/ratemyfather"', 'Tip in header nav');
+has(server, '<a href="/about">About</a><a href="/games">', 'About in header nav');
+lacks(server, 'class="nav-tip"', 'Tip out of header nav (Dec 23)');
 has(server, '(r.pace + r.homily + r.likability) >= 12', 'pews average at least 4');
 has(server, 'verseCardHtml()', 'verse/games preserved');
 const css = fs.readFileSync(path.join(root, 'public', 'style.css'), 'utf8');

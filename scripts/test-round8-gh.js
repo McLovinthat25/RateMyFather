@@ -22,12 +22,13 @@ for (const bad of ['[legal name]', '[site mailbox]', '[Mail provider]', '[Lawyer
   lacks(server, bad, 'H-1 placeholder gone: ' + bad);
 }
 
-// G-4: header order Search, How it works, Games, For priests.
+// G-4 (Dec 23): header Search, About, Games, For priests; no Tip, no How.
 const navAt = server.indexOf('<nav id="site-nav"');
 const nav = server.slice(navAt, navAt + 700);
-ok(nav.indexOf('>Search<') < nav.indexOf('>How it works<') &&
-   nav.indexOf('>How it works<') < nav.indexOf('>Games<') &&
-   nav.indexOf('>Games<') < nav.indexOf('>For priests<'), 'G-4 nav order with Games');
+ok(nav.indexOf('>Search<') < nav.indexOf('>About<') &&
+   nav.indexOf('>About<') < nav.indexOf('>Games<') &&
+   nav.indexOf('>Games<') < nav.indexOf('>For priests<') &&
+   !nav.includes('>Tip<') && !nav.includes('How it works'), 'G-4 nav order, no Tip/How');
 
 // G-1/G-2: hero photo restored, gold second line, rounded search.
 has(css, 'background:#1d1712 url("/mural.jpg")', 'G-1 stained glass photo');
@@ -41,9 +42,9 @@ has(server, 'Anonymous</span><span>No account</span><span>Free</span>', 'G-2 ass
 has(server, "glassStrip('home-strip')", 'G-3 homepage striped bar');
 has(css, '.glass-strip.home-strip{display:flex!important;', 'G-3 strip visible on home');
 
-// G-5: verse card shared by home and games, ESV credit.
+// G-5 (Dec 23): verse on home only, off games, ESV credit.
 has(server, 'function verseCardHtml()', 'G-5 verse helper');
-ok((server.match(/verseCardHtml\(\)/g) || []).length >= 3, 'G-5 verse on home and games');
+ok((server.match(/verseCardHtml\(\)/g) || []).length === 2, 'G-5 verse home only');
 has(server, 'Scripture quotations are from the ESV', 'G-5 ESV credit');
 
 // G-6: one trivia card, Play starts in place, no arcade on home.

@@ -9,7 +9,7 @@ has('removal_requests');has('FREE_MAIL');has('/removal/confirm/');has('/removal/
 has('Operated by RateMyFather');has('No designated agent registration is claimed');
 for(const x of ['[legal name]','[site mailbox]','[Mail provider]','Designated agent for copyright notices: [name]','[Lawyer to confirm','Registered with the U.S. Copyright Office'])hasnt(x);
 for(const x of ['who asks to be removed is removed','Negative written reviews','run by a private operator','Star-only review (no written comment)'])hasnt(x);
-has('More filters');has('Outside the United States');has('parish_beauty_ratings');has('OWNER_TOTP_SECRET');
+has('More filters');has('Outside the United States');has('parish_beauty_ratings');hasnt('OWNER_TOTP_SECRET');
 has('First name or nickname only');assert(css.includes('.glass-strip{display:none'));
 assert(fs.existsSync('migrations/035_round7.sql'));
 // Round 7 QA fixes (Dec 22, 2026)

@@ -1873,7 +1873,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <header class="topnav"><div class="wrap nav-inner">
     <a class="brand" href="/">Rate<span class="accent">My</span>Father</a>
     <div class="nav-actions"><a class="nav-icon-btn" href="/browse" aria-label="Search priests"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg></a><button type="button" class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav">Menu</button></div>
-    <nav id="site-nav" aria-label="Main"><a href="/browse">Search</a><a href="/about">About</a><a href="/how">How it works</a><a href="/games">Games</a><a href="/for-priests">For priests</a><a class="nav-tip" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip</a></nav>
+    <nav id="site-nav" aria-label="Main"><a href="/browse">Search</a><a href="/about">About</a><a href="/games">Games</a><a href="/for-priests">For priests</a></nav>
   </div></header>
   <main id="main" class="wrap" tabindex="-1">${body}</main>
   <footer class="wrap site-footer"><p>RateMyFather is independent and is not affiliated with the Catholic Church or any diocese, parish or order. Reviews are visitors&rsquo; opinions.</p><nav class="footer-nav" aria-label="Site"><a class="footer-strong" href="/about">About</a> <a class="footer-strong" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a> <a href="/terms">Terms</a> <a href="/privacy">Privacy</a> <a href="/moderation">Content policy</a> <a href="/legal">Legal notices</a> <a href="/contact">Contact</a> <a href="/for-priests">For priests</a> <a href="/games">Games</a></nav></footer>
@@ -2322,7 +2322,7 @@ function lostSheepHtml() {
 }
 function errorPage(opts) {
   var body = '<header class="topnav"><div class="wrap nav-inner"><a class="brand" href="/">Rate<span class="accent">My</span>Father</a>'
-    + '<nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/how">How ratings work</a><a href="/for-priests">For priests</a></nav></div></header>'
+    + '<nav id="site-nav" aria-label="Main"><a href="/">Home</a><a href="/browse">Search &amp; Browse</a><a href="/games">Games</a><a href="/about">About</a><a href="/for-priests">For priests</a></nav></div></header>'
     + '<main class="wrap"><h1>' + esc(opts.heading) + '</h1><p>' + esc(opts.message) + '</p>'
     + opts.actions
     + lostSheepHtml()
@@ -2450,8 +2450,8 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     <form class="vault-form" action="/owner/login" method="post">
       <label for="owner-secret">Owner secret</label>
       <input id="owner-secret" type="password" name="secret" required autocomplete="current-password" autofocus${error ? ' aria-invalid="true" aria-describedby="vault-error"' : ''}>
-      <label for="owner-code">Second factor code</label>
-      <input id="owner-code" name="code" inputmode="numeric" autocomplete="one-time-code"${process.env.OWNER_TOTP_SECRET ? ' required' : ''}>
+      <label for="owner-code">Second factor code <span class="vault-optional">(only if you turned it on)</span></label>
+      <input id="owner-code" name="code" inputmode="numeric" autocomplete="one-time-code">
       <button type="submit">Unlock</button>
     </form>`}
   </section>`;
@@ -2745,7 +2745,7 @@ app.get('/', async (req, res) => {
   <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Find your priest.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own Mass.</li></ol></section>
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
-  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only. Games are for people aged 13 or older.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Play</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><p class="section-more"><a href="/games">All 12 games</a></p><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
   <section class="home-section home-support"><h2>Built from the pews</h2><p>RateMyFather is free, ad free, and built for the congregation. Read <a href="/about">what it is and how profiles are verified</a>, and if it helped you find a Mass, a small tip keeps it running.</p><p class="home-support-actions"><a class="btn btn--gold" href="/about">About RateMyFather</a> <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Tip on Ko-fi</a></p></section>
   <section class="home-section home-states"><h2>Browse by state</h2>${stateGridHtml()}</section>`, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));
 });
@@ -3740,13 +3740,11 @@ app.get('/games', async (req, res) => {
   // traffic is a researched acquisition channel. It is server
   // rendered, so crawlers see the links too.
   res.send(page('Games', `
-  <div class="section-head">
+  <div class="section-head games-head">
   <h1>Games</h1>
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
-  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions. Games are for people aged 13 or older.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
-  ${verseCardHtml()}
-  <section class="home-section">
+  <section class="games-arcade" aria-label="All games">
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
   <script src="/arcade.js?v=${ARCADE_VERSION}"></script>
@@ -3762,12 +3760,11 @@ app.get('/games', async (req, res) => {
     }, 6000);
   })();</script>
   </section>
-  <section class="home-section">
-  <div class="section-head">
+  <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  <section class="home-section games-close">
   <h2>Find your own priest</h2>
-  <p class="lede">The games are the warm-up act; the directory is the point. Current US parish priests can be rated by the people in their pews, on pace of Mass, homily, and warmth. Find your parish priest, see what his parishioners say, and share your own honest experience.</p>
-  <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a class="tap-link" href="/how">How ratings work</a></p>
-  </div>
+  <p>The games are the warm-up act; the directory is the point.</p>
+  <p><a class="btn btn--gold btn-pill" href="/browse">Find your priest</a> <a class="tap-link" href="/about#how-ratings-work">How ratings work</a></p>
   </section>`, '', { canonical: '/games', description: 'The RateMyFather arcade: twelve games for the Twelve Apostles, with a leaderboard for every game.' }));
 });
 
@@ -7159,7 +7156,7 @@ function urlsetXml(entries) {
 }
 async function buildSitemaps() {
   const files = new Map();
-  const staticPaths = ['/', '/browse', '/games', '/about', '/how', '/terms', '/privacy', '/moderation', '/legal', '/dmca', '/for-priests', '/contact', '/accessibility', '/add-priest'];
+  const staticPaths = ['/', '/browse', '/games', '/about', '/terms', '/privacy', '/moderation', '/legal', '/dmca', '/for-priests', '/contact', '/accessibility', '/add-priest'];
   // No per-page change date exists for the static pages, so no
   // lastmod is claimed for them: a hardcoded date went stale.
   files.set('sitemap-static.xml', urlsetXml(staticPaths.map((path) => ({ path, lastmod:'2026-12-22' }))));
@@ -7420,20 +7417,20 @@ app.get('/about', async (req, res) => {
     <p class="about-intro">Anonymous ratings of one visitor's Mass and homily, so you can find a parish with a little more confidence.</p>
   </div>
 
-  <section class="about-section" aria-labelledby="about-rated">
+  <section class="about-section" id="how-ratings-work" aria-labelledby="about-rated">
     <h2 id="about-rated">What gets rated</h2>
     <div class="about-cards">
       <article class="about-card"><h3>Pace of Mass</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>Speed only, never quality.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.pace[1].label)}</span><span><b>5</b> ${esc(ANCHORS.pace[5].label)}</span></p></article>
       <article class="about-card"><h3>Homily</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>How it landed for that visitor.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.homily[1].label)}</span><span><b>5</b> ${esc(ANCHORS.homily[5].label)}</span></p></article>
       <article class="about-card"><h3>Warmth</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>An experience, never his holiness or worth.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.likability[1].label)}</span><span><b>5</b> ${esc(ANCHORS.likability[5].label)}</span></p></article>
     </div>
-    <p>1 to 5. A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating. <a href="/how">How ratings work</a></p>
+    <p>1 to 5. A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating. The overall score is homily and warmth; pace is shown on its own. Written reviews show the comment, month, and time at the parish, with no individual score.</p>
   </section>
 
   <section class="about-section band" aria-labelledby="about-why">
     <h2 id="about-why">Why this exists</h2>
     <p>Built for the congregation, giving back to the community that raised its creator. No profits, no ads, no paid placement.</p>
-    <p>Not meant to be harsh: Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical, and every profile invites prayer for that priest.</p>
+    <p>Made with respect for priests: a rating describes one visitor&rsquo;s experience of Mass, never a priest&rsquo;s holiness or worth. Every written review is read by a person before it is published, and the same rules apply whether a review is favorable or critical. Mockery, private details, and unverified serious allegations do not belong here; serious concerns belong with the diocese or the authorities, not a review form (<a href="/moderation">how to report</a>). Every profile invites prayer for that priest.</p>
   </section>
 
   <section class="tip-strip" aria-label="Support the site">
@@ -7455,34 +7452,16 @@ app.get('/about', async (req, res) => {
 
   </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings from the pews, where the priest directory comes from, and how profiles are verified.' }));
 });
-// Star tables for the How page, built from ANCHORS itself so the page can
-// never drift from what the review form shows. 5 first, 1 last.
-// Pace rows drop the repeated "on a Sunday" (stripSunday): the Sunday basis
-// is stated once, in the line above the pace list.
-function anchorRows(key, stripSunday) {
-  return [5, 4, 3, 2, 1].map(n => {
-    const a = ANCHORS[key][n];
-    let text = a.text;
-    if (stripSunday) text = text.replace(/ on a Sunday\./, '.');
-    return `<li>${starsHtml(n)}<span>${esc(text)}</span></li>`;
-  }).join('');
-}
-app.get('/how', (req, res) => res.send(page('How ratings work', `<div class="prose how-page"><h1>How ratings work</h1>
-<section><h2>What is rated</h2><p>Visitors rate pace of Mass (speed only), the homily, and warmth, each from 1 to 5. The overall score is homily and warmth. A rating describes one visitor&rsquo;s experience, never a priest&rsquo;s holiness or worth.</p>
-<details><summary>What each number means</summary><table><caption class="sr-only">Star descriptions</caption><thead><tr><th scope="col">Category</th><th scope="col">5</th><th scope="col">1</th></tr></thead><tbody>
-<tr><th scope="row">Pace of Mass</th><td>Brisk and quick</td><td>Very slow</td></tr>
-<tr><th scope="row">Homily</th><td>Shapes my week</td><td>Hard to follow</td></tr>
-<tr><th scope="row">Warmth</th><td>A real shepherd</td><td>Hard to connect with</td></tr></tbody></table></details></section>
-<section><h2>When scores appear</h2><p>A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating.</p><p>Written reviews show the comment, month, and time at the parish, with no individual score.</p></section>
-<section><h2>How reviews are checked</h2><p>Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical.</p><p>Reviews are anonymous. Private details, links, mockery, and unverified serious allegations do not belong here. To report abuse or a crime, do not use a review form. See <a href="/moderation">how to report</a>.</p></section>
-<p><a class="btn" href="/browse">Search priests</a></p></div>`, '', { canonical: '/how', description: 'How RateMyFather ratings work, when scores appear, and how reviews are checked.' })));
+// How ratings work merged into About (Dec 23, 2026): the star cards there
+// are canonical, so /how redirects to that section.
+app.get('/how', (req, res) => res.redirect(301, '/about#how-ratings-work'));
 app.get('/dmca', (req,res)=>res.send(infoPage('Copyright and DMCA', `<h2>Copyright notices</h2><p>RateMyFather respects copyright. Priest names, assignments, and other directory facts are compiled from the 2017 Official Catholic Directory Priests Index and later public diocese, parish, order, and school listings. RateMyFather is not affiliated with or endorsed by the directory publisher. If you believe expressive material, rather than facts, has been reproduced, use the copyright notice process below; reviews and replies belong to their authors. Scripture quotations are from the ESV® Bible (The Holy Bible, English Standard Version®), © 2001 by Crossway, a publishing ministry of Good News Publishers. ESV Text Edition: 2025. The ESV text may not be quoted in any publication made available to the public by a Creative Commons license. The ESV may not be translated in whole or in part into any other language. Used by permission. All rights reserved.</p><p>To report infringing material, use the <a href="/legal">Legal notices</a> form with category Copyright, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. Include: identification of the copyrighted work; the exact page address and material; your contact details; a statement that you have a good faith belief the use is not authorized; a statement, under penalty of perjury, that the information is accurate and you are the owner or authorized to act; and your physical or electronic signature.</p><p>Complete notices are acknowledged within 2 business days. Material identified in a complete notice is expeditiously removed or disabled while reviewed. Repeat infringers may be barred from submitting.</p><h2>Counter notices</h2><p>If your material was removed and you believe that was a mistake or misidentification, send a counter notice through the same form including: the material and page address; your contact details; a statement under penalty of perjury that removal resulted from mistake or misidentification; consent to the jurisdiction of the federal district court for your address (or, if outside the United States, for New York); acceptance of service of process from the original complainant; and your physical or electronic signature. Counter notices, including the contact details you provide, are forwarded to the original complainant as part of the copyright process, so do not include contact details you do not want forwarded for that purpose. Counter notices are forwarded to the complainant, and material may be restored after 10 to 14 business days unless the complainant files a court action.</p><p>No designated agent registration is claimed. Send copyright notices through the <a href="/legal">Legal notices</a> form or to the contact address above.</p>`, {canonical:'/dmca', statusLine:true, description:'Copyright and DMCA notice and counter notice process for RateMyFather.'})));
 app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose and respect</h2>
   <p>RateMyFather is a Mass and homily guide. Reviews describe one visitor's firsthand experience of the pace of Mass, the homily, and how warmly a priest came across. A rating is not a judgment of a priest's holiness, vocation, character, fitness for ministry, or worth, and nothing on this site should be read that way. Priests are to be spoken of with respect. This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p>
   <h2>Reviews are opinions</h2>
   <p>Reviews are user-generated opinions. They are the individual reviewer's own opinion, not statements of fact, not verified by RateMyFather, and not endorsed by RateMyFather. Averages are arithmetic over small numbers of opinions, shown with their review counts. They are not findings about a priest.</p>
   <h2>What you promise when you submit</h2>
-  <p>By submitting a review or any other content, you confirm you are 18 or older (games are for people aged 13 or older; use a first name or nickname only), the content is your own firsthand honest opinion, and it contains no false statement of fact. You are responsible for what you submit. You grant RateMyFather a non-exclusive, royalty-free license to store, reproduce, display, format, back up, and moderate your submission for operating, securing, and promoting the site, including search results and social-preview cards. You may ask for your own submission to be removed through the Legal notices page; copies may remain in backups, moderation, and legal records as described in the Privacy Policy.</p>
+  <p>By submitting a review or any other content, you confirm you are 18 or older (for a game leaderboard, use a first name or nickname only), the content is your own firsthand honest opinion, and it contains no false statement of fact. You are responsible for what you submit. You grant RateMyFather a non-exclusive, royalty-free license to store, reproduce, display, format, back up, and moderate your submission for operating, securing, and promoting the site, including search results and social-preview cards. You may ask for your own submission to be removed through the Legal notices page; copies may remain in backups, moderation, and legal records as described in the Privacy Policy.</p>
   <h2>Prohibited content</h2>
   <p>You must not submit: false or unverified factual allegations about an identifiable person; private contact details or other personal information; threats, harassment, slurs, or mockery, including comments on appearance, accent, ethnicity, age, health, or disability; sexual content or bad language; impersonation; advertising, links, spam, or copied text you do not have the right to post; paid, incentivized, or coordinated reviews; or a review of a priest whose Mass you have not attended. Serious concerns about crime or abuse do not belong in a review. Contact law enforcement or the diocese through proper channels.</p>
   <h2>Moderation and removal</h2>
@@ -7534,7 +7513,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <h2>Who operates this site</h2>
   ${operatorLineHtml()}
   <h2>Children</h2>
-  <p>RateMyFather is not directed to children under 13, and we do not knowingly collect personal information from them. Only people aged 18 or older may submit a review. Games are for people aged 13 or older. Use a first name or nickname only. If you believe a child has sent us personal information, email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will delete it.</p>
+  <p>RateMyFather is not directed to children under 13, and we do not knowingly collect personal information from them. Only people aged 18 or older may submit a review. For a game leaderboard, use a first name or nickname only; no account or email is needed to play. If you believe a child has sent us personal information, email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> and we will delete it.</p>
   <h2>How long data is kept</h2>
   <ul>
     <li>Published reviews, and the abuse-prevention hash stored with each one: for as long as the review is published. Both are deleted when the review is deleted.</li>
@@ -8028,19 +8007,18 @@ app.get('/owner/login', async (req, res) => {
   res.send(vaultLoginPage());
 });
 
-// L-2 second factor. Required only once enrolled (env secret
-// from the earlier setup, or self-enrolment below); before
-// that, sign-in is the secret alone, so enrolment can never
-// lock the owner out. Recovery codes issued at enrolment are
-// accepted in the same field, once each.
+// L-2 second factor. Required only once self-enrolled below;
+// before that, sign-in is the secret alone, so enrolment can
+// never lock the owner out. The old env-secret path was removed
+// Dec 23, 2026: a wrong env value would have locked the owner
+// out with no recovery codes. Recovery codes issued at
+// enrolment are accepted in the same field, once each.
 function atRestBase() { return SESSION_SECRET || OWNER_SECRET; }
 async function ownerTotpRow() {
   try { return (await pool.query('SELECT * FROM owner_totp WHERE id=1')).rows[0] || null; }
   catch (e) { return null; }
 }
 async function ownerSecondFactorOk(code) {
-  const envSecret = String(process.env.OWNER_TOTP_SECRET || '').replace(/\s+/g, '').toUpperCase();
-  if (envSecret) return totpLib.verifyTotp(envSecret, code) >= 0;
   const row = await ownerTotpRow();
   if (!row || !row.secret_encrypted) return true; // not enrolled yet
   const secret = totpLib.decryptText(row.secret_encrypted, atRestBase());
@@ -8130,7 +8108,6 @@ app.post('/owner/logout', ownerCsrf, async (req, res) => {
 // proves the authenticator app holds the secret. Confirm also
 // issues one-time recovery codes, shown once.
 app.post('/owner/totp/start', ownerCsrf, requireOwner, async (req, res) => {
-  if (process.env.OWNER_TOTP_SECRET) return res.redirect(ownerResultUrl('/owner', { ok: true, note: 'totp-already-on' }));
   const secret = totpLib.generateSecret();
   await pool.query(
     `INSERT INTO owner_totp (id, pending_secret_encrypted, pending_expires_at)
@@ -8438,13 +8415,22 @@ app.get('/owner', requireOwner, async (req, res) => {
   // carries one-click rulings that apply the life status AND
   // close the linked item in the same action, so a button press
   // always makes the card go away. Undo lives in Activity.
-  const rulingBtns = (p, ctx) => {
+  const rulingBtns = (p, ctx, opts) => {
     if (!p || ['removed', 'opted_out', 'laicized'].includes(p.life_status)) return '';
     const hidden = Object.entries(ctx || {}).filter(([, v]) => v != null)
       .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}">`).join('');
     const btn = (mode, label) => `<form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="${mode}"><button type="submit" aria-label="${label}: ${esc(p.name)} (closes this item)">${label}</button></form>`;
+    // Mark deceased is evidence-gated where the caller asks for it
+    // (review cards): a generic review says nothing about the priest
+    // having died, so the control must not appear on one. Priest-status
+    // cards (corrections, staging, reverify) keep it by default, and it
+    // never shows for a priest already recorded deceased.
+    const showDeceased = p.life_status !== 'deceased' && (!opts || opts.showDeceased !== false);
+    const deceasedForm = showDeceased
+      ? `<form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="deceased"><label class="sr-only" for="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}">Death date for ${esc(p.name)} (optional)</label><input type="date" id="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}" name="death_date" aria-label="Death date (optional)"> <button type="submit" aria-label="Mark ${esc(p.name)} deceased (closes this item)">Mark deceased</button></form>`
+      : '';
     return `<div class="owner-actions owner-rulings"><span class="small"><strong>Permanent fix (closes this item):</strong></span>
-    <form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="deceased"><label class="sr-only" for="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}">Death date for ${esc(p.name)} (optional)</label><input type="date" id="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}" name="death_date" aria-label="Death date (optional)"> <button type="submit" aria-label="Mark ${esc(p.name)} deceased (closes this item)">Mark deceased</button></form>
+    ${deceasedForm}
     ${btn('retired', 'Mark retired')} ${btn('moved-out', 'Mark moved out')} ${btn('remove', 'Remove profile')}</div>`;
   };
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
@@ -8942,9 +8928,7 @@ app.get('/owner', requireOwner, async (req, res) => {
   // after a confirmed enrolment.
   const totpRow = await ownerTotpRow();
   const totpEnrolled = !!(totpRow && totpRow.secret_encrypted && totpLib.decryptText(totpRow.secret_encrypted, atRestBase()));
-  const totpCard = process.env.OWNER_TOTP_SECRET
-    ? `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">On</span></div><p class="owner-why">Sign-in asks for the secret and a code from your authenticator app. Sessions last 12 hours, and signing out revokes access right away.</p></article>`
-    : totpEnrolled
+  const totpCard = totpEnrolled
       ? `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">On</span></div><p class="owner-why">Sign-in asks for the secret and a code from your authenticator app. A recovery code works in place of the app code, once each. To turn it off, enter a current code:</p><form action="/owner/totp/disable" method="post" class="inline-form"><label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" required></label> <button type="submit">Turn off</button></form></article>`
       : `<article class="owner-item od-setting"><div class="od-setting-head"><h3>Second factor</h3><span class="od-state">Off</span></div><p class="owner-why">Add an authenticator app when you want it: scan a code, confirm with the six-digit code it shows, and save the recovery codes. It is required only from that confirmation, so starting cannot lock you out. The lockout below already stops guessing in the meantime.</p><form action="/owner/totp/start" method="post" class="inline-form"><button type="submit">Add an authenticator app</button></form></article>`;
   let lockAlertHtml = '';

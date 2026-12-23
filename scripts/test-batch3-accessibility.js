@@ -173,9 +173,9 @@ async function main() {
     check('local server up', up);
     const how = await req('GET', '/how');
     check('/how 200', how.status === 200);
-    const h1 = how.text.indexOf('<h1'); const cardH2 = how.text.indexOf('<h2>What is rated</h2>');
+    const h1 = how.text.indexOf('<h1'); const cardH2 = how.text.indexOf('What gets rated');
 
-    check('/how heading order', h1 > 0 && cardH2 > h1 && how.text.includes('When scores appear'));
+    check('/how redirects to About stars, heading order', h1 > 0 && cardH2 > h1 && how.text.includes('What gets rated'));
     check('chat retired', !how.text.includes('id="chat-widget"'));
     check('nav landmark labels', how.text.includes('id="site-nav" aria-label="Main"') && how.text.includes('class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav"') && !how.text.includes('quicknav') && how.text.includes('class="footer-nav" aria-label="Site"'));
     check('consent dialog semantics', how.text.includes('role="dialog" aria-labelledby="consent-title"') && how.text.includes('id="consent-title"'));
