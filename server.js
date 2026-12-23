@@ -2437,7 +2437,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
     <h1 id="vault-title" class="sr-only">${unlocked ? 'Welcome back' : 'Owner sign-in'}</h1>
     <div class="vault-scene" aria-hidden="true"><span class="vault-shadow"></span><span class="vault-floor"></span><span class="vault-frame"></span><span class="vault-rim"></span>
       <div class="vault-interior"><span class="vault-check"></span></div>
-      <span class="vault-hinge h1"></span><span class="vault-hinge h2"></span><div class="vault-door"><span class="vault-door-back"></span><span class="vault-door-rim"></span><div class="vault-door-face">${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span><span class="vault-sweep"></span></div></div>
+      <span class="vault-door-shadow"></span><span class="vault-hinge h1"></span><span class="vault-hinge h2"></span><div class="vault-door"><span class="vault-door-back"></span><span class="vault-door-rim"></span><div class="vault-door-face">${bolts}<span class="vault-wheel"><span class="vault-spoke sp2"></span><span class="vault-spoke sp3"></span><span class="vault-hub"></span><span class="vault-marker"></span></span><span class="vault-sweep"></span></div></div>
       ${sparks}
     </div>
     <p class="vault-kicker">RateMyFather &middot; Owner only</p>
@@ -2457,7 +2457,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
   </section>`;
   const head = `${unlocked ? '<meta http-equiv="refresh" content="3;url=/owner">' : ''}<style nonce="${nonce}">.vault{position:relative;overflow:hidden;max-width:560px;margin:44px auto 64px;padding:46px 42px 36px;text-align:center;background:radial-gradient(120% 90% at 50% 0%,#7d2231 0%,#521219 46%,#2e0810 100%);color:#faf6ec;border:1px solid #c9a44a;border-radius:26px;box-shadow:0 40px 90px -28px rgb(43 10 16/.75),inset 0 1px 0 rgb(242 226 174/.45),inset 0 0 0 6px rgb(0 0 0/.18),inset 0 0 0 7px rgb(201 164 74/.35);box-sizing:border-box;overflow-wrap:anywhere}
 .vault::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 42% at 50% 30%,rgb(242 226 174/.20),transparent 70%);pointer-events:none}
-.vault-scene{position:relative;width:min(332px,82vw);aspect-ratio:1;margin:4px auto 34px;perspective:780px;perspective-origin:42% 50%;transform-style:preserve-3d;animation:vault-arrive .9s cubic-bezier(.2,.8,.25,1) both}
+.vault-scene{position:relative;width:min(308px,78vw);aspect-ratio:1;margin:4px auto 34px;perspective:920px;perspective-origin:36% 50%;transform-style:preserve-3d;animation:vault-arrive .9s cubic-bezier(.2,.8,.25,1) both}
 @keyframes vault-arrive{from{opacity:0;transform:translateY(14px) scale(.965)}to{opacity:1;transform:none}}
 .vault-shadow{position:absolute;left:8%;right:8%;bottom:-26px;height:34px;border-radius:50%;background:radial-gradient(50% 50% at 50% 50%,rgb(0 0 0/.55),transparent 72%);filter:blur(3px)}
 .vault-frame{position:absolute;inset:-13px;border-radius:50%;background:conic-gradient(from 210deg,#8a6a1f,#e6d6a4 12%,#6e5212 26%,#c9a44a 42%,#5c430d 58%,#e6d6a4 74%,#8a6a1f 88%,#6e5212);box-shadow:0 24px 44px rgb(0 0 0/.55),inset 0 2px 3px rgb(255 243 196/.7),inset 0 -6px 12px rgb(0 0 0/.55)}
@@ -2477,7 +2477,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-door-face::after{content:"";position:absolute;inset:15%;border-radius:50%;border:2px solid rgb(230 214 164/.28);box-shadow:inset 0 0 30px rgb(0 0 0/.35),0 1px 0 rgb(255 243 196/.18)}
 .vault-sweep{position:absolute;top:-30%;bottom:-30%;left:-45%;width:38%;background:linear-gradient(100deg,transparent,rgb(255 243 196/.30),transparent);transform:rotate(12deg);animation:vault-sweep 1.5s ease-out .45s both;pointer-events:none;z-index:4}
 @keyframes vault-sweep{from{left:-45%}to{left:118%}}
-.vault-hinge{position:absolute;left:-14px;transform:translateZ(34px);width:32px;height:50px;background:linear-gradient(90deg,#5c430d,#c9a44a 38%,#f2e2ae 52%,#8a6a1f);border:1px solid #4a3608;border-radius:8px;box-shadow:0 4px 10px rgb(0 0 0/.55),inset 0 1px 0 rgb(255 248 220/.8);z-index:3}
+.vault-hinge{position:absolute;left:-17px;transform:translateZ(40px);width:38px;height:54px;background:linear-gradient(90deg,#5c430d,#c9a44a 38%,#f2e2ae 52%,#8a6a1f);border:1px solid #4a3608;border-radius:8px;box-shadow:0 4px 10px rgb(0 0 0/.55),inset 0 1px 0 rgb(255 248 220/.8);z-index:3}
 .vault-hinge::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:5px;margin-left:-2px;border-radius:3px;background:rgb(74 54 8/.55)}
 .vault-hinge.h1{top:19%}.vault-hinge.h2{bottom:19%}
 .vault-wheel{position:absolute;inset:21%;border:9px solid #c9a44a;border-radius:50%;background:radial-gradient(circle,rgb(0 0 0/.16),transparent 68%);box-shadow:0 6px 16px rgb(0 0 0/.5),inset 0 2px 3px rgb(255 248 220/.75),inset 0 -5px 9px rgb(74 54 8/.65),inset 0 0 26px rgb(0 0 0/.4);transition:transform 1s cubic-bezier(.2,.8,.25,1);z-index:2}
@@ -2492,7 +2492,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-bolt.b5{top:15.5%;left:15.5%}.vault-bolt.b6{top:15.5%;right:15.5%}.vault-bolt.b7{bottom:15.5%;left:15.5%}.vault-bolt.b8{bottom:15.5%;right:15.5%}
 .vault-spark{position:absolute;left:50%;top:50%;width:10px;height:10px;border-radius:50%;background:#fff3c4;box-shadow:0 0 14px 4px rgb(230 214 164/.85);opacity:0;pointer-events:none;z-index:5}
 .vault-spark.s1{--dx:-138px;--dy:-94px}.vault-spark.s2{--dx:138px;--dy:-86px}.vault-spark.s3{--dx:-152px;--dy:34px}.vault-spark.s4{--dx:152px;--dy:44px}.vault-spark.s5{--dx:-68px;--dy:-146px}.vault-spark.s6{--dx:76px;--dy:138px}
-.vault-floor{position:absolute;left:-12%;right:-12%;bottom:-44px;height:72px;background:radial-gradient(50% 100% at 50% 0%,rgb(242 226 174/.34),transparent 72%);transform:perspective(420px) rotateX(62deg);filter:blur(2px)}.vault-rim{position:absolute;inset:-22px;border-radius:50%;border:2px solid rgb(242 226 174/.28);box-shadow:0 0 44px rgb(201 164 74/.28),inset 0 0 34px rgb(0 0 0/.45);pointer-events:none}.vault--unlocked .vault-door{transform:rotateY(-104deg);animation:vault-swing 1.85s cubic-bezier(.3,.7,.3,1) .72s both}.vault--unlocked .vault-scene{animation:vault-make-room 1.85s cubic-bezier(.3,.7,.3,1) .72s both}.vault--unlocked .vault-shadow{animation:vault-shadow-swing 1.85s ease .72s both} .vault--unlocked .vault-interior{animation:vault-glow 1.8s ease-out .8s both}
+.vault-door-shadow{position:absolute;inset:3% 0 0 2%;border-radius:50%;background:radial-gradient(circle at 50% 50%,rgb(0 0 0/.5),transparent 68%);filter:blur(14px);opacity:0;transform-origin:2% 50%;pointer-events:none;z-index:1}.vault--unlocked .vault-door-shadow{animation:vault-door-shadow 1.95s ease .62s both}@keyframes vault-door-shadow{0%{opacity:0;transform:translateX(0) scaleX(1)}30%{opacity:.55;transform:translateX(-7%) scaleX(.62)}62%{opacity:.8;transform:translateX(-22%) scaleX(.34)}82%{opacity:.72;transform:translateX(-31%) scaleX(.46)}100%{opacity:.66;transform:translateX(-28%) scaleX(.42)}}.vault-floor{position:absolute;left:-12%;right:-12%;bottom:-44px;height:72px;background:radial-gradient(50% 100% at 50% 0%,rgb(242 226 174/.34),transparent 72%);transform:perspective(420px) rotateX(62deg);filter:blur(2px)}.vault-rim{position:absolute;inset:-22px;border-radius:50%;border:2px solid rgb(242 226 174/.28);box-shadow:0 0 44px rgb(201 164 74/.28),inset 0 0 34px rgb(0 0 0/.45);pointer-events:none}.vault--unlocked .vault-door{transform:rotateY(-118deg);animation:vault-swing 1.95s linear .62s both}.vault--unlocked .vault-scene{animation:vault-make-room 1.95s cubic-bezier(.25,.75,.25,1) .62s both}.vault--unlocked .vault-shadow{animation:vault-shadow-swing 1.95s ease .62s both} .vault--unlocked .vault-interior{animation:vault-glow 1.8s ease-out .8s both}
 .vault--unlocked .vault-check{opacity:1}
 .vault--unlocked .vault-wheel{animation:vault-spin 1.05s cubic-bezier(.15,.75,.25,1) both}
 .vault--unlocked .vault-bolt{animation:vault-bolt .45s ease-in both}
@@ -2503,8 +2503,8 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 @keyframes vault-bolt{40%{transform:scale(1.18)}to{transform:scale(.25);opacity:.25}}
 @keyframes vault-spark{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}25%{opacity:1}100%{opacity:0;transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1)}}
 @keyframes vault-shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-7px)}55%{transform:translateX(6px)}80%{transform:translateX(-3px)}}
-@keyframes vault-swing{0%{transform:rotateY(0)}10%{transform:rotateY(-9deg)}17%{transform:rotateY(-6deg)}30%{transform:rotateY(-24deg)}52%{transform:rotateY(-60deg)}70%{transform:rotateY(-92deg)}82%{transform:rotateY(-112deg)}90%{transform:rotateY(-100deg)}96%{transform:rotateY(-106deg)}100%{transform:rotateY(-104deg)}}
-@keyframes vault-make-room{0%{transform:translateX(0) scale(1)}55%{transform:translateX(18px) scale(.965)}82%{transform:translateX(36px) scale(.94)}100%{transform:translateX(33px) scale(.945)}}
+@keyframes vault-swing{0%{transform:rotateY(0);animation-timing-function:cubic-bezier(.55,0,.85,.4)}9%{transform:rotateY(-7deg);animation-timing-function:cubic-bezier(.3,.7,.4,1)}15%{transform:rotateY(-5deg);animation-timing-function:cubic-bezier(.65,0,.9,.55)}34%{transform:rotateY(-31deg);animation-timing-function:cubic-bezier(.45,0,.75,.6)}55%{transform:rotateY(-74deg);animation-timing-function:cubic-bezier(.2,.65,.35,1)}71%{transform:rotateY(-108deg);animation-timing-function:cubic-bezier(.25,.8,.35,1)}81%{transform:rotateY(-127deg);animation-timing-function:cubic-bezier(.35,.7,.4,1)}89%{transform:rotateY(-113deg);animation-timing-function:cubic-bezier(.35,.7,.4,1)}95%{transform:rotateY(-121deg);animation-timing-function:cubic-bezier(.4,.7,.4,1)}100%{transform:rotateY(-118deg)}}
+@keyframes vault-make-room{0%{transform:translateX(0) scale(1)}40%{transform:translateX(7%) scale(.965)}71%{transform:translateX(14%) scale(.925)}86%{transform:translateX(17%) scale(.905)}100%{transform:translateX(16%) scale(.91)}}
 @keyframes vault-shadow-swing{0%{transform:translateX(0) scaleX(1);opacity:1}70%{transform:translateX(-34px) scaleX(.72);opacity:.75}100%{transform:translateX(-26px) scaleX(.8);opacity:.85}}
 .vault-kicker{position:relative;margin:0 0 8px;color:#e6d6a4;font-size:13px;font-weight:700;letter-spacing:.18em;text-transform:uppercase}
 .vault-sub{position:relative;margin:0 auto 26px;max-width:38ch;color:#f6e8d8;line-height:1.55}
@@ -2522,7 +2522,7 @@ function vaultLoginPage({ unlocked = false, error = '' } = {}) {
 .vault-form button:active{transform:translateY(1px)}
 .vault-note{position:relative;margin:20px 0 0;color:#ecdcc9;font-size:14px;line-height:1.55}
 @media(max-width:639px){.vault{margin:26px auto 44px;padding:36px 22px 30px}.vault-scene{width:min(264px,76vw);margin-bottom:30px}.vault-bolt{width:18px;height:18px}.vault-hinge{width:26px;height:40px}}
-@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important;animation:none!important}.vault-spark{display:none}.vault-scene,.vault-sweep{animation:none!important}.vault-sweep{display:none}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--unlocked .vault-interior::before,.vault--error .vault-door,.vault--unlocked .vault-door,.vault--unlocked .vault-scene,.vault--unlocked .vault-shadow{animation:none!important}.vault-spark{display:none}}
+@media (prefers-reduced-motion:reduce){.vault-door,.vault-wheel,.vault-check{transition:none!important;animation:none!important}.vault-spark{display:none}.vault-scene,.vault-sweep{animation:none!important}.vault-sweep{display:none}.vault:focus-within .vault-wheel{transform:none}.vault--unlocked .vault-wheel,.vault--unlocked .vault-bolt,.vault--unlocked .vault-spark,.vault--unlocked .vault-interior::before,.vault--error .vault-door,.vault--unlocked .vault-door,.vault--unlocked .vault-scene,.vault--unlocked .vault-shadow,.vault--unlocked .vault-door-shadow{animation:none!important}.vault-spark{display:none}}
 @media (forced-colors:active){.vault{border:2px solid CanvasText}.vault-door-face,.vault-door-back,.vault-wheel,.vault-frame{border-color:CanvasText}}</style>`;
   return page(unlocked ? 'Welcome back' : 'Owner sign-in', inner, head, { noindex: true });
 }
@@ -8411,27 +8411,42 @@ app.get('/owner', requireOwner, async (req, res) => {
   const act = (action, id, cls, label) => `<form action="/owner/${action}/${id}" method="post" class="inline-form"><button type="submit"${cls ? ` class="${cls}"` : ''}${label ? ` aria-label="${esc(label)}"` : ''}>`;
   const parkBtn = (key, label) => `<form action="/owner/park" method="post" class="inline-form"><input type="hidden" name="key" value="${esc(key)}"><input type="hidden" name="label" value="${esc(label)}"><button type="submit" aria-label="Park ${esc(label)}">Park it</button></form>`;
   const checkNowBtn = (kind, id, label) => `<form action="/owner/check-now" method="post" class="inline-form"><input type="hidden" name="kind" value="${kind}"><input type="hidden" name="id" value="${id}"><button type="submit" aria-label="Check ${esc(label)} now (item stays unless the checker settles it)">Check now (stays unless settled)</button></form>`;
-  // Permanent fix row (Dec 21, 2026): every priest issue card
-  // carries one-click rulings that apply the life status AND
-  // close the linked item in the same action, so a button press
-  // always makes the card go away. Undo lives in Activity.
-  const rulingBtns = (p, ctx, opts) => {
+  // Permanent fix row (Dec 21, 2026; contextual Dec 23, 2026):
+  // one-click rulings apply the life status AND close the linked
+  // item, so a press always makes the card go away. Undo lives in
+  // Activity. Only rulings the item itself gives evidence or
+  // context for are offered: a generic review, report, reply, or
+  // legal notice must not carry Mark deceased / retired / moved
+  // out / Remove profile buttons that nothing on the card
+  // supports. Callers pass the modes their context justifies
+  // (contextualRulingModes reads the item's own words); no modes
+  // means no row, and the card's own approve/reject/edit/close
+  // controls remain the permanent fix. The edit forms still carry
+  // the full life-status select, so hiding a button never traps
+  // the owner out of a ruling he has evidence for elsewhere.
+  const contextualRulingModes = (...parts) => {
+    const t = parts.filter(Boolean).join(' ');
+    const modes = [];
+    if (/\b(?:died|deceased|passed away|obituary|date of death|death date|(?:is|was|pronounced) dead)\b|\bthe late (?:fr\.?|father|rev\.?|pastor)\b/i.test(t)) modes.push('deceased');
+    if (/\b(?:retir\w*|emeritus|senior priest)\b/i.test(t)) modes.push('retired');
+    if (/\b(?:moved out|moved away|left (?:the )?(?:parish|diocese)|no longer (?:at|serves|serving|assigned)|transferred out|reassigned out)\b/i.test(t)) modes.push('moved-out');
+    if (/\b(?:remove (?:the )?(?:profile|listing|him)|removal request|opt(?:ed|s)? out|take (?:the )?(?:profile|listing) down|delete (?:the )?(?:profile|listing))\b/i.test(t)) modes.push('remove');
+    return modes;
+  };
+  const rulingBtns = (p, ctx, modes) => {
     if (!p || ['removed', 'opted_out', 'laicized'].includes(p.life_status)) return '';
+    const already = { deceased: 'deceased', retired: 'retired', 'moved-out': 'moved_out' };
+    const offered = [...new Set(modes || [])].filter((m) => already[m] !== p.life_status);
+    if (!offered.length) return '';
     const hidden = Object.entries(ctx || {}).filter(([, v]) => v != null)
       .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(String(v))}">`).join('');
     const btn = (mode, label) => `<form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="${mode}"><button type="submit" aria-label="${label}: ${esc(p.name)} (closes this item)">${label}</button></form>`;
-    // Mark deceased is evidence-gated where the caller asks for it
-    // (review cards): a generic review says nothing about the priest
-    // having died, so the control must not appear on one. Priest-status
-    // cards (corrections, staging, reverify) keep it by default, and it
-    // never shows for a priest already recorded deceased.
-    const showDeceased = p.life_status !== 'deceased' && (!opts || opts.showDeceased !== false);
-    const deceasedForm = showDeceased
+    const deceasedForm = offered.includes('deceased')
       ? `<form action="/owner/priest-ruling/${p.id}" method="post" class="inline-form">${hidden}<input type="hidden" name="mode" value="deceased"><label class="sr-only" for="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}">Death date for ${esc(p.name)} (optional)</label><input type="date" id="death-date-${p.id}-${(ctx && (ctx.staging_id || ctx.correction_id || ctx.reverify_id || ctx.legal_id || ctx.add_id)) || 'dq'}" name="death_date" aria-label="Death date (optional)"> <button type="submit" aria-label="Mark ${esc(p.name)} deceased (closes this item)">Mark deceased</button></form>`
       : '';
     return `<div class="owner-actions owner-rulings"><span class="small"><strong>Permanent fix (closes this item):</strong></span>
     ${deceasedForm}
-    ${btn('retired', 'Mark retired')} ${btn('moved-out', 'Mark moved out')} ${btn('remove', 'Remove profile')}</div>`;
+    ${offered.includes('retired') ? btn('retired', 'Mark retired') : ''} ${offered.includes('moved-out') ? btn('moved-out', 'Mark moved out') : ''} ${offered.includes('remove') ? btn('remove', 'Remove profile') : ''}</div>`;
   };
   (rvStatus.flagged || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
   (rvStatus.recent || []).forEach((l) => { if (l.priest_id) priestIds.add(Number(l.priest_id)); });
@@ -8584,7 +8599,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-verdict">${verdict}</p>
     <div class="owner-actions">${approveOk ? dec('approve', 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
     <details class="owner-more"><summary>More</summary>${dec('delete', 'Delete review entirely')}</details></div>
-    ${rulingBtns(p, { review_id: r.id })}
+    ${rulingBtns(p, { review_id: r.id }, contextualRulingModes(r.body, r.mass_context, r.flag_reason))}
     </article>`;
   };
   const abuseRows = abuseFlagged.map(reviewCard).join('');
@@ -8622,7 +8637,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish as owner approved</button></div>
     </form>
     <div class="owner-actions">${act('priest-reject-owner', p.id, null, `Reject ${p.name}`)}Reject</button></form> ${parkBtn(`add:${p.id}`, `add ${p.name}`)} ${checkNowBtn('add', p.id, p.name)}</div>
-    ${rulingBtns(p, { add_id: p.id })}
+    ${rulingBtns(p, { add_id: p.id }, contextualRulingModes(...(avEv.notes || []), avEv.changeKind === 'death' ? 'died' : avEv.changeKind === 'retirement' ? 'retired' : ''))}
     </article>`;
   }).join('');
 
@@ -8645,7 +8660,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${submittedLine(r)}</p>
     <p class="owner-verdict">${verdict}</p>
     <div class="owner-actions">${rev && rev.status === 'approved' ? `${act('report-review-reject', r.id, 'owner-apply-btn', `Reject reported review of ${p ? p.name : 'this priest'} and close report`)}Reject review and close report</button></form> ` : ''}${act('report-keep', r.id, rev && rev.status === 'approved' ? null : 'owner-apply-btn', `Close report about ${p ? p.name : 'a review'}`)}${!rev ? 'Close report' : rev.status === 'approved' ? 'Keep review and close report' : rev.status === 'pending' ? 'Close report (review stays held)' : 'Close report (review stays rejected)'}</button></form> ${parkBtn(`report:${r.id}`, `report about ${p ? p.name : 'a review'}`)}</div>
-    ${rulingBtns(p, { report_id: r.id })}
+    ${rulingBtns(p, { report_id: r.id }, contextualRulingModes(r.reason, r.details, rev && rev.body))}
     </article>`;
   }).join('');
 
@@ -8681,7 +8696,7 @@ app.get('/owner', requireOwner, async (req, res) => {
       <div class="owner-actions"><button type="submit" class="owner-apply-btn">Publish response</button></div>
       </form>` : `<blockquote class="owner-quote">${esc(r.details)}</blockquote>`}
       <div class="owner-actions">${act('reply-close', r.id, null, `Close reply from ${p ? p.name : 'this priest'} without publishing`)}Keep unpublished and close</button></form> ${parkBtn(`correction:${r.id}`, `reply from ${p ? p.name : 'a priest'}`)}</div>
-      ${rulingBtns(p, { correction_id: r.id })}
+      ${rulingBtns(p, { correction_id: r.id }, contextualRulingModes(r.details).filter((m) => m !== 'deceased'))}
       </article>`;
     }
     if (r.type === 'removal') {
@@ -8721,6 +8736,9 @@ app.get('/owner', requireOwner, async (req, res) => {
     const corrApplyOk = !!p && !['removed', 'opted_out', 'laicized'].includes(p.life_status);
     if (!corrApplyOk) verdict = '<strong>Recommendation: reject or close it.</strong> The priest record is gone or removed, so no listing change can be applied from here.';
     else if (r.av_status === 'verified' && !whatLine) verdict += ' Verified Apply is unavailable for this one (evidence, destination, or dependents gate); edit the fields and apply as owner approved, or reject/close it.';
+    const corrFindings = (typeof r.av_findings === 'string' ? JSON.parse(r.av_findings || '{}') : r.av_findings) || {};
+    const corrModes = contextualRulingModes(r.details, whatLine, ...(corrFindings.notes || []),
+      corrFindings.changeKind === 'death' ? 'died' : corrFindings.changeKind === 'retirement' ? 'retired' : '');
     return `<article class="owner-item">
     <h3>${esc(corrTypeWord(r.type))} — ${esc(p ? p.name : 'a priest')}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
@@ -8735,7 +8753,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="${whatLine ? '' : 'owner-apply-btn'}">Apply requested change as owner approved</button></div>
     </form>` : ''}
     <div class="owner-actions">${act('correction-reject', r.id, corrApplyOk ? null : 'owner-apply-btn', `Reject correction for ${p ? p.name : 'this priest'}`)}Reject request</button></form> ${act('correction-close', r.id, null, `Close correction for ${p ? p.name : 'this priest'} without applying`)}Close without applying</button></form> ${parkBtn(`correction:${r.id}`, `correction for ${p ? p.name : 'a priest'}`)} ${corrApplyOk ? checkNowBtn('correction', r.id, `correction for ${p ? p.name : 'a priest'}`) : ''} ${corrApplyOk ? ownerVerifyForm(r.priest_id, p.name) : ''}</div>
-    ${rulingBtns(p, { correction_id: r.id })}
+    ${rulingBtns(p, { correction_id: r.id }, corrModes)}
     </article>`;
   }).join('');
 
@@ -8752,7 +8770,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-meta small">${submittedLine(r)}${state}${due}</p>${contactLine(r)}
     <p class="owner-why"><strong>Why it needs you:</strong> Legal notices need your eyes — the system cannot judge them.</p>
     <div class="owner-actions">${dec('close', 'Close notice', 'owner-apply-btn')} ${dec('hold', 'Hold for counsel')} ${dec('action-taken', 'Mark action taken (stays in Parked)')} ${parkBtn(`legal:${r.id}`, 'legal notice')}</div>
-    ${r.target_priest_id ? rulingBtns(priestById(r.target_priest_id), { legal_id: r.id }) : ''}
+    ${r.target_priest_id ? rulingBtns(priestById(r.target_priest_id), { legal_id: r.id }, [...new Set([...(r.category === 'removal' ? ['remove'] : []), ...contextualRulingModes(r.details)])]) : ''}
     </article>`;
   }).join('');
 
@@ -8828,7 +8846,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <div class="owner-actions"><button type="submit" class="owner-apply-btn">Apply official-source position as entered</button></div>
     </form>
     <div class="owner-actions">${dec('keep', 'Keep current listing')} ${dec('park', 'Park it')}</div>
-    ${rulingBtns(p, { reverify_id: l.id })}
+    ${rulingBtns(p, { reverify_id: l.id }, contextualRulingModes(...(ev.notes || []), ev.contradicting && (ev.contradicting.quote || ev.contradicting.title || ev.contradicting.org)))}
     </article>`;
   }).join('');
 
@@ -8898,7 +8916,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-why"><strong>Staged decision:</strong> ${esc(decisionLabel)}${proposed ? ` &middot; proposed listing: ${esc(proposed)}` : ''}${st.new_role ? ` &middot; role: ${esc(st.new_role)}` : ''}${st.death_date ? ` &middot; death date: ${esc(dateStr(st.death_date))}` : ''} &middot; run ${esc(st.run_id)}</p>
     ${evidence}
     <p class="owner-verdict">${verdict}</p>
-    ${rulingBtns(p, { staging_id: st.id })}
+    ${rulingBtns(p, { staging_id: st.id }, { deceased: ['deceased'], retired: ['retired'], moved_out: ['moved-out'], laicized: ['remove'] }[st.decision] || [])}
     <form action="/owner/staging-decision/${st.id}" method="post">
     <details class="owner-more"><summary>Edit fields before publishing</summary>
     <div class="owner-edit">
@@ -9431,10 +9449,9 @@ app.get('/owner/data-quality', requireOwner, async (req, res) => {
         <button type="submit" class="owner-apply-btn">Apply edit as owner approved (row stays unless score drops)</button>
         </form></details>
         ${(r.dup_ids || []).map((id) => { const m = dupMap.get(Number(id)); return m ? `<form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="merge"><input type="hidden" name="survivor_id" value="${r.id}"><button type="submit">Merge ${esc(m.name)} into this profile</button></form> <form action="/owner/duplicate-decision" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="a_id" value="${r.id}"><input type="hidden" name="b_id" value="${id}"><input type="hidden" name="mode" value="not-merge"><button type="submit">Do not merge with ${esc(m.name)}</button></form>` : ''; }).join(' ')}
-        <span class="small"><strong>Permanent fix:</strong></span>
+        ${r.has_a ? `<span class="small"><strong>Permanent fix (ordained before 1965):</strong></span>
         <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="deceased"><input type="date" name="death_date" aria-label="Death date for ${esc(r.name)} (optional)"> <button type="submit" aria-label="Mark ${esc(r.name)} deceased">Mark deceased</button></form>
-        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="retired"><button type="submit" aria-label="Mark ${esc(r.name)} retired">Mark retired</button></form>
-        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="remove"><button type="submit" aria-label="Remove profile of ${esc(r.name)}">Remove profile</button></form>
+        <form action="/owner/priest-ruling/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="mode" value="retired"><button type="submit" aria-label="Mark ${esc(r.name)} retired">Mark retired</button></form>` : ''}
         ${ownerVerifyForm(r.id, r.name, here)}
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><label class="sr-only" for="dq-note-${r.id}">Dismiss note for ${esc(r.name)} (optional)</label><input type="text" id="dq-note-${r.id}" name="note" placeholder="Dismiss note (optional)" size="28" maxlength="500"> <button type="submit" aria-label="Dismiss ${esc(r.name)} from the data-quality queue">Dismiss</button></form>
         <form action="/owner/data-quality/dismiss/${r.id}" method="post" class="inline-form"><input type="hidden" name="return_to" value="${esc(here)}"><input type="hidden" name="note" value="Deferred by owner — no decision yet"> <button type="submit" class="owner-defer-btn" aria-label="Defer ${esc(r.name)} in the data-quality queue">Defer — park it, decide later</button></form></li>`;
