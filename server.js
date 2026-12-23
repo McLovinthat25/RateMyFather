@@ -3744,8 +3744,8 @@ app.get('/games', async (req, res) => {
   <h1>Games</h1>
   <p class="lede">Twelve games for the Twelve Apostles, made for the pews.</p>
   </div>
-  ${verseCardHtml()}
   <section class="home-section games-daily home-trivia" id="trivia"><h2>Daily trivia</h2><p>Three questions. Games are for people aged 13 or older.</p><div class="trivia-start"><label class="trivia-name-label" for="trivia-name">Your name for the leaderboard</label><p class="small">First name or nickname only.</p><div class="trivia-start-controls"><input id="trivia-name" type="text" maxlength="20" autocomplete="off" placeholder="First name or nickname"><button type="button" class="btn" id="trivia-start">Start</button></div></div><div id="trivia-panel" aria-live="polite"></div><ol class="trivia-board" id="trivia-board"></ol><script src="/trivia.js?v=${TRIVIA_VERSION}"></script></section>
+  ${verseCardHtml()}
   <section class="home-section">
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>

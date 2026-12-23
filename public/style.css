@@ -652,3 +652,12 @@ main.wrap{padding-top:6px}
 .pew-card{display:flex;flex-direction:column}
 .pew-meta{margin-top:auto;padding-top:12px}
 .home-trivia{padding:22px}
+
+/* Polish pass 2: games clean, hero search width */
+.hero-search{width:min(560px,100%)}
+.hero-search .search-field{flex:1}
+.games-daily{margin-top:28px}
+.verse-card{margin-top:36px}
+.home-parish{padding:16px 20px}
+.home-parish h3{font-size:18px}
+.arcade-head{margin-top:8px}

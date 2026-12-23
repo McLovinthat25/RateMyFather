@@ -722,7 +722,7 @@
     var head = el('div', 'arcade-head');
     head.appendChild(el('h2', '', 'The Arcade'));
     var countWords = { 10: 'Ten', 11: 'Eleven', 12: 'Twelve' };
-    head.appendChild(el('p', 'small', (countWords[ARCADE_GAMES.length] || ARCADE_GAMES.length) + ' games, for the Twelve Apostles. Best scores live only in your browser.'));
+    head.appendChild(el('p', 'small', 'Best scores live only in your browser.'));
     var tools = el('div', 'arcade-tools');
     var surprise = el('button', 'press', 'Surprise me'); surprise.type = 'button';
     surprise.addEventListener('click', function () {
@@ -737,8 +737,8 @@
       tools.appendChild(chip);
     });
     root.appendChild(head); root.appendChild(tools);
-    root.appendChild(homeParishPanel());
     if (currentFilter === 'all') root.appendChild(todayGameCard());
+    root.appendChild(homeParishPanel());
     // The shelf is grouped by kind (arcade overhaul, Dec 6, 2026):
     // action, puzzles and precision, strategy and management. The
     // filters still apply inside each group, and a group with nothing
