@@ -18,6 +18,18 @@
     input.setAttribute('aria-autocomplete', 'list');
     input.setAttribute('aria-expanded', 'false');
 
+    function place() {
+      if (!box) return;
+      var r = host.getBoundingClientRect();
+      var formEl = input.closest('.search') || host;
+      var fr = formEl.getBoundingClientRect();
+      box.style.left = Math.max(8, fr.left) + 'px';
+      box.style.top = (fr.bottom + 8) + 'px';
+      box.style.width = Math.min(fr.width, window.innerWidth - 16) + 'px';
+      box.style.maxHeight = Math.max(160, Math.min(430, window.innerHeight - fr.bottom - 24)) + 'px';
+    }
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
     function close() {
       if (box) { box.remove(); box = null; }
       items = [];
@@ -29,7 +41,7 @@
     function setActive(i) {
       active = i;
       items.forEach(function (a, j) { a.classList.toggle('active', j === i); a.setAttribute('aria-selected',j===i); });
-      if (i >= 0 && items[i]) input.setAttribute('aria-activedescendant', items[i].id);
+      if (i >= 0 && items[i]) { input.setAttribute('aria-activedescendant', items[i].id); items[i].scrollIntoView({block:'nearest'}); }
       else input.removeAttribute('aria-activedescendant');
     }
 
@@ -91,7 +103,8 @@
         });
       }
       if (!data.owner) addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
-      host.appendChild(box);
+      document.body.appendChild(box);
+      place();
       input.setAttribute('aria-expanded', 'true');
     }
 
@@ -109,6 +122,8 @@
             box = document.createElement('div');
             box.className = 'suggest-box';
             box.setAttribute('role', 'listbox');
+            box.id = 'sg-' + Math.random().toString(36).slice(2, 8);
+            input.setAttribute('aria-controls', box.id);
             var none = document.createElement('div');
             none.className = 'suggest-group';
             none.textContent = 'No matches for that search';
@@ -118,9 +133,12 @@
             add.setAttribute('role', 'option');
             add.href = '/add-priest';
             add.textContent = 'Add this priest';
+            add.id = box.id + '-0';
+            add.setAttribute('aria-selected','false'); add.tabIndex = -1;
             box.appendChild(add);
             items = [add];
-            host.appendChild(box);
+            document.body.appendChild(box);
+            place();
             input.setAttribute('aria-expanded', 'true');
             return;
           }
@@ -133,7 +151,7 @@
       var term = input.value.trim();
       if (timer) clearTimeout(timer);
       if (term.length < 2) { close(); return; }
-      timer = setTimeout(function () { query(term); }, 160);
+      timer = setTimeout(function () { query(term); }, 120);
     });
     input.addEventListener('keydown', function (e) {
       if (!box || !items.length) return;
@@ -144,6 +162,10 @@
       } else if (e.key === 'Escape') { close(); }
     });
     input.addEventListener('blur', function () { setTimeout(close, 150); });
+    document.addEventListener('mousedown', function (e) {
+      if (box && !box.contains(e.target) && e.target !== input) close();
+      else if (box && box.contains(e.target)) e.preventDefault();
+    });
     if (form) form.addEventListener('submit', close);
   }
 })();

@@ -79,6 +79,14 @@ ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
 lacks(home, 'home-support', 'Dec 23 no About section on homepage');
 lacks(home, 'Built for the congregation', 'Dec 23 no About block heading on homepage');
 
+// Smooth search Dec 23: dropdown body-fixed, never clipped by hero.
+const suggestJs = fs.readFileSync(path.join(root, 'public', 'suggest.js'), 'utf8');
+has(suggestJs, 'document.body.appendChild(box)', 'suggest dropdown escapes hero overflow');
+has(suggestJs, "window.addEventListener('scroll', place, true)", 'suggest follows scroll');
+has(css, '.suggest-box{position:fixed', 'suggest fixed positioning');
+has(css, '@keyframes suggest-in', 'suggest smooth entry');
+has(css, 'prefers-reduced-motion:reduce', 'search reduced motion');
+
 // H-11: exact homepage title.
 has(home, "fullTitle: 'RateMyFather: Catholic priest ratings from the pews'", 'H-11 title');
 
