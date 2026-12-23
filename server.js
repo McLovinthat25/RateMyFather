@@ -3809,15 +3809,17 @@ async function refreshSiteChoices() {
     if (map.auto_verify_mode) autoVerifyModeSetting = map.auto_verify_mode;
   } catch (e) { /* settings table may not exist before first migration */ }
 }
-// Automatic checker mode is likewise an owner site choice persisted
-// in app_settings ('auto_verify_mode': off|research|apply). Until
-// the owner sets it on /owner, the AUTO_VERIFY env flag decides,
-// exactly as before (absent = off). The owner switch never turns
-// itself on; only his click writes the setting.
+// Automatic checker mode (Dec 23, 2026, owner direction): Mikey
+// handles reviews only; everything else is fixed automatically.
+// The checker therefore defaults to 'apply' so corrections, adds,
+// and verification items resolve themselves on the 6-hour pass
+// without ever reaching his page. An explicit setting or env
+// value of 'off'/'research' still wins, and the pause toggle in
+// app_settings still gates every pass inside processQueue.
 let autoVerifyModeSetting = null;
 function effectiveAutoVerifyMode() {
   if (autoVerifyModeSetting === 'apply' || autoVerifyModeSetting === 'research' || autoVerifyModeSetting === 'off') return autoVerifyModeSetting;
-  return process.env.AUTO_VERIFY === 'on' ? 'apply' : (process.env.AUTO_VERIFY === 'research' ? 'research' : 'off');
+  return process.env.AUTO_VERIFY === 'off' ? 'off' : (process.env.AUTO_VERIFY === 'research' ? 'research' : 'apply');
 }
 const INACTIVE_LIFE_SET = new Set(['deceased', 'retired', 'laicized', 'removed', 'opted_out', 'suspended', 'on_leave', 'bishop']);
 // THE ratability predicate (Dec 15, 2026): profile, cards, saved,
@@ -8589,17 +8591,19 @@ app.get('/owner', requireOwner, async (req, res) => {
       verdict = '<strong>Recommendation: Reject or park it.</strong> This review cannot be approved now because the profile is not public or new reviews are closed for it.';
     }
     const dec = (mode, label, cls) => `<form action="/owner/review-decision/${r.id}" method="post" class="inline-form"><input type="hidden" name="mode" value="${mode}"><button type="submit"${cls ? ` class="${cls}"` : ''} aria-label="${label} review of ${esc(p ? p.name : 'this priest')}">${label}</button></form>`;
-    return `<article class="owner-item">
+    // Reviews-only owner page (Dec 23, 2026): a review card is
+    // the priest, the stars, the words, and two buttons. No park,
+    // no delete, no permanent-fix row, no essay. The one short
+    // note appears only when Approve is not offered, so Mikey
+    // knows why Reject is the only choice.
+    return `<article class="owner-item owner-review">
     <h3>${esc(p ? p.name : 'Review')}</h3>
     <p class="owner-priest">${priestLine(p)}</p>
     <p class="owner-stars">${starsLine(r)}</p>
     <blockquote class="owner-quote">${bodyText}</blockquote>
     <p class="owner-meta small">${meta}</p>
-    <p class="owner-why"><strong>Why it needs you:</strong> ${why}</p>
-    <p class="owner-verdict">${verdict}</p>
-    <div class="owner-actions">${approveOk ? dec('approve', 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')} ${parkBtn(`review:${r.id}`, `review of ${p ? p.name : 'this priest'}`)}
-    <details class="owner-more"><summary>More</summary>${dec('delete', 'Delete review entirely')}</details></div>
-    ${rulingBtns(p, { review_id: r.id }, contextualRulingModes(r.body, r.mass_context, r.flag_reason))}
+    ${approveOk ? '' : `<p class="owner-why">${why}</p>`}
+    <div class="owner-actions owner-review-actions">${approveOk ? dec('approve', 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')}</div>
     </article>`;
   };
   const abuseRows = abuseFlagged.map(reviewCard).join('');
@@ -9109,55 +9113,54 @@ app.get('/owner', requireOwner, async (req, res) => {
       ? `No open items in the capped decision lists shown, but more may sit beyond the caps. Closing items brings the next ones up.${stayingNote}`
       : `${cappedSubqueues ? 'At least ' : ''}${needCount} item${s(needCount)} need${needCount === 1 ? 's' : ''} you. Start with Action required below.${stagingNote}${cappedSubqueues ? ' Cluster, duplicate, and re-verification subqueues show a capped set, so more may follow.' : ''}${waitingCapped ? ' Each waiting queue shows its first items; closing items brings the next ones up.' : ''}${stayingNote}`;
   const lastActivity = ownerActionsLog[0] ? `${fmtShort(ownerActionsLog[0].created_at)}: ${esc(ownerActionsLog[0].summary)}` : 'No owner actions recorded yet.';
-  const actionGroup = (title, html) => html ? `<h3 class="od-group-title">${title}</h3>${html}` : '';
-  const actionHtml = actionGroup('Legal, reports, and flagged reviews', abuseRows + legalCards + reportCards)
-    + actionGroup('Corrections, adds, and reviews waiting on you', corrCards + priestCards + reviewRows)
-    + actionGroup('Decisions only you can make', clusterCards + duplicateCards + recoveryCards + rvFlaggedCards)
-    + actionGroup(`Directory verification staging (${stagingPendingTotal} total${stagingPendingTotal > stagingPending.length ? `, showing first ${stagingPending.length}` : ''})`, stagingCards);
-  res.send(page('Owner dashboard', `<div class="od">
-    <div class="od-head"><h1>Owner dashboard</h1>
+  // Reviews-only owner page (Dec 23, 2026, owner direction):
+  // "I only want to see reviews in this section. This other
+  // malarky should really be fixed by a combination of you and
+  // other AI / Google. Put it in your code to continue to try to
+  // fix all things outside of reviews. I can handle the review
+  // monitoring." So this page shows held reviews and nothing
+  // else: Approve or Reject, two buttons max. Every non-review
+  // queue (corrections, adds, reports, legal, duplicates,
+  // clusters, staging, recovery, re-verification) is worked by
+  // the automatic checker (apply mode by default, 6-hour pass),
+  // the daily owner-queue job (web research + permanent fix),
+  // and the daily live-iteration job, and is summarized here in
+  // one quiet line so Mikey can see it is being handled without
+  // being handed any of it. The only exceptions that still
+  // surface are a sign-in lockout alert above and the collapsed
+  // Settings section at the bottom (second factor, switches,
+  // undo history), which he opens only when he wants it.
+  const reviewCount = unparked(allReviews, 'review');
+  const autoHandledCount = unparked(allPriests, 'add') + unparked(allReports, 'report')
+    + unparked(allCorrections, 'correction') + allLegal.length + recoveryOpenCount
+    + clusterOpen.length + variantOpen.length + rvFlaggedOpen.length + stagingPendingTotal;
+  res.send(page('Reviews to approve', `<div class="od">
+    <div class="od-head"><h1>Reviews</h1>
     <form action="/owner/logout" method="post" class="inline-form"><button type="submit" class="od-signout">Sign out</button></form></div>
     ${ownerBanner(req)}
     ${lockAlertHtml}
-    ${dioceseDatalist}
-    <section class="od-overview od-${overviewState}" aria-label="Owner overview">
-      <div class="od-overview-main"><p class="od-eyebrow">Owner overview</p>
-      <h2>${overviewTitle}</h2><p>${overviewLine}</p></div>
-      <dl class="od-stats">
-        <div><dt>Needs you</dt><dd>${needCount}</dd></div>
-        <div><dt>Urgent</dt><dd>${needsNowCount}</dd></div>
-        <div><dt>Checker</dt><dd class="od-stat-text">${checkerLabel}${avPaused ? ' · Paused' : ''}</dd></div>
-        <div><dt>Blocked</dt><dd>${blockedCount}</dd></div>
-      </dl>
-      <p class="od-last">Latest activity: ${lastActivity}</p>
-    </section>
-    <section aria-label="Action required"><h2 class="od-section-title">Action required</h2>
-    ${actionHtml || (cappedSubqueues ? '<p class="od-empty">No decision cards are showing. Closable items below still need you.</p>' : '<p class="od-empty">Nothing requires your decision. New items will appear here, prioritized.</p>')}
-    ${stagingNotFoundHtml}
-    </section>
-    <section aria-label="Site configuration"><h2 class="od-section-title">Site configuration</h2>
-    ${configCards}${totpCard}
-    </section>
-    <section aria-label="Administrative workflows"><h2 class="od-section-title">Administrative workflows</h2>
-    ${workflowCards}
-    </section>
-    <section aria-label="Activity and history"><h2 class="od-section-title">Activity and history</h2>
-    <details class="owner-collapse"><summary>Parked (${parkedTotal})</summary>${parkedHtml}</details>
+    <p class="lede">${reviewCount === 0
+      ? 'Nothing to review. You are all caught up.'
+      : `${reviewCount} review${reviewCount === 1 ? '' : 's'} waiting. Approve or reject each one.`}</p>
+    ${abuseRows}${reviewRows}
+    <p class="od-empty">Everything else (${autoHandledCount} item${autoHandledCount === 1 ? '' : 's'}: corrections, new priests, reports, directory checks) is being fixed automatically. Nothing there needs you.</p>
+    <details class="owner-collapse od-settings"><summary>Settings</summary>
+    ${configCards}${totpCard}${workflowCards}
     <details class="owner-collapse"><summary>Recent activity</summary>
     ${settledLines.length ? `<ul>${settledLines.join('')}</ul>` : ''}
     <h3>Your actions (undoable)</h3>${ownerLogHtml}
     <p class="small"><a href="/owner/audit">Full moderation audit</a></p></details>
     <details class="owner-collapse"><summary>Site tools</summary>
-    <p><a href="/owner/audit">Moderation audit</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a></p>
+    <p><a href="/owner/audit">Moderation audit</a> &middot; <a href="/owner/integrity">Directory integrity</a> &middot; <a href="/owner/data-quality">Data-quality queue</a> &middot; <a href="/owner/removals">Removal requests</a></p>
     <h3>Automatic checker</h3>
-    <p class="small">Mode: <strong>${esc(avModeNow)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle.' : 'Not paused.'}</p>
+    <p class="small">Mode: <strong>${esc(avModeNow)}</strong>. ${avPaused ? '<strong>Paused</strong> by the owner toggle.' : 'Not paused. It fixes non-review items on its own every 6 hours.'}</p>
     <form action="/owner/auto-verify/run" method="post" class="inline-form"><button type="submit">Run checker now${avModeNow === 'apply' ? ' (applies verified)' : ' (research only)'}</button></form>
     <form action="/owner/auto-verify/toggle" method="post" class="inline-form"><button type="submit">${avPaused ? 'Resume checker' : 'Pause checker'}</button></form>
     <form action="/owner/auto-verify/recover" method="post" class="inline-form"><button type="submit">Recover interrupted applies</button></form>
     <ul>${avRows}</ul>
     <h3>Re-verification cadence</h3>
     <p class="small">Mode: <strong>${esc(rvStatus.mode)}</strong>. ${esc(rvOutcomeLine)}</p>
-    ${freshStatus ? `<p class="small">Source freshness (I-8): ${freshStatus.sources} cited sources registered, ${freshStatus.fetched_90d} fetched in the last 90 days, ${freshStatus.due_now} due now, ${freshStatus.needs_recheck} flagged for re-check, ${freshStatus.failing} failing repeatedly. Every source falls due every 90 days and again each August.</p>` : ''}
+    ${freshStatus ? `<p class="small">Source freshness: ${freshStatus.sources} cited sources registered, ${freshStatus.fetched_90d} fetched in the last 90 days, ${freshStatus.due_now} due now, ${freshStatus.needs_recheck} flagged for re-check, ${freshStatus.failing} failing repeatedly.</p>` : ''}
     <form action="/owner/reverify/run" method="post" class="inline-form"><button type="submit">Run re-verification now (${esc(rvStatus.mode)} mode)</button></form>
     <form action="/owner/reverify/toggle" method="post" class="inline-form"><button type="submit">${rvStatus.paused ? 'Resume re-verification' : 'Pause re-verification'}</button></form>
     <form action="/owner/reverify/mode" method="post" class="inline-form"><button type="submit">Switch to ${rvStatus.mode === 'apply' ? 'research' : 'apply'} mode</button></form>
@@ -9166,7 +9169,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     <h4>Recent checks this cycle</h4>
     <ul>${rvRecentRows}</ul>
     </details>
-    </section>
+    </details>
     </div>`));
 });
 

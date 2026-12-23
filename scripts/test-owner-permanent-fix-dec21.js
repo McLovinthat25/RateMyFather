@@ -126,16 +126,49 @@ function makeQuery(db) {
   r = await oa.priestRuling(q, 2, 'deceased', { death_date: 'not-a-date' });
   check('bad death date refuses', !r.ok && r.reason === 'bad-death-date');
 
-  // Rendering invariants: permanent fix row on every priest card.
+  // Rendering invariants (contextual, Dec 23, 2026): the permanent
+  // fix row offers only rulings the item itself supports. A generic
+  // review/report/reply/legal card carries no deceased/retired/
+  // moved-out/remove buttons; evidence in the item's own words, a
+  // staging decision, a removal-category legal notice, or the
+  // data-quality age flag is what earns each button.
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   check('ruling route registered', /\/owner\/priest-ruling\/:id/.test(server));
-  for (const ctx of ['staging_id', 'correction_id', 'reverify_id', 'legal_id', 'review_id', 'report_id', 'add_id']) {
+  for (const ctx of ['staging_id', 'correction_id', 'reverify_id', 'legal_id', 'report_id', 'add_id']) {
     check(`permanent fix on ${ctx} cards`, server.includes(`rulingBtns(p, { ${ctx}:`)
       || server.includes(`rulingBtns(priestById(r.target_priest_id), { ${ctx}:`));
   }
   check('permanent fix labelled closes item', /Permanent fix \(closes this item\)/.test(server));
   check('mark deceased button present', /Mark deceased/.test(server));
-  check('data-quality permanent fix present', /Permanent fix:<\/strong>/.test(server));
+  check('no blanket ruling row (every call passes modes)',
+    !/rulingBtns\([^)]*\{ \w+_id: [^}]+\}\)/.test(server));
+  // Dec 23, 2026 reviews-only page: review cards carry no ruling
+  // row at all (Approve/Reject only); factual status fixes are
+  // auto-handled by the checker and daily jobs, not Mikey.
+  check('review cards carry no ruling row',
+    !server.includes('rulingBtns(p, { review_id:'));
+  check('staging modes come from staged decision',
+    server.includes("{ deceased: ['deceased'], retired: ['retired'], moved_out: ['moved-out'], laicized: ['remove'] }[st.decision]"));
+  check('legal remove only for removal category or words',
+    server.includes("r.category === 'removal' ? ['remove'] : []"));
+  check('data-quality fix gated on age flag', /r\.has_a \? `<span class="small"><strong>Permanent fix \(ordained before 1965\)/.test(server));
+  check('data-quality row has no remove button',
+    !/data-quality[\s\S]{0,4000}mode" value="remove"/.test(server.slice(server.indexOf("app.get('/owner/data-quality'"))));
+  // Behaviour of the context matcher itself, extracted from server.js.
+  const helperSrc = server.slice(server.indexOf('const contextualRulingModes'),
+    server.indexOf('const rulingBtns'));
+  const contextualRulingModes = eval(`${helperSrc}; contextualRulingModes`);
+  check('generic review earns no ruling',
+    contextualRulingModes('Beautiful homily, warm and welcoming.').length === 0);
+  check('death words earn deceased only',
+    JSON.stringify(contextualRulingModes('He died last spring; see the obituary.')) === '["deceased"]');
+  check('retirement words earn retired only',
+    JSON.stringify(contextualRulingModes('Now pastor emeritus.')) === '["retired"]');
+  check('moved within earns nothing, moved out earns moved-out',
+    contextualRulingModes('He moved to St. Mary.').length === 0
+    && JSON.stringify(contextualRulingModes('He no longer serves here.')) === '["moved-out"]');
+  check('explicit removal ask earns remove',
+    JSON.stringify(contextualRulingModes('Please remove the profile.')) === '["remove"]');
   check('duplicate both-current explicit merge choice', /keep that assignment/.test(server)
     && /keep_assignment/.test(server));
 
