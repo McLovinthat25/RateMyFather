@@ -71,7 +71,7 @@ has(css, '.state-grid{display:grid;grid-template-columns:repeat(4,1fr)', 'G-7 gr
 // most recent among good.
 has(server, '>1</span>Search by name, parish, or city.</li>', 'G-8 step 1');
 has(server, 'What parishioners shared', 'Dec 23 reviews heading');
-has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 3', 'pews recent among good');
+has(server, 'ORDER BY r.created_at DESC, r.id DESC LIMIT 12', 'pews recent among good, text-policy filtered to 3');
 has(server, 'r.homily >= 4 AND r.likability >= 4', 'pews good scores only');
 ok(home.indexOf('home-steps') < home.indexOf('fromThePewsHtml') &&
    home.indexOf('fromThePewsHtml') < home.indexOf('verseCardHtml()') &&

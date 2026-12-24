@@ -16,7 +16,7 @@ check('explicit off/research still respected', /autoVerifyModeSetting === 'apply
 // Review card: two buttons max, no park/delete/ruling row.
 const cardStart = server.indexOf('const reviewCard =');
 const card = server.slice(cardStart, server.indexOf('const abuseRows', cardStart));
-check('review card has Approve and Reject', card.includes("dec('approve', 'Approve'") && card.includes("dec('reject', 'Reject'"));
+check('review card has Approve and Reject', (card.includes("dec('approve', 'Approve'") || card.includes("'Approve stars' : 'Approve'")) && card.includes("dec('reject', 'Reject'"));
 check('review card has no park button', !card.includes('parkBtn'));
 check('review card has no delete option', !card.includes("dec('delete'"));
 check('review card has no permanent-fix row', !card.includes('rulingBtns'));

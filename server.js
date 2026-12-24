@@ -37,6 +37,7 @@ const inboundEmail = require('./lib/inbound-email');
 const totpLib = require('./lib/totp');
 const { qrSvg } = require('./lib/qr');
 const { selectCountedIds } = require('./lib/duplicate-counting');
+const { POLICY_SHORT, POLICY_PROFILE, assessReviewText, publicReviewBody } = require('./lib/review-text-policy');
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -2720,15 +2721,15 @@ async function recentWrittenReviews() {
   if (recentReviewsCache.at && Date.now() - recentReviewsCache.at < 5 * 60 * 1000) return recentReviewsCache.rows;
   try {
     const { rows } = await pool.query(
-      `SELECT r.body, r.created_at, p.id AS priest_id, p.name, p.city, p.state
+      `SELECT r.body, r.pace, r.homily, r.likability, r.created_at, p.id AS priest_id, p.name, p.city, p.state
        FROM reviews r JOIN priests p ON p.id = r.priest_id
        WHERE r.status = 'approved' AND r.body IS NOT NULL AND btrim(r.body) <> ''
          AND r.homily >= 4 AND r.likability >= 4
          AND (r.pace + r.homily + r.likability) >= 12
          AND p.status = 'approved' AND COALESCE(p.ratings_off, false) = false
          AND COALESCE(p.life_status, '') NOT IN (${GONE_LIFE_SQL})
-       ORDER BY r.created_at DESC, r.id DESC LIMIT 3`);
-    recentReviewsCache = { at: Date.now(), rows };
+       ORDER BY r.created_at DESC, r.id DESC LIMIT 12`);
+    recentReviewsCache = { at: Date.now(), rows: rows.filter((r) => publicReviewBody(r)).slice(0, 3) };
   } catch (e) { console.error('recent reviews failed', e.message); }
   return recentReviewsCache.rows;
 }
@@ -5008,11 +5009,11 @@ function reviewFormHtml(p, values = {}, errors = []) {
       ${starGroup('likability', 'Warmth', '', '', true)}
       <p><label for="f-visit_timing">When did you attend? (required)</label> <select id="f-visit_timing" name="visit_timing" required${fieldAria(errors,'visit_timing')}><option value="">Choose</option>${['This week','This month','1 to 3 months ago','3 to 12 months ago'].map(o=>`<option value="${o}"${val('visit_timing')===o?' selected':''}>${o}</option>`).join('')}</select>${fieldErrorHtml(errors,'visit_timing')}</p>
       <p><label for="f-attendance_duration">How long have you attended this parish or known this priest? (optional)</label> <select id="f-attendance_duration" name="attendance_duration"><option value="">Choose</option>${ATTENDANCE_OPTIONS.map(o=>`<option value="${esc(o)}"${val('attendance_duration')===o?' selected':''}>${esc(o)}</option>`).join('')}</select></p>
-      <p>Write about the Mass you attended. <a href="/moderation">No accusations, private details or mockery.</a></p>
+      <p>Write about the Mass you attended. <a href="/moderation">No accusations, private details or mockery.</a></p><p class="small">Your stars count whether or not your words publish. Overly negative, thin, retaliatory, or character-focused comments are withheld whole and are never rewritten. Specific, respectful criticism of the Mass, homily, pace, or welcome can publish.</p>
       <p><label for="f-body">Written review (optional):</label><br><textarea id="f-body" name="body" rows="4" maxlength="2000"${fieldAria(errors,'body')}>${esc(val('body'))}</textarea>${fieldErrorHtml(errors,'body')}</p>
       <p class="small">To report abuse or a crime, do not use this form. <a href="/moderation#serious">See how to report</a>.</p>
       <p><label><input type="checkbox" id="f-attest" name="attest" required${values.attest ? ' checked' : ''}${fieldAria(errors, 'attest')}> I am 18 or older, this is my own honest experience of a Mass I attended, and I agree to the Terms of Use and Content Policy.</label>${fieldErrorHtml(errors, 'attest')}</p>
-      <p class="small">What happens next: your ratings are counted. Written comments are read by a person before they appear, usually within ${REVIEW_READ_DAYS} days. ${esc(displayName(p))}\u2019s score appears once three visitors have shared.</p>
+      <p class="small">What happens next: your ratings are counted. Written comments are read by a person before they appear, usually within ${REVIEW_READ_DAYS} days; harsh, thin, retaliatory, or character-focused comments are withheld whole. ${esc(displayName(p))}\u2019s score appears once three visitors have shared.</p>
       <p class="submit-row"><span class="rated-status" data-rated-status aria-live="polite">${['pace','homily','likability'].filter((k) => val(k)).length} of 3 chosen</span><button type="submit" class="btn btn--review${['pace','homily','likability'].filter((k) => val(k)).length === 3 ? '' : ' is-disabled'}" data-submit-review>Submit review</button></p>
     </form>
   </section>`;
@@ -5058,7 +5059,7 @@ app.get('/priest/:id', async (req, res) => {
   const parishKey = assignmentKind(p) === 'parish' && assignmentLocationType(p) === 'parish' ? (p.parish || '') : '';
   const [stats, revs, church, cityCount, rel, parishInfo, responses, parishEnt, verifFacts] = await Promise.all([
     statsFor([p.id]),
-    p.ratings_off?Promise.resolve([]):pool.query(`SELECT id, attendance_duration, body, created_at FROM reviews WHERE priest_id=$1 AND status='approved' AND body IS NOT NULL AND btrim(body)<>'' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows),
+    p.ratings_off?Promise.resolve([]):pool.query(`SELECT id, attendance_duration, body, pace, homily, likability, created_at FROM reviews WHERE priest_id=$1 AND status='approved' AND body IS NOT NULL AND btrim(body)<>'' ORDER BY created_at DESC LIMIT 50`, [p.id]).then((r) => r.rows.filter((x) => publicReviewBody(x))),
     // Church beauty is a separate average over the BUILDING only. It
     // never enters the priest's score, and it has its own review count.
     pool.query(`SELECT COUNT(*)::int AS n, AVG(church_beauty) AS avg FROM reviews WHERE priest_id=$1 AND status='approved' AND church_beauty IS NOT NULL`, [p.id]).then((r) => r.rows[0]),
@@ -5118,7 +5119,7 @@ app.get('/priest/:id', async (req, res) => {
   const reviewHtml = p.ratings_off ? '<p>This priest has asked not to be rated here.</p>' : revs.length ? revs.map((r) => {
     const d=new Date(r.created_at); const month=d.toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'America/New_York'});
     return `<article class="review"><p class="review-body">${esc(r.body)}</p><p class="small">${month}${r.attendance_duration?` &middot; ${esc(r.attendance_duration)}`:''}</p><p><a href="/report?review=${r.id}&priest=${p.id}">Report this review</a></p></article>`;
-  }).join('') : '<p>No written reviews yet.</p>';
+  }).join('') + `<p class="small">${POLICY_PROFILE}</p>` : `<p>No written comments are published yet.</p><p class="small">${POLICY_PROFILE}</p>`;
   const vis = scoreVisible(st,p); const avg = vis ? overallAvg(st) : null;
   // Small-sample framing (Dec 22, 2026): with two or fewer reviews the
   // count rides inside the score box itself, so the number never reads
@@ -5433,7 +5434,8 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   }
   let status = body.trim() ? 'pending' : (screen.outcome==='approve'?'approved':'pending');
   let abuseFlag = !!screen.abuseFlag;
-  let flagReason = body.trim() ? 'written_review_human_read' : (screen.outcome==='hold'?screen.reason:null);
+  const textPolicy = assessReviewText(body, { pace, homily, likability });
+  let flagReason = body.trim() ? 'written_review_human_read' + (textPolicy.stripText ? `+text_withheld:${textPolicy.reason}` : '') : (screen.outcome==='hold'?screen.reason:null);
   const dupScores=await pool.query(`SELECT 1 FROM reviews WHERE priest_id=$1 AND status<>'rejected' AND pace=$2 AND homily=$3 AND likability=$4 AND created_at>NOW()-INTERVAL '7 days' LIMIT 1`,[pid,pace,homily,likability]);
   if(dupScores.rows.length){status='pending';flagReason=(flagReason?flagReason+'+':'')+'duplicate_scores_7d';}
   const spike=await pool.query(`SELECT COUNT(*)::int AS n FROM reviews WHERE priest_id=$1 AND status IN ('pending','approved') AND created_at>NOW()-INTERVAL '24 hours'`,[pid]);
@@ -5611,7 +5613,7 @@ app.post('/add-priest', publicCsrf, publicFormGuard, submitLimiter, async (req, 
   res.send(page('Submitted', '<h1>Thank you</h1><p>This priest has been submitted and is held for moderation. It will not appear publicly until an owner approves it.</p>'));
 });
 
-app.get('/report', async (req,res)=>{const rid=numOrNull(req.query.review),pid=numOrNull(req.query.priest);if(!rid||!pid)return sendErrorPage(res,404,notFoundPage());const rv=(await pool.query(`SELECT * FROM reviews WHERE id=$1 AND priest_id=$2 AND status='approved' AND body IS NOT NULL AND btrim(body)<>''`,[rid,pid])).rows[0];if(!rv)return sendErrorPage(res,404,notFoundPage());res.send(page('Report a review',reportFormHtml({review_id:rid,priest_id:pid},[],rv),'',{canonical:'/report',noindex:true}));});
+app.get('/report', async (req,res)=>{const rid=numOrNull(req.query.review),pid=numOrNull(req.query.priest);if(!rid||!pid)return sendErrorPage(res,404,notFoundPage());const rv=(await pool.query(`SELECT * FROM reviews WHERE id=$1 AND priest_id=$2 AND status='approved' AND body IS NOT NULL AND btrim(body)<>''`,[rid,pid])).rows[0];if(!rv || !publicReviewBody(rv))return sendErrorPage(res,404,notFoundPage());res.send(page('Report a review',reportFormHtml({review_id:rid,priest_id:pid},[],rv),'',{canonical:'/report',noindex:true}));});
 const REPORT_REASONS = ['Contains a factual allegation', 'Abusive or harassing', 'Private information', 'Wrong priest or mistaken identity', 'Impersonation', 'Copyright', 'Immediate safety concern', 'Spam', 'Other'];
 app.post('/report', publicCsrf, publicFormGuard, submitLimiter, async (req, res) => { if(!['on','true','1','yes'].includes(String(req.body.agree||'').toLowerCase())) return res.status(400).send(page('Not submitted','<h1>Please agree to the Terms of Use and Content Policy.</h1>','',{noindex:true}));
   const fail = (errors) => res.status(400).send(page('Not submitted', reportFormHtml(req.body, errors), '', { canonical: '/report', noindex: true }));
@@ -7356,7 +7358,7 @@ app.get('/accessibility', (req, res) => res.send(infoPage('Accessibility', `
 app.get('/for-priests', (req, res) => res.send(page('For priests', `<div class="prose">
   <div class="section-head"><h1>For priests</h1>
   <p class="lede">Father, thank you for your ministry.</p></div>
-  <p>A rating here is one visitor&rsquo;s experience of one Mass and homily. It never measures your holiness, worth, or fitness for ministry. Scores appear only once three visitors have shared, every written review is read by a person before it is published, and every profile invites visitors to keep you in their prayers.</p>
+  <p>A rating here is one visitor&rsquo;s experience of one Mass and homily. It never measures your holiness, worth, or fitness for ministry. Scores appear only once three visitors have shared, every written review is read by a person before it is published, and every profile invites visitors to keep you in their prayers. ${POLICY_SHORT}</p>
   <h2>Find your profile</h2>
   <form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg><label class="sr-only" for="for-priests-q">Search for your profile</label><input id="for-priests-q" name="q" type="search" placeholder="Your name or parish" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>
   <div class="about-cards fp-cards">
@@ -7366,7 +7368,7 @@ app.get('/for-priests', (req, res) => res.send(page('For priests', `<div class="
   </div>
   <p>Use the reply, correction, or removal form on your profile, or email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a>. We acknowledge replies and removal requests within 2 business days and decide them within 10 days.</p>
   <p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p>
-  <p>Reviews are held or declined under the same rules whether they are favorable or critical. Mockery and unverified serious allegations do not belong here.</p>
+  <p>Stars are counted under the same rules whether they are favorable or critical. Written comments must also be specific and respectful: harsh, thin, retaliatory, or character-focused comments are withheld whole while the stars still count. Mockery and unverified serious allegations do not belong here.</p>
   </div>`, '', { canonical: '/for-priests', description: 'A note to priests listed on RateMyFather: what ratings do and do not mean, and how to reply, request a correction, or be removed, no reason needed.' })));
 app.get('/about', async (req, res) => {
   // The verification statistics are computed from the database at
@@ -7444,13 +7446,13 @@ app.get('/about', async (req, res) => {
       <article class="about-card"><h3>Homily</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>How it landed for that visitor.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.homily[1].label)}</span><span><b>5</b> ${esc(ANCHORS.homily[5].label)}</span></p></article>
       <article class="about-card"><h3>Warmth</h3><p class="about-stars" aria-hidden="true">&#9733;&#9733;&#9733;&#9733;&#9733;</p><p>An experience, never his holiness or worth.</p><p class="about-scale"><span><b>1</b> ${esc(ANCHORS.likability[1].label)}</span><span><b>5</b> ${esc(ANCHORS.likability[5].label)}</span></p></article>
     </div>
-    <p>1 to 5. A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating. The overall score is homily and warmth; pace is shown on its own. Written reviews show the comment, month, and time at the parish, with no individual score.</p>
+    <p>1 to 5. A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating. The overall score is homily and warmth; pace is shown on its own. Published written reviews show the comment, month, and time at the parish, with no individual score. ${POLICY_SHORT}</p>
   </section>
 
   <section class="about-section band" aria-labelledby="about-why">
     <h2 id="about-why">Why this exists</h2>
     <p>Built for the congregation, giving back to the community that raised its creator. No profits, no ads, no paid placement.</p>
-    <p>Made with respect for priests: a rating describes one visitor&rsquo;s experience of Mass, never a priest&rsquo;s holiness or worth. Every written review is read by a person before it is published, and the same rules apply whether a review is favorable or critical. Mockery, private details, and unverified serious allegations do not belong here; serious concerns belong with the diocese or the authorities, not a review form (<a href="/moderation">how to report</a>). Every profile invites prayer for that priest.</p>
+    <p>Made with respect for priests: a rating describes one visitor&rsquo;s experience of Mass, never a priest&rsquo;s holiness or worth. Every written review is read by a person before it is published. Stars count under the same rules whether favorable or critical; written comments must be specific and respectful, and harsh, thin, retaliatory, or character-focused comments are withheld whole without changing the stars. Mockery, private details, and unverified serious allegations do not belong here; serious concerns belong with the diocese or the authorities, not a review form (<a href="/moderation">how to report</a>). Every profile invites prayer for that priest.</p>
   </section>
 
   <section class="tip-strip" aria-label="Support the site">
@@ -7497,7 +7499,7 @@ app.get('/terms', (req, res) => res.send(infoPage('Terms of Use', `<h2>Purpose a
   <h2>Our own words and calculations</h2>
   <p>Directory facts, labels, rankings, and averages are prepared by RateMyFather from the sources and reviews described on this site. They can be wrong or out of date, especially where assignments change. Use the correction form and we will re-check against an official source. Averages and rankings are arithmetic summaries of the reviews shown, with counts, not findings of fact about a priest.</p><p>A priest&rsquo;s scores are published once three approved reviews from three different sources are on file. Until then his profile shows how many visitors have shared an experience and any approved written comments, with no score. Star-only reviews count toward scores and are not shown one by one. These rules apply to every review in the same way, whatever its rating.</p>
   <h2>Fair review practices</h2>
-  <p>RateMyFather does not create, buy, sell, or incentivize reviews, does not ask for a particular rating or sentiment, and does not suppress a review merely because it is negative. Reviews may be held or removed under the neutral rules in the Content and Moderation Policy. Anyone connected with operating the site who submits a review must disclose that connection in the review text.</p>
+  <p>RateMyFather does not create, buy, sell, or incentivize reviews, does not ask for a particular rating or sentiment, and does not change a visitor&rsquo;s stars because a comment is critical. A written comment may be withheld whole, with the stars still counted, when it is mainly a harsh or thin negative label, a character attack, or retaliation; specific and respectful criticism can publish. Comments are never rewritten into different words. Reviews may also be held or removed under the Content and Moderation Policy. Anyone connected with operating the site who submits a review must disclose that connection in the review text.</p>
   <h2>Anonymous display</h2>
   <p>Reviews are displayed without a reviewer name or email. That is not a promise of absolute anonymity. Limited technical and moderation information is kept to operate the site, prevent abuse, and comply with law, as described in the Privacy Policy.</p>
   <h2>Records and legal process</h2>
@@ -7591,7 +7593,7 @@ app.get('/moderation', async (req, res) => {
   } catch (e) { console.error('moderation counts failed', e.message); }
   res.send(infoPage('Content & Moderation Policy', `<p><strong>Respect first.</strong> Priests have given their lives to ministry. Reviews here describe a visitor's experience of Mass and a homily. They are not judgments of holiness, vocation, character, or worth, and content that mocks, harasses, or demeans a priest is not welcome. This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p>
   <p>All moderation is owner-only and enforced on the server. Public buttons (report, correction, legal notice) only flag the queue; they never approve, reject, or delete anything.</p>
-  <p>Every written review is read by a person before it is published. Reviews are held or declined under the same rules whether they are favorable or critical. Star-only reviews may auto-approve because they publish nothing on their own. Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Reviews with private contact details, links, or advertising are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. Reviews matching another review on all three scores within 7 days, and every review after the second for a priest in 24 hours, are held.</p>
+  <p>Every written review is read by a person before it is published. The stars and the words are decided separately: stars count under the same rules whether favorable or critical, while a written comment publishes only when it is specific and respectful. Overly negative, thin, retaliatory, or character-focused comments are withheld whole and never rewritten; approving such a review keeps its stars and withholds its text. Specific criticism of Mass, the homily, pace, or welcome can publish. Star-only reviews may auto-approve because they publish nothing on their own. Possible unverified factual allegations, severe attacks, and threats are force-held and never auto-approved. Reviews with private contact details, links, or advertising are refused. Reviews with bad language are refused. Repeat reviews of the same priest from the same source are refused. Hourly bursts (over 5 per source) are refused. Reviews matching another review on all three scores within 7 days, and every review after the second for a priest in 24 hours, are held.</p>
   <p>The owner can approve or reject pending reviews and user-added profiles, delete reviews and user-added profiles, and resolve reports, corrections, and legal notices. Directory profiles are never deleted through moderation.</p>
   <p>Review of reviews and deletion are owner-only functions, enforced server side, not merely hidden in the interface.</p>
   <h2>Prohibited content</h2>
@@ -7605,6 +7607,7 @@ app.get('/moderation', async (req, res) => {
     <li>A review by the priest himself, or by someone who has not attended a Mass he celebrated.</li>
     <li>Advertising, links or copied text.</li>
     <li>A second review of the same priest by the same person.</li>
+    <li>A comment that is mainly a harsh label, a thin negative verdict, a character attack, or retaliation. The stars may still count; the words are withheld.</li>
   </ul>
   <h2>How requests are handled</h2>
   <p>Reports, corrections, replies, removal requests and legal notices go to one moderation queue, and a person reads each one. Public buttons only flag an item. They never approve, reject or delete anything. If you give a contact address, you get an answer by email.</p>
@@ -8569,6 +8572,7 @@ app.get('/owner', requireOwner, async (req, res) => {
     const screen = screenReview(r.body || '', r.mass_context || '');
     const isAllegation = !!r.abuse_flag || screen.abuseFlag;
     const isBlocked = !!r.abuse_flag || screen.blocked;
+    const textPolicy = assessReviewText(r.body || '', r);
     const bodyText = r.body ? esc(r.body) : 'Star-only review (no written text).';
     const meta = `${r.mass_context ? `Mass context: ${esc(r.mass_context)} &middot; ` : ''}${r.attendance_duration ? `Attendance: ${esc(r.attendance_duration)} &middot; ` : ''}${submittedLine(r)}`;
     // Every current signal, plus the stored spike if there was one.
@@ -8620,8 +8624,8 @@ app.get('/owner', requireOwner, async (req, res) => {
     <p class="owner-stars">${starsLine(r)}</p>
     <blockquote class="owner-quote">${bodyText}</blockquote>
     <p class="owner-meta small">${meta}</p>
-    ${approveOk ? '' : `<p class="owner-why">${why}</p>`}
-    <div class="owner-actions owner-review-actions">${approveOk ? dec('approve', 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')}</div>
+    ${approveOk && textPolicy.stripText ? `<p class="owner-why">Approve keeps the stars and withholds this ${esc(textPolicy.label)}.</p>` : approveOk ? '' : `<p class="owner-why">${why}</p>`}
+    <div class="owner-actions owner-review-actions">${approveOk ? dec('approve', textPolicy.stripText ? 'Approve stars' : 'Approve', 'owner-apply-btn') : ''} ${dec('reject', 'Reject', approveOk ? null : 'owner-apply-btn')}</div>
     </article>`;
   };
   const abuseRows = abuseFlagged.map(reviewCard).join('');
