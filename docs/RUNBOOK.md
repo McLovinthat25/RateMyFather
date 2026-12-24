@@ -126,14 +126,16 @@ Owner steps to close O-3:
 
 ## O-4 monitoring and health
 
-- `GET /healthz` (Batch 5): returns `{"status":"ok"}` with a cached
-  (30s) database ping, `{"status":"degraded"}` with 503 if the ping
-  fails, `Cache-Control: no-store`, exempt from the global rate
-  limiter so a monitor is not throttled. It exposes no version,
-  counts, or configuration. Note boot binds the port before
-  migrations, so healthz can truthfully report degraded while the
-  database wakes; Render's own deploy health check path is
-  unchanged (render.yaml untouched).
+- `GET /healthz` (Batch 5; changed Dec 24, 2026): returns
+  `{"status":"ok","commit":"<12-char deploy sha>"}` for process
+  health only. It deliberately never queries the database: the
+  old 30s-cached ping meant any monitor polling every 30s kept
+  Neon compute from scaling to zero and burned the monthly
+  compute cap (98% of 250 CU-hours by Dec 24). A dead database
+  therefore no longer flips healthz to 503; check a real page
+  and Neon status for database health. `Cache-Control: no-store`,
+  exempt from the global rate limiter so a monitor is not
+  throttled. It exposes no counts or configuration.
 - Uptime checking is staged, owner/account: Cloudflare Health
   Checks if the plan allows, or a GitHub Actions cron curl (best
   effort, delayed; document that limit). Alert to the site mailbox
@@ -248,7 +250,8 @@ human tasks, staged; contrast checking is already automated
 
 - Site down: check `/healthz`, Render service status and recent
   deploys, Neon status. Roll back code first if a deploy correlates.
-- Database down/degraded: healthz 503 is truthful; do not point
+- Database down/degraded: healthz stays 200 (process-only since
+  Dec 24, 2026), so check a real page and Neon status; do not point
   production at a branch or dump without the O-3 restore procedure.
 - Suspected compromise: rotate OWNER_SECRET and SESSION_SECRET
   (signs out all sessions), rotate DATABASE_URL in Neon, review

@@ -67,7 +67,11 @@ const OWNER_SECRET = process.env.OWNER_SECRET || '';
 // touching the login secret; rotating OWNER_SECRET no longer
 // invalidates sessions by itself.
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
-const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, keepAlive: true, statement_timeout: 15000, query_timeout: 20000 });
+// idleTimeoutMillis is explicit and short (Dec 24, 2026): an open
+// idle connection keeps Neon compute from scaling to zero, so
+// clients are released 5s after their last query and the suspend
+// timer can start during quiet periods.
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 5000, idleTimeoutMillis: 5000, keepAlive: true, statement_timeout: 15000, query_timeout: 20000 });
 // Crash hardening (Dec 18, 2026): Render reported the service
 // "Exited with status 1" on Nov 30, Dec 12, Dec 16, Dec 17 and
 // twice on Dec 18, always between deploys with the site healthy
@@ -205,9 +209,9 @@ function makeRateLimiter({ windowMs, max, message }) {
 // Global ceiling (Round 3 A1): 120 HTML/API requests / min / IP.
 // Tight per-endpoint limits below cover the public write endpoints.
 // /healthz is exempt (Batch 5, O-4) so an uptime monitor polling
-// frequently is never throttled; the handler itself is cheap and
-// its database ping is cached, so the exemption cannot be used to
-// amplify database load.
+// frequently is never throttled; since Dec 24, 2026 the handler
+// reports process health only and never queries the database,
+// so the exemption cannot be used to keep Neon awake.
 const globalLimiter = makeRateLimiter({ windowMs: 60 * 1000, max: 120 });
 // Round 3 A1: static assets, robots.txt, favicon and every sitemap are
 // exempt; only HTML/API routes are limited (120/min/IP, <=60s penalty).
@@ -7249,33 +7253,27 @@ app.get('/sitemap-:part.xml', async (req, res) => {
   } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
 });
 // O-4 health endpoint (Batch 5, Dec 8, 2026): bare status only,
-// no version/counts/configuration. The database ping result is
-// cached for 30s so frequent monitoring cannot amplify Neon
-// wakeups; a failed ping reports degraded with 503 rather than
-// claiming health. Exempt from the global rate limiter (above).
-// Render's deploy health check is unchanged; uptime alerting on
-// this endpoint is an owner/account step (docs/RUNBOOK.md).
-let healthCache = { at: 0, ok: false };
-// Deploy marker only: Render's commit SHA, hex-validated and cut to
-// 12 chars. No branch, repo, counts, configuration, or environment.
+// no version/counts/configuration. Exempt from the global rate
+// limiter (above).
+//
+// Dec 24, 2026 (Neon compute emergency, auto-fix): this handler
+// used to ping the database with only a 30s cache. Any monitor
+// polling at least every 30s therefore queried Neon at least
+// every 30s, the compute never reached its 5-minute idle
+// scale-to-zero, and the project burned ~15.6 CU-hours/day to
+// 98% of the 250 CU-hour monthly cap. The endpoint now reports
+// process health only and never touches the database, so
+// polling it cannot keep Neon awake. Trade-off, accepted for
+// compute survival: a dead database no longer flips this to
+// 503; real pages still fail loudly and the owner queue and
+// review flow are unchanged.
 function deployCommit() {
   const v = String(process.env.RENDER_GIT_COMMIT || '').trim().toLowerCase();
   return /^[0-9a-f]{12,64}$/.test(v) ? v.slice(0, 12) : 'unknown';
 }
-app.get('/healthz', async (req, res) => {
+app.get('/healthz', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  if (Date.now() - healthCache.at > 30000) {
-    let ok = false;
-    try {
-      await Promise.race([
-        pool.query('SELECT 1'),
-        new Promise((_, reject) => setTimeout(() => reject(new Error('health ping timeout')), 2000)),
-      ]);
-      ok = true;
-    } catch (e) { ok = false; }
-    healthCache = { at: Date.now(), ok };
-  }
-  res.status(healthCache.ok ? 200 : 503).json({ status: healthCache.ok ? 'ok' : 'degraded', commit: deployCommit() });
+  res.status(200).json({ status: 'ok', commit: deployCommit() });
 });
 // R2-9 (Batch 1, Dec 8, 2026): RFC 9116 security contact. The
 // contact is the existing site mailbox (already sent as the
@@ -9962,8 +9960,15 @@ async function boot() {
   // (app_settings auto_verify_mode) wins; until he sets it, the
   // AUTO_VERIFY env flag decides and absent means off, as before.
   await refreshSiteChoices();
-  // Hourly, not 60s (Dec 21, 2026, owner approved): the 60s query kept Neon awake 24/7 and burned compute toward the monthly cap. Owner route and boot still refresh immediately.
-  setInterval(() => refreshSiteChoices(), 60 * 60 * 1000);
+  // Every 6 hours (Dec 24, 2026 Neon compute emergency; was 60s
+  // until Dec 21, then hourly): even an hourly query wakes Neon
+  // 24 times a day and each wake bills at least the 5-minute
+  // idle window before scale-to-zero, roughly 0.5 CU-hours/day
+  // on its own. Six hours aligns with the auto-verify, reverify
+  // and source-freshness ticks so they share one wake window.
+  // Owner route and boot still refresh immediately, so a setting
+  // the owner changes on site takes effect at once.
+  setInterval(() => refreshSiteChoices(), 6 * 60 * 60 * 1000);
   const runAv = async () => {
     await refreshSiteChoices();
     const mode = effectiveAutoVerifyMode();

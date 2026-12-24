@@ -168,7 +168,13 @@ check('server healthz is bare-status and auth/moderation markers intact', () => 
   const s = read('server.js');
   assert.ok(s.includes("app.get('/healthz'"));
   assert.ok(s.includes("req.path === '/healthz'"));
-  assert.ok(s.includes("status: healthCache.ok ? 'ok' : 'degraded'"));
+  // Dec 24, 2026 Neon compute emergency: healthz is process-only
+  // and must never query the database, or monitor polling keeps
+  // Neon from scaling to zero and burns the monthly cap.
+  assert.ok(s.includes("res.status(200).json({ status: 'ok', commit: deployCommit() })"));
+  const healthzBody = s.slice(s.indexOf("app.get('/healthz'"), s.indexOf("app.get('/.well-known/security.txt'"));
+  assert.ok(!healthzBody.includes('pool.query'), 'healthz must not query the database');
+  assert.ok(s.includes('setInterval(() => refreshSiteChoices(), 6 * 60 * 60 * 1000)'), 'site-choices refresh is 6-hourly, not hourly');
   assert.ok(s.includes('RENDER_GIT_COMMIT') && s.includes('commit: deployCommit()'), 'healthz carries only the validated short deploy commit');
   assert.ok(s.includes('requireOwner'), 'owner auth still present');
 });
@@ -187,16 +193,16 @@ async function httpChecks() {
       try { const r = await fetch(`http://127.0.0.1:${PORT}/how`); up = r.status === 200; } catch { await sleep(200); }
     }
     assert.ok(up, 'local server came up');
-    await checkAsync('O-4 healthz with dead DB is 503 degraded, bare body, no-store', async () => {
+    await checkAsync('O-4 healthz is process-only: 200 ok even with dead DB, bare body, no-store', async () => {
       const r = await fetch(`http://127.0.0.1:${PORT}/healthz`);
-      assert.strictEqual(r.status, 503);
+      assert.strictEqual(r.status, 200);
       assert.strictEqual(r.headers.get('cache-control'), 'no-store');
-      assert.deepStrictEqual(await r.json(), { status: 'degraded', commit: 'unknown' });
+      assert.deepStrictEqual(await r.json(), { status: 'ok', commit: 'unknown' });
     });
     await checkAsync('O-4 healthz is not rate-limited like normal routes', async () => {
       let last = 0;
       for (let i = 0; i < 20; i++) last = (await fetch(`http://127.0.0.1:${PORT}/healthz`)).status;
-      assert.strictEqual(last, 503); // degraded, never 429
+      assert.strictEqual(last, 200); // ok, never 429
     });
     await checkAsync('anonymous /owner still refused after healthz change', async () => {
       const r = await fetch(`http://127.0.0.1:${PORT}/owner`);
