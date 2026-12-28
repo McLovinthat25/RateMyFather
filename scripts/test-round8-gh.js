@@ -33,7 +33,7 @@ ok(nav.indexOf('>Search<') < nav.indexOf('>About<') &&
 // G-1/G-2: hero photo restored, gold second line, rounded search.
 has(css, 'background:#1d1712 url("/mural.jpg")', 'G-1 stained glass photo');
 has(css, '.hero-photo .hero-copy h1 .accent{color:var(--gold-soft)}', 'G-2 gold headline line');
-has(css, 'backdrop-filter:blur(14px) saturate(1.35)', 'G-2 blended glass search capsule (Dec 28 second correction)');
+has(css, 'backdrop-filter:blur(18px) saturate(1.45)', 'G-2 blended glass search capsule (Dec 28 second correction)');
 lacks(css, '.hero-search .search-field{width:100%;background:#fffdf7', 'G-2 white pill slab rejected and removed');
 has(css, '.hero-search .search button{transition:.15s ease;flex:none;height:52px', 'G-2 integrated gold glass search button');
 has(css, '.suggest-glass{', 'G-2 glass suggestion dropdown');

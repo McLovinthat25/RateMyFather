@@ -2742,19 +2742,22 @@ async function recentWrittenReviews() {
   } catch (e) { console.error('recent reviews failed', e.message); }
   return recentReviewsCache.rows;
 }
-// Highest rated (restored Dec 28, 2026 at Mikey's request): ranked
-// list rules still bind. Scores show only for priests with at least
-// 3 approved reviews from 3 distinct sources, and the section itself
-// appears only once at least 10 priests qualify, same gate as browse
-// "Highest rated". Order is the shared Bayesian-shrunk average; the
-// number shown is the raw homily+warmth average with its count.
-// Cached five minutes; a database failure (Neon cap) omits the
-// section rather than failing or faking the homepage.
+// Highest rated (restored Dec 28, 2026 at Mikey's request; same day
+// he replaced the 10-priest gate: "dont have to do 10, maybe 3 at a
+// time, and switche them up every once in a while"). Scores show
+// only for priests with at least 3 approved reviews from 3 distinct
+// sources, current US parish, ratings-off excluded. The pool is the
+// top 12 by the shared Bayesian-shrunk average; three show at a
+// time, rotating daily (deterministic by Eastern date, stable on
+// reload). Fewer than three qualifying shows however many there
+// are; zero hides the section. The number shown is the raw
+// homily+warmth average with its count. Cached five minutes; a
+// database failure (Neon cap) omits the section rather than
+// failing or faking the homepage.
 let highestRatedCache = { at: 0, rows: [] };
 async function highestRatedPriests() {
   if (highestRatedCache.at && Date.now() - highestRatedCache.at < 5 * 60 * 1000) return highestRatedCache.rows;
   try {
-    if (await qualifiedPriestCount() < 10) { highestRatedCache = { at: Date.now(), rows: [] }; return []; }
     const means = await globalMeans();
     const C = meansOverallC(means);
     const { rows } = await pool.query(
@@ -2769,8 +2772,11 @@ async function highestRatedPriests() {
        HAVING COUNT(r.id) >= 3 AND COUNT(DISTINCT r.source_token_hash) >= 3
         ORDER BY (COUNT(r.id) * AVG((r.homily + r.likability) / 2.0) + ${RANK_PRIOR_WEIGHT} * ${C}) / (COUNT(r.id) + ${RANK_PRIOR_WEIGHT}) DESC,
                  COUNT(r.id) DESC, p.name ASC
-        LIMIT 6`);
-    highestRatedCache = { at: Date.now(), rows };
+        LIMIT 12`);
+    const day = Math.floor(Date.parse(new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })) / 86400000);
+    const start = rows.length > 3 ? (day * 3) % rows.length : 0;
+    const trio = Array.from({ length: Math.min(3, rows.length) }, (_, i) => rows[(start + i) % rows.length]);
+    highestRatedCache = { at: Date.now(), rows: trio };
   } catch (e) { console.error('highest rated failed', e.message); }
   return highestRatedCache.rows;
 }
@@ -2778,9 +2784,9 @@ function highestRatedHtml(rows) {
   if (!rows.length) return '';
   const cards = rows.map((r, i) => {
     const place = [r.parish ? cleanLocationName(r.parish) : '', [r.city, r.state].filter(Boolean).join(', ')].filter(Boolean).join(' &middot; ');
-    return `<a class="top-card" href="/priest/${r.priest_id}"><span class="top-rank" aria-hidden="true">${i + 1}</span><span class="top-main"><span class="top-name">${esc(displayName(r))}</span>${place ? `<span class="top-place">${place}</span>` : ''}</span><span class="top-score"><span class="top-star" aria-hidden="true">&#9733;</span> ${fmtAvg(r.avg)}<span class="top-count">${r.n} review${r.n === 1 ? '' : 's'}</span></span></a>`;
+    return `<a class="top-card" href="/priest/${r.priest_id}"><span class="top-rank" aria-hidden="true">&#9733;</span><span class="top-main"><span class="top-name">${esc(displayName(r))}</span>${place ? `<span class="top-place">${place}</span>` : ''}</span><span class="top-score"><span class="top-star" aria-hidden="true">&#9733;</span> ${fmtAvg(r.avg)}<span class="top-count">${r.n} review${r.n === 1 ? '' : 's'}</span></span></a>`;
   }).join('');
-  return `<section class="home-section highest-rated"><h2>Highest rated priests</h2><p class="section-lede">Homily and warmth, from parishioners who were there. Scores appear once a priest has at least three reviews.</p><div class="top-grid">${cards}</div></section>`;
+  return `<section class="home-section highest-rated"><h2>Highest rated priests</h2><p class="section-lede">Homily and warmth, from parishioners who were there. Three at a time, switched up daily. Scores appear once a priest has at least three reviews.</p><div class="top-grid">${cards}</div></section>`;
 }
 function fromThePewsHtml(rows) {
   if (!rows.length) return '';
