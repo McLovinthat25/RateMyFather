@@ -27,6 +27,9 @@
       box.style.top = (fr.bottom + 8) + 'px';
       box.style.width = Math.min(fr.width, window.innerWidth - 16) + 'px';
       box.style.maxHeight = Math.max(160, Math.min(430, window.innerHeight - fr.bottom - 24)) + 'px';
+      // Origin-aware: the menu grows out of the field being typed in.
+      var originX = Math.min(92, Math.max(8, ((r.left + r.width / 2 - fr.left) / fr.width) * 100));
+      box.style.setProperty('--suggest-origin', originX + '% 0');
     }
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place, true);
@@ -51,7 +54,7 @@
       var otherPriests = data.otherPriests || [];
       var places = data.places || [];
       box = document.createElement('div');
-      box.className = 'suggest-box';
+      box.className = 'suggest-box' + (skeletonShown ? ' suggest-handoff' : '');
       box.setAttribute('role', 'listbox');
       var uid = 'sg-' + Math.random().toString(36).slice(2, 8);
       box.id = uid;
@@ -108,13 +111,38 @@
       input.setAttribute('aria-expanded', 'true');
     }
 
+    var skeletonShown = false;
+    function showSkeleton() {
+      // Skeleton handoff: shimmer rows hold the menu's shape while the
+      // fetch is in flight, then the real results reveal in their place.
+      close();
+      box = document.createElement('div');
+      box.className = 'suggest-box suggest-skeleton';
+      box.setAttribute('aria-hidden', 'true');
+      ['short', '', '', ''].forEach(function (kind) {
+        var row = document.createElement('div');
+        row.className = 'suggest-skel-row' + (kind ? ' ' + kind : '');
+        box.appendChild(row);
+      });
+      document.body.appendChild(box);
+      place();
+      skeletonShown = true;
+    }
+
     function query(term) {
       if (controller) controller.abort();
       controller = ('AbortController' in window) ? new AbortController() : null;
       var opts = controller ? { signal: controller.signal } : {};
+      skeletonShown = false;
+      // Only shimmer if the answer is slow enough to notice; fast
+      // answers swap straight in with no skeleton flash.
+      var skelTimer = setTimeout(function () {
+        if (input.value.trim() === term) showSkeleton();
+      }, 160);
       fetch('/api/search/suggest?q=' + encodeURIComponent(term), opts)
         .then(function (r) { return r.json(); })
         .then(function (data) {
+          clearTimeout(skelTimer);
           if (input.value.trim() !== term) return; // a newer keystroke owns the box now
           if (!data || (!data.owner && (!data.priests || !data.priests.length) && (!data.otherPriests || !data.otherPriests.length) && (!data.places || !data.places.length))) {
             // Demo port: no-match says so, offers Add this priest.
@@ -144,7 +172,7 @@
           }
           render(data, term);
         })
-        .catch(function () { /* aborted or offline: leave the box as it is */ });
+        .catch(function () { clearTimeout(skelTimer); /* aborted or offline: leave the box as it is */ });
     }
 
     input.addEventListener('input', function () {

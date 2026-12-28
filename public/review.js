@@ -57,7 +57,17 @@ function initReviewStars() {
       }
     }
     inputs.forEach(function (input, idx) {
-      input.addEventListener('change', refresh);
+      input.addEventListener('change', function () {
+        refresh();
+        // Squash: the chosen star stretches, then lands round.
+        var label = labels[idx];
+        if (label) {
+          label.classList.remove('pop');
+          void label.offsetWidth; // restart the animation
+          label.classList.add('pop');
+          setTimeout(function () { label.classList.remove('pop'); }, 420);
+        }
+      });
       if (labels[idx]) {
         labels[idx].addEventListener('mouseenter', function () { paint(inputs[idx].value); });
         labels[idx].addEventListener('mouseleave', function () { paint(value()); });
@@ -91,6 +101,16 @@ function initReviewProgress() {
     }
   }
   form.addEventListener('change', refresh);
+  // Button to progress: on submit the button becomes its own progress
+  // bar (gold sweep) while the review posts, then the thank-you page
+  // replaces it. Not disabled synchronously, so submission never cancels.
+  form.addEventListener('submit', function () {
+    var submit = form.querySelector('[data-submit-review]');
+    if (!submit || submit.classList.contains('is-sending')) return;
+    submit.classList.add('is-sending');
+    submit.setAttribute('aria-disabled', 'true');
+    submit.textContent = 'Sending your review…';
+  });
   refresh();
 }
 function initReview() {

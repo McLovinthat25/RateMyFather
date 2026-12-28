@@ -475,6 +475,9 @@ app.get('/style.css', (req, res) => {
       for (const name of ['mural.avif', 'mural.webp', 'mural.jpg']) {
         css = css.split(`/${name}`).join(assetUrl(name));
       }
+      // Serve minified (Dec 28): comments/whitespace only, no rule changes.
+      css = css.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
+        .replace(/\s*([{}:;,>])\s*/g, '$1').replace(/;}/g, '}').trim();
       styleCssCache = css;
     }
     const css = styleCssCache;
@@ -1886,7 +1889,7 @@ function layout(title, body, extraHead = '', opts = {}) {
   <p><strong id="consent-title">Your privacy choice.</strong> This site counts visits with Google Analytics in cookieless mode, and analytics cookies stay off unless you allow them. Essential function never depends on analytics. See the <a href="/privacy">Privacy Policy</a>.</p>
   <p class="consent-actions"><button type="button" id="consent-essential" class="btn btn--ghost btn--sm">Essential only</button> <button type="button" id="consent-allow" class="btn btn--gold btn--sm">Allow analytics</button></p>
   </div>
-  <script src="${assetUrl('places.js')}"></script><script src="${assetUrl('consent.js')}"></script><script src="${assetUrl('suggest.js')}"></script>
+  ${body.includes('place-filters') ? `<script src="${assetUrl('places.js')}"></script>` : ''}<script src="${assetUrl('consent.js')}"></script><script src="${assetUrl('suggest.js')}"></script><script src="${assetUrl('transitions.js')}"></script>
   <script${nonceAttr}>(function(){var h=document.querySelector('.topnav');if(!h)return;h.querySelectorAll('nav a').forEach(function(a){if(a.pathname===location.pathname)a.setAttribute('aria-current','page');});var btn=h.querySelector('.nav-menu-btn');var nav=document.getElementById('site-nav');if(!btn||!nav)return;var mq=window.matchMedia('(max-width:639px)');function close(){nav.hidden=true;btn.setAttribute('aria-expanded','false');}function sync(){if(mq.matches){close();}else{nav.hidden=false;btn.setAttribute('aria-expanded','false');}}sync();if(mq.addEventListener)mq.addEventListener('change',sync);btn.addEventListener('click',function(){var open=nav.hidden;nav.hidden=!open;btn.setAttribute('aria-expanded',open?'true':'false');});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!nav.hidden&&mq.matches){close();btn.focus();}});document.addEventListener('click',function(e){if(mq.matches&&!nav.hidden&&!h.contains(e.target))close();});})();</script>
   <script${nonceAttr}>(function(){document.addEventListener('click',function(e){var t=e.target;var b=t&&t.closest?t.closest('[data-share]'):null;if(!b)return;var url=b.getAttribute('data-share-url')||location.href;var text=b.getAttribute('data-share-text')||'';var title=b.getAttribute('data-share-title')||document.title;var surface=b.getAttribute('data-share-surface')||'';if(typeof gtag==='function')gtag('event','share_click',{event_category:'engagement',event_label:surface});var note=b.parentNode?b.parentNode.querySelector('.share-note'):null;if(navigator.share){navigator.share({title:title,text:text||undefined,url:url}).catch(function(){});}else if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text?text+' '+url:url).then(function(){if(note)note.textContent='Link copied.';},function(){if(note)note.textContent=url;});}else if(note){note.textContent=url;}});})();</script>
   <script${nonceAttr}>(function(){document.addEventListener('submit',function(e){var f=e.target;var m=f&&f.getAttribute?f.getAttribute('data-confirm'):null;if(m&&!window.confirm(m))e.preventDefault();});})();</script></body></html>`;

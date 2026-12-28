@@ -17,17 +17,23 @@ const { evaluatePerfBudgets } = require('../lib/trust-operations');
 const PUB = path.join(__dirname, '..', 'public');
 const raw = (name) => fs.statSync(path.join(PUB, name)).size;
 const gz = (name) => zlib.gzipSync(fs.readFileSync(path.join(PUB, name))).length;
-const LAYOUT_JS = ['places.js', 'consent.js', 'suggest.js']; // what layout() actually loads (Dec 23, 2026)
+// style.css is served minified by the /style.css route (Dec 28, 2026);
+// measure the served bytes with the same transform.
+const gzServedCss = () => zlib.gzipSync(Buffer.from(
+  fs.readFileSync(path.join(PUB, 'style.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ')
+    .replace(/\s*([{}:;,>])\s*/g, '$1').replace(/;}/g, '}').trim())).length;
+const LAYOUT_JS = ['consent.js', 'suggest.js', 'transitions.js']; // layout() loads these on every page; places.js only when place-filters markup is present (Dec 28, 2026)
 const HTML_ALLOWANCE_GZIP = 12 * 1024;
 
 const measurements = {
   muralAvifBytes: raw('mural.avif'),
   muralWebpBytes: raw('mural.webp'),
-  styleCssGzip: gz('style.css'),
+  styleCssGzip: gzServedCss(),
   layoutJsGzip: LAYOUT_JS.reduce((n, f) => n + gz(f), 0),
   arcadeJsGzip: gz('arcade.js'),
   homepageTransferEstimate:
-    gz('style.css') + LAYOUT_JS.reduce((n, f) => n + gz(f), 0)
+    gzServedCss() + LAYOUT_JS.reduce((n, f) => n + gz(f), 0)
     + raw('mural.avif') + HTML_ALLOWANCE_GZIP,
 };
 const budgets = {
