@@ -41,6 +41,8 @@ const totpLib = require('./lib/totp');
 const { qrSvg } = require('./lib/qr');
 const { selectCountedIds } = require('./lib/duplicate-counting');
 const { POLICY_SHORT, POLICY_PROFILE, assessReviewText, publicReviewBody } = require('./lib/review-text-policy');
+const { NearestCache, nearestWithCache } = require('./lib/nearest-priests');
+const nearestCache = new NearestCache();
 // (The arcade's old practice-trivia game was removed in the Dec 6, 2026
 // arcade overhaul: it had no shelf entry and could never be opened, yet
 // its question payload shipped on every /games load. The scored daily
@@ -747,6 +749,7 @@ function invalidatePublicCaches() {
   chatCityListCache = null; chatSurnameCache = null;
   recentReviewsCache = { at: 0, rows: [] }; highestRatedCache = { at: 0, rows: [] }; suggestCache.clear();
   contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
+  nearestCache.clear();
 }
 // One label set for repeated list concepts (P1-11, Batch 2): every
 // template and chatbot string uses these, so the same concept never
@@ -1639,6 +1642,58 @@ function priestCard(p, st) {
   const vis=scoreVisible(st,p); const avg=vis?overallAvg(st):null;
   const right=p.ratings_off?'<span class="card-score unrated">Ratings off</span>':avg==null?`<span class="card-score unrated">${st&&st.n?`${st.n} review${st.n===1?'':'s'}`:UNRATED_LABEL}</span>`:`<span class="card-score"><strong>${fmtAvg(avg)}</strong> from ${st.n} reviews</span>`;
   return `<div class="card priest-card"><a class="priest-link" href="/priest/${p.id}"><span class="priest-main"><span class="priest-name">${esc(displayName(p))}</span><span class="assign">${assignment(p)}</span></span>${right}</a></div>`;
+}
+// Nearest priests after a review (Mikey, Dec 28 2026): closest 2-3,
+// ordered by proximity, never padded. One bounded candidate query,
+// ranked in lib/nearest-priests.js, cached 24h (stale-on-error) so it
+// adds no meaningful Neon compute. Any DB failure yields no block;
+// the thank-you page never errors for this. Scores print only through
+// scoreVisible (3 approved reviews from 3 distinct sources).
+async function nearestPriestsFor(origin) {
+  return nearestWithCache(nearestCache, origin, async () => (await pool.query(
+    `SELECT p2.id, p2.name, p2.parish, p2.city, p2.state, p2.diocese_code, p2.life_status, p2.status, p2.ratings_off,
+            COALESCE(p2.zip, par.zip) AS zip, ws.latitude, ws.longitude,
+            COUNT(r.id)::int AS n, COUNT(DISTINCT r.source_token_hash)::int AS sources,
+            AVG(r.homily) AS homily, AVG(r.likability) AS likability
+       FROM priests p2
+       LEFT JOIN parishes par ON par.id = p2.parish_id AND par.status = 'active'
+       LEFT JOIN worship_sites ws ON ws.parish_id = par.id AND ws.is_primary
+       LEFT JOIN reviews r ON r.priest_id = p2.id AND r.status = 'approved' AND COALESCE(r.counts_toward_score, TRUE)
+      WHERE p2.status = 'approved' AND p2.id <> $1
+        AND COALESCE(p2.ratings_off, false) = false
+        AND COALESCE(p2.life_status, '') NOT IN ('deceased','retired','laicized','removed','opted_out','suspended','on_leave','bishop')
+        AND ${verifiedCurrentSqlFor('p2')}
+        AND p2.state = $2
+        AND (p2.city = $3 OR ($4 <> '' AND p2.diocese_code = $4)
+             OR (COALESCE(p2.zip, par.zip) IS NOT NULL AND $5 <> '' AND LEFT(COALESCE(p2.zip, par.zip), 3) = LEFT($5, 3))
+             OR (ws.latitude IS NOT NULL AND $6::double precision IS NOT NULL))
+      GROUP BY p2.id, par.zip, ws.latitude, ws.longitude
+      ORDER BY (p2.parish = $7 AND p2.city = $3) DESC, (p2.city = $3) DESC, p2.name
+      LIMIT 80`,
+    [origin.id, origin.state || '', origin.city || '', origin.diocese_code || '',
+     origin.zip || origin.parish_zip || '', origin.latitude != null ? origin.latitude : null,
+     origin.parish || ''])).rows);
+}
+function nearestPriestsHtml(rows, fatherName) {
+  if (!rows || !rows.length) return '';
+  const cards = rows.map((q) => {
+    const vis = scoreVisible(q, q);
+    const score = vis ? `<span ><strong>${fmtAvg(overallAvg(q))}</strong> from ${q.n} reviews</span>`
+      : `<span class="unrated">${q.n ? `${q.n} review${q.n === 1 ? '' : 's'} shared` : UNRATED_LABEL}</span>`;
+    const where = [q.parish ? cleanLocationName(q.parish) : '', [q.city, q.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+    return `<article class="card near-card">
+      <p><span class="badge">${esc(q.proximity_label)}</span></p>
+      <h3><a href="/priest/${q.id}">${esc(displayName(q))}</a></h3>
+      ${where ? `<p class="small">${esc(where)}</p>` : ''}
+      <p class="small">${score}</p>
+      <p class="thank-actions"><a class="btn btn--sm" href="/priest/${q.id}">View profile</a> <a class="btn btn--review btn--sm" href="/priest/${q.id}/review">${REVIEW_CTA_LABEL}</a></p>
+    </article>`;
+  }).join('');
+  return `<section class="nearest-priests pew-share card--ruled" aria-label="Priests closest to ${esc(fatherName)}">
+    <h2>Been to Mass nearby?</h2>
+    <p>These are the priests listed closest to ${esc(fatherName)}. If you have been to Mass with one of them, your honest experience helps the next person choosing where to go.</p>
+    <div class="cards">${cards}</div>
+  </section>`;
 }
 const DISCLAIMER = 'Reviews are individual users&rsquo; opinions, not statements of fact, and are not verified or endorsed by RateMyFather.';
 // Leaded-glass divider strip: five panes, weights 3,1,3,1,3, alternating ruby/amber.
@@ -5554,7 +5609,19 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   // working page, not a dead end — view the profile, rate another priest
   // at the same parish (the profile's related block), save the priest,
   // or keep browsing.
-  const prow = (await pool.query(`SELECT name, parish, city, state, assignment_location_type FROM priests WHERE id=$1`, [pid])).rows[0] || {};
+  let prow = { id: pid };
+  try {
+    prow = (await pool.query(`SELECT p.id, p.name, p.parish, p.city, p.state, p.diocese_code, p.assignment_location_type,
+        COALESCE(p.zip, par.zip) AS zip, ws.latitude, ws.longitude
+       FROM priests p LEFT JOIN parishes par ON par.id = p.parish_id AND par.status = 'active'
+       LEFT JOIN worship_sites ws ON ws.parish_id = par.id AND ws.is_primary WHERE p.id=$1`, [pid]))
+      .rows[0] || prow;
+  } catch (e) {
+    // Older schema without parish entities: plain priest row still
+    // carries city/state/diocese for the proximity tiers.
+    try { prow = (await pool.query(`SELECT id, name, parish, city, state, diocese_code, zip, assignment_location_type FROM priests WHERE id=$1`, [pid])).rows[0] || prow; }
+    catch (e2) { console.error('confirmation priest lookup failed', e2.message); }
+  }
   // The "rate another" step goes to the parish page when the parish
   // has one (the T2 second door), and falls back to the profile's
   // related block when it does not.
@@ -5592,7 +5659,12 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
     parishHref: shareIsParish ? `${parishHref}#listed-priests` : parishHref,
     priestId: pid, status, ratings: { pace, homily, likability }, esc,
   });
-  res.send(page('Thank you', `${thankYou}${pewShare}`, '', { gaEvent: 'review_submit', gaLabel: status === 'approved' ? 'published' : 'held', noindex: true }));
+  // Closest 2-3 priests to the one just reviewed (Dec 28 2026).
+  // Cached, stale-on-error, empty on any failure: never blocks thanks.
+  let nearestHtml = '';
+  try { nearestHtml = nearestPriestsHtml(await nearestPriestsFor(prow), fatherName); }
+  catch (e) { console.error('nearest priests failed', e.message); }
+  res.send(page('Thank you', `${thankYou}${nearestHtml}${pewShare}`, '', { gaEvent: 'review_submit', gaLabel: status === 'approved' ? 'published' : 'held', noindex: true }));
 });
 
 // ---------- public feed-in: add priest, report, correction, legal ----------
