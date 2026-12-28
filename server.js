@@ -34,6 +34,8 @@ const sourceFreshness = require('./lib/source-freshness');
 const seo = require('./lib/seo');
 const { isCacheablePublicPage, storeBody: cacheStoreBody, renderBody: cacheRenderBody, PublicPageCache } = require('./lib/page-cache');
 const inboundEmail = require('./lib/inbound-email');
+const { createAttemptGuard: createRemovalCodeGuard } = require('./lib/removal-code-guard');
+const removalCodeGuard = createRemovalCodeGuard();
 const totpLib = require('./lib/totp');
 const { qrSvg } = require('./lib/qr');
 const { selectCountedIds } = require('./lib/duplicate-counting');
@@ -3546,7 +3548,6 @@ app.post('/api/leaderboard/score', publicCsrf, async (req, res) => {
   await scoreRateRecord(sourceTokenHash(req), game, score);
   const key = parishKey(parish, city, state);
   const day = easternDateStr();
-  try{const open=await pool.query(`SELECT 1 FROM removal_requests WHERE priest_id=$1 AND status IN ('received','link sent') LIMIT 1`,[pid]); if(open.rows.length) return fail(403,[{field:'body',message:'Reviews are paused while a listing request is confirmed.'}]);}catch(e){}
   const token = sourceTokenHash(req);
   try {
     const { rows: oldRows } = await pool.query(
@@ -5375,6 +5376,10 @@ app.post('/priest/:id/review', publicCsrf, publicFormGuard, submitLimiter, async
   const { rows } = await pool.query(`SELECT * FROM priests WHERE id=$1 AND ${priestPublicStatusSql()}`, [pid]);
   if (!rows.length) return sendErrorPage(res,404,notFoundPage());
   if (!canReview(rows[0])) return res.status(403).send(page('Ratings closed', '<h1>New ratings are closed for this priest.</h1>', '', { noindex: true }));
+  // Reviews pause while a removal request for this priest is being
+  // confirmed (this check was found dead in the leaderboard handler
+  // Dec 28, 2026, referencing undefined variables; restored here).
+  try { const open = await pool.query(`SELECT 1 FROM removal_requests WHERE priest_id=$1 AND status IN ('received','link sent') LIMIT 1`, [pid]); if (open.rows.length) return res.status(403).send(page('Ratings paused', '<h1>Reviews are paused while a listing request is confirmed.</h1>', '', { noindex: true })); } catch (e) { /* table shape older than Round 7: do not block reviews */ }
   // A-2: validation failures re-render the form with the visitor's
   // own values preserved and an error summary; status codes and
   // audit calls are exactly as before.
@@ -5894,10 +5899,39 @@ app.post('/removal/confirm/:token',publicCsrf,publicFormGuard,async(req,res)=>{
 });
 app.get('/removal/code',(req,res)=>res.send(page('Enter code',`<h1>Enter your code</h1><form method="post" action="/removal/code">${formGuardFields()}<p><label>Request number <input name="request_id" required inputmode="numeric"></label></p><p><label>Six-character code <input name="code" required maxlength="6"></label></p><p><button class="btn" name="outcome" value="remove">Remove my profile and reviews</button></p><p><button class="btn" name="outcome" value="ratings_off">Keep my listing, turn ratings off</button></p></form>`,'',{noindex:true})));
 app.post('/removal/code',publicCsrf,publicFormGuard,submitLimiter,async(req,res)=>{
+ // Security audit Dec 28, 2026 (attack 9, guess the code): the
+ // per-IP limiter alone does not stop distributed guessing against
+ // one request number. Failed attempts are counted per request
+ // across all sources (lib/removal-code-guard.js, persisted in
+ // code_attempts when migration 039 has landed); at the cap the
+ // stored code is invalidated. Expiry is enforced here too, not
+ // only by the owner-page sweep. Both hash forms are accepted: the
+ // current prefixed hash and the legacy plain hash of phone codes
+ // issued before this change.
  const id=numOrNull(req.body.request_id);const code=String(req.body.code||'').trim().toUpperCase();
- const hash=crypto.createHash('sha256').update(code).digest('hex');
- const row=id?(await pool.query(`SELECT * FROM removal_requests WHERE id=$1 AND code_hash=$2 AND status IN ('received','link sent')`,[id,hash])).rows[0]:null;
- if(!row)return res.status(400).send(page('Code not accepted','<h1>That code was not accepted.</h1>','',{noindex:true}));
+ const refuse=()=>res.status(400).send(page('Code not accepted','<h1>That code was not accepted.</h1>','',{noindex:true}));
+ let row=id?(await pool.query(`SELECT * FROM removal_requests WHERE id=$1 AND status IN ('received','link sent')`,[id])).rows[0]:null;
+ if(!row||!row.code_hash)return refuse();
+ row=await expireRemovalRequestIfDue(row);
+ if(row.status==='closed unverified'||!row.code_hash)return refuse();
+ const persisted=Number.isInteger(row.code_attempts)?row.code_attempts:null;
+ if(removalCodeGuard.attemptsFor(id,persisted)>=removalCodeGuard.max){
+   await pool.query(`UPDATE removal_requests SET code_hash=NULL,code_encrypted=NULL WHERE id=$1`,[id]).catch(()=>{});
+   return refuse();
+ }
+ const hashes=[inboundEmail.codeHash(code),crypto.createHash('sha256').update(code).digest('hex')];
+ if(!hashes.includes(row.code_hash)){
+   let dbCount=null;
+   try{const u=await pool.query(`UPDATE removal_requests SET code_attempts=COALESCE(code_attempts,0)+1 WHERE id=$1 RETURNING code_attempts`,[id]);dbCount=u.rows[0]?u.rows[0].code_attempts:null;}catch(e){/* column lands with migration 039; in-memory guard still caps */}
+   const verdict=removalCodeGuard.recordFailure(id,dbCount);
+   console.error(`removal code failed request=${id} attempts=${verdict.attempts}`);
+   if(verdict.exhausted){
+     await pool.query(`UPDATE removal_requests SET code_hash=NULL,code_encrypted=NULL WHERE id=$1`,[id]).catch(()=>{});
+     await audit('removal_code_exhausted','removal_request',id,`attempts=${verdict.attempts}`);
+   }
+   return refuse();
+ }
+ removalCodeGuard.reset(id);
  await applyRemovalOutcome(row,req.body.outcome==='ratings_off'?'ratings_off':'remove');
  res.send(page('Confirmed','<h1>Confirmed.</h1>','',{noindex:true}));
 });
@@ -9221,9 +9255,14 @@ app.post('/owner/removal-send/:id',ownerCsrf,requireOwner,async(req,res)=>{
  res.send(page('Link issued',`<h1>Link issued</h1><p>${r.sent?'Sent to the official address.':'Mail provider not configured, so send this link from the site mailbox to the official address:'}</p><p><code>${esc(r.link)}</code></p><p><a href="/owner/removals">Back</a></p>`,'',{noindex:true}));
 });
 app.post('/owner/rcode/:id',ownerCsrf,requireOwner,async(req,res)=>{
- const code=crypto.randomBytes(3).toString('hex').toUpperCase();
- const hash=crypto.createHash('sha256').update(code).digest('hex');
- await pool.query(`UPDATE removal_requests SET code_hash=$1,route='phone',expires_at=NOW()+INTERVAL '14 days' WHERE id=$2`,[hash,Number(req.params.id)]);
+ // Same 31-symbol alphabet and prefixed hash as the inbound-email
+ // code (about 887M combinations, up from 16.7M hex), and a fresh
+ // attempt budget on every reissue (Dec 28, 2026 security audit).
+ const code=inboundEmail.generateCode();
+ const hash=inboundEmail.codeHash(code);
+ removalCodeGuard.reset(Number(req.params.id));
+ try{await pool.query(`UPDATE removal_requests SET code_hash=$1,route='phone',code_attempts=0,expires_at=NOW()+INTERVAL '14 days' WHERE id=$2`,[hash,Number(req.params.id)]);}
+ catch(e){await pool.query(`UPDATE removal_requests SET code_hash=$1,route='phone',expires_at=NOW()+INTERVAL '14 days' WHERE id=$2`,[hash,Number(req.params.id)]);}
  res.send(page('Code issued',`<h1>Code for request ${esc(req.params.id)}</h1><p>Read this to the parish office or enclose it in a letter. The priest enters it at /removal/code.</p><p><strong>${code}</strong></p><p><a href="/owner/removals">Back</a></p>`,'',{noindex:true}));
 });
 
