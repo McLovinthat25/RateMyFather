@@ -659,3 +659,8 @@ button.is-sending::after{content:"";position:absolute;inset:0;background:linear-
 }
 
 #chat-widget.chat-hidden #chat-toggle{opacity:0;pointer-events:none;visibility:hidden}
+
+/* Legal checklist Dec 28: footer Privacy & cookies control reads as a
+   footer link, not a burgundy pill (consent panel opener). */
+.footer-nav .footer-btn{background:none;border:0;box-shadow:none;border-radius:4px;font-family:inherit;text-decoration:underline;cursor:pointer}
+.footer-nav .footer-btn:hover{color:var(--accent)}
