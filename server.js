@@ -2742,6 +2742,46 @@ async function recentWrittenReviews() {
   } catch (e) { console.error('recent reviews failed', e.message); }
   return recentReviewsCache.rows;
 }
+// Highest rated (restored Dec 28, 2026 at Mikey's request): ranked
+// list rules still bind. Scores show only for priests with at least
+// 3 approved reviews from 3 distinct sources, and the section itself
+// appears only once at least 10 priests qualify, same gate as browse
+// "Highest rated". Order is the shared Bayesian-shrunk average; the
+// number shown is the raw homily+warmth average with its count.
+// Cached five minutes; a database failure (Neon cap) omits the
+// section rather than failing or faking the homepage.
+let highestRatedCache = { at: 0, rows: [] };
+async function highestRatedPriests() {
+  if (highestRatedCache.at && Date.now() - highestRatedCache.at < 5 * 60 * 1000) return highestRatedCache.rows;
+  try {
+    if (await qualifiedPriestCount() < 10) { highestRatedCache = { at: Date.now(), rows: [] }; return []; }
+    const means = await globalMeans();
+    const C = meansOverallC(means);
+    const { rows } = await pool.query(
+      `SELECT p.id AS priest_id, p.name, p.parish, p.city, p.state,
+              COUNT(r.id)::int AS n,
+              AVG((r.homily + r.likability) / 2.0) AS avg
+         FROM reviews r JOIN priests p ON p.id = r.priest_id
+        WHERE ${countedReviewSql('r')} AND p.status = 'approved'
+          AND ${CURRENT_US_PARISH_SQL_P}
+          AND COALESCE(p.ratings_off, false) = false
+        GROUP BY p.id, p.name, p.parish, p.city, p.state
+       HAVING COUNT(r.id) >= 3 AND COUNT(DISTINCT r.source_token_hash) >= 3
+        ORDER BY (COUNT(r.id) * AVG((r.homily + r.likability) / 2.0) + ${RANK_PRIOR_WEIGHT} * ${C}) / (COUNT(r.id) + ${RANK_PRIOR_WEIGHT}) DESC,
+                 COUNT(r.id) DESC, p.name ASC
+        LIMIT 6`);
+    highestRatedCache = { at: Date.now(), rows };
+  } catch (e) { console.error('highest rated failed', e.message); }
+  return highestRatedCache.rows;
+}
+function highestRatedHtml(rows) {
+  if (!rows.length) return '';
+  const cards = rows.map((r, i) => {
+    const place = [r.parish ? cleanLocationName(r.parish) : '', [r.city, r.state].filter(Boolean).join(', ')].filter(Boolean).join(' &middot; ');
+    return `<a class="top-card" href="/priest/${r.priest_id}"><span class="top-rank" aria-hidden="true">${i + 1}</span><span class="top-main"><span class="top-name">${esc(displayName(r))}</span>${place ? `<span class="top-place">${place}</span>` : ''}</span><span class="top-score"><span class="top-star" aria-hidden="true">&#9733;</span> ${fmtAvg(r.avg)}<span class="top-count">${r.n} review${r.n === 1 ? '' : 's'}</span></span></a>`;
+  }).join('');
+  return `<section class="home-section highest-rated"><h2>Highest rated priests</h2><p class="section-lede">Homily and warmth, from parishioners who were there. Scores appear once a priest has at least three reviews.</p><div class="top-grid">${cards}</div></section>`;
+}
 function fromThePewsHtml(rows) {
   if (!rows.length) return '';
   const cards = rows.map((r) => {
@@ -2756,12 +2796,13 @@ function fromThePewsHtml(rows) {
 
 // ---------- public pages ----------
 app.get('/', async (req, res) => {
-  const [primaryCount, recent] = await Promise.all([primaryPriestCount(), recentWrittenReviews()]);
+  const [primaryCount, recent, highest] = await Promise.all([primaryPriestCount(), recentWrittenReviews(), highestRatedPriests()]);
   const heroCountHtml = primaryCount.n == null ? '' : `<p class="hero-count">${primaryCount.n.toLocaleString()} priests verified</p>`;
   const searchIcon = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>`;
-  res.send(page('RateMyFather: Catholic priest ratings from the pews', `<section class="hero"><div class="hero-photo"><div class="hero-copy"><p class="hero-kicker">Catholic priest ratings</p><h1>Find your priest. <span class="accent">Hear it from the pews.</span></h1><p class="tagline">Real experiences of Mass, shared by parishioners.</p><form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="home-q">Search by priest, parish, city or ZIP</label><input id="home-q" name="q" type="search" placeholder="Name or parish" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>${heroCountHtml}</div></div></section>
+  res.send(page('RateMyFather: Catholic priest ratings from the pews', `<section class="hero"><div class="hero-photo"><div class="hero-copy"><p class="hero-kicker">Catholic priest ratings</p><h1>Find your priest. <span class="accent">Hear it from the pews.</span></h1><p class="tagline">Real experiences of Mass, shared by parishioners.</p><form action="/browse" method="get" class="hero-search"><div class="search"><span class="search-field">${searchIcon}<label class="sr-only" for="home-q">Search by priest, parish, city or ZIP</label><input id="home-q" name="q" type="search" placeholder="Priest, parish, city or ZIP" enterkeyhint="search" data-suggest autocomplete="off"></span><button type="submit">Search</button></div></form>${heroCountHtml}</div></div></section>
   ${glassStrip('home-strip')}
   <section class="home-section home-steps" aria-label="How it works"><ol class="steps"><li><span class="step-num" aria-hidden="true">1</span>Search by name, parish, or city.</li><li><span class="step-num" aria-hidden="true">2</span>Read what parishioners shared.</li><li><span class="step-num" aria-hidden="true">3</span>Share your own experience of Mass.</li></ol></section>
+  ${highestRatedHtml(highest)}
   ${fromThePewsHtml(recent)}
   ${verseCardHtml()}
 `, '', { canonical: '/', fullTitle: 'RateMyFather: Catholic priest ratings from the pews', jsonLd: seo.homeJsonLd(SITE_URL), description: 'Find a Catholic priest, read what parishioners shared about Mass, and share your own experience anonymously.' }));

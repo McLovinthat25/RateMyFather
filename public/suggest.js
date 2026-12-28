@@ -24,9 +24,9 @@
       var formEl = input.closest('.search') || host;
       var fr = formEl.getBoundingClientRect();
       box.style.left = Math.max(8, fr.left) + 'px';
-      box.style.top = (fr.bottom + 8) + 'px';
+      box.style.top = (r.bottom + 8) + 'px';
       box.style.width = Math.min(fr.width, window.innerWidth - 16) + 'px';
-      box.style.maxHeight = Math.max(160, Math.min(430, window.innerHeight - fr.bottom - 24)) + 'px';
+      box.style.maxHeight = Math.max(160, Math.min(430, window.innerHeight - r.bottom - 24)) + 'px';
       // Origin-aware: the menu grows out of the field being typed in.
       var originX = Math.min(92, Math.max(8, ((r.left + r.width / 2 - fr.left) / fr.width) * 100));
       box.style.setProperty('--suggest-origin', originX + '% 0');

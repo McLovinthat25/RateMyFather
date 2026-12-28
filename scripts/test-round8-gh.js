@@ -33,8 +33,8 @@ ok(nav.indexOf('>Search<') < nav.indexOf('>About<') &&
 // G-1/G-2: hero photo restored, gold second line, rounded search.
 has(css, 'background:#1d1712 url("/mural.jpg")', 'G-1 stained glass photo');
 has(css, '.hero-photo .hero-copy h1 .accent{color:var(--gold-soft)}', 'G-2 gold headline line');
-has(css, 'search input{width:100%;min-height:54px;border-radius:999px', 'G-2 rounded search box');
-has(css, '.hero-search .search button{width:100%', 'G-2 full-width search button');
+has(css, '.hero-search .search-field{width:100%;background:#fffdf7;border:1px solid rgb(201 164 74/.45);border-radius:999px', 'G-2 rounded pill search field (Dec 28 restoration)');
+has(css, '.hero-search .search button{transition:.15s ease;width:100%;height:54px;padding:0 28px;border-radius:999px', 'G-2 full-width pill search button');
 has(server, '<h1>Find your priest. <span class="accent">Hear it from the pews.</span></h1>', 'Dec 23 headline');
 lacks(server, 'hero-assurance', 'Dec 23: Anonymous/No account/Free selling line removed from homepage');
 lacks(css, 'hero-assurance', 'Dec 23: assurance line CSS removed');
