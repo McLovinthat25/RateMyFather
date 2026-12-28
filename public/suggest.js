@@ -13,6 +13,7 @@
     var active = -1;
     var timer = null;
     var controller = null;
+    var glass = input.closest('.hero-search') ? ' suggest-glass' : '';
 
     input.setAttribute('role', 'combobox');
     input.setAttribute('aria-autocomplete', 'list');
@@ -54,7 +55,7 @@
       var otherPriests = data.otherPriests || [];
       var places = data.places || [];
       box = document.createElement('div');
-      box.className = 'suggest-box' + (skeletonShown ? ' suggest-handoff' : '');
+      box.className = 'suggest-box' + glass + (skeletonShown ? ' suggest-handoff' : '');
       box.setAttribute('role', 'listbox');
       var uid = 'sg-' + Math.random().toString(36).slice(2, 8);
       box.id = uid;
@@ -117,7 +118,7 @@
       // fetch is in flight, then the real results reveal in their place.
       close();
       box = document.createElement('div');
-      box.className = 'suggest-box suggest-skeleton';
+      box.className = 'suggest-box suggest-skeleton' + glass;
       box.setAttribute('aria-hidden', 'true');
       ['short', '', '', ''].forEach(function (kind) {
         var row = document.createElement('div');
@@ -148,7 +149,7 @@
             // Demo port: no-match says so, offers Add this priest.
             close();
             box = document.createElement('div');
-            box.className = 'suggest-box';
+            box.className = 'suggest-box' + glass;
             box.setAttribute('role', 'listbox');
             box.id = 'sg-' + Math.random().toString(36).slice(2, 8);
             input.setAttribute('aria-controls', box.id);
