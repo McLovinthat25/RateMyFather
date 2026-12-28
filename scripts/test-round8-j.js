@@ -80,7 +80,7 @@ has(server, 'entries = entries.filter((e) => e.path && !seen.has(e.path)', 'J-1 
 // J-2: cached index, stale-while-revalidate, boot warm, owner
 // actions still force a fresh sitemap before the next serve.
 has(server, 'function refreshSitemaps()', 'J-2 single-flight rebuild');
-has(server, 'if (Date.now() - sitemapCache.at > 3600e3) refreshSitemaps();', 'J-2 stale served, rebuild in background');
+has(server, 'if (Date.now() - sitemapCache.at > 24 * 3600e3) refreshSitemaps();', 'J-2 stale served, rebuild in background');
 has(server, 'sitemapDirty = true; refreshSitemaps();', 'J-2 owner action forces rebuild');
 has(server, 'contentGateSets(), refreshSitemaps()', 'J-2 warmed at boot');
 lacks(server, "req.path==='/sitemap.xml'", 'J-2 no double page-cache on the index');

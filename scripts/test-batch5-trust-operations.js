@@ -174,7 +174,7 @@ check('server healthz is bare-status and auth/moderation markers intact', () => 
   assert.ok(s.includes("res.status(200).json({ status: 'ok', commit: deployCommit() })"));
   const healthzBody = s.slice(s.indexOf("app.get('/healthz'"), s.indexOf("app.get('/.well-known/security.txt'"));
   assert.ok(!healthzBody.includes('pool.query'), 'healthz must not query the database');
-  assert.ok(s.includes('setInterval(() => refreshSiteChoices(), 6 * 60 * 60 * 1000)'), 'site-choices refresh is 6-hourly, not hourly');
+  assert.ok(s.includes('setInterval(() => refreshSiteChoices(), 24 * 60 * 60 * 1000)'), 'site-choices refresh is daily (Dec 28 spec step 5), not hourly');
   assert.ok(s.includes('RENDER_GIT_COMMIT') && s.includes('commit: deployCommit()'), 'healthz carries only the validated short deploy commit');
   assert.ok(s.includes('requireOwner'), 'owner auth still present');
 });

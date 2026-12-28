@@ -91,6 +91,7 @@
         items.push(a);
         idx += 1;
       }
+      if (data.notice) addItem('/browse?q=' + encodeURIComponent(term), 'Search is paused', data.notice, 'suggest-notice');
       if (data.owner) addItem(data.owner.href, data.owner.label, data.owner.detail, 'suggest-owner');
       if (priests.length) {
         addGroup('Current US parish priests');
@@ -106,7 +107,7 @@
           addItem(pl.href, pl.label, pl.n + (pl.n === 1 ? ' current US parish priest' : ' current US parish priests'), '');
         });
       }
-      if (!data.owner) addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
+      if (!data.owner && !data.notice) addItem('/browse?q=' + encodeURIComponent(term), 'See all results for \u201C' + term + '\u201D', '', 'suggest-all');
       document.body.appendChild(box);
       place();
       input.setAttribute('aria-expanded', 'true');

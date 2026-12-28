@@ -37,7 +37,7 @@ for (const p of ['/owner', '/owner/login', '/priest/123/review', '/priest/123/co
   ok(!cache.isCacheablePublicPage('GET', p), 'K-3 never cached ' + p);
 }
 ok(!cache.isCacheablePublicPage('POST', '/priest/123'), 'K-3 POST never cached');
-ok(cache.TTL_MS === 10 * 60 * 1000, 'K-3 ten minutes');
+ok(cache.TTL_MS === 60 * 60 * 1000 && cache.PROFILE_TTL_MS === 6 * 60 * 60 * 1000, 'K-3 home/browse 1h, profile 6h (Dec 28 caching spec)');
 const stored = cache.storeBody('<script nonce="NONCE1"></script><input name="rmf_form_ts" value="TOKEN1"><input name="rmf_form_ts" value="TOKEN2">', 'NONCE1');
 ok(!stored.includes('NONCE1') && !stored.includes('TOKEN1') && !stored.includes('TOKEN2'), 'K-3 stored body carries no visitor values');
 let n = 0;
@@ -52,7 +52,9 @@ ok(c.get('/priest/7|noga') === null && c.get('/priest/7|ga') === null, 'K-3 appr
 ok(c.get('/priest/8|noga') === 'C' && c.get('/place/pa/erie|noga') === 'L', 'K-3 other pages survive targeted clear');
 ok(c.get('/|noga') === null && c.get('/browse?q=erie|noga') === null, 'K-3 count pages cleared with profile');
 now += cache.TTL_MS;
-ok(c.get('/priest/8|noga') === null, 'K-3 entry expires at ten minutes');
+ok(c.get('/priest/8|noga') === 'C', 'K-3 profile still fresh at 1h');
+now += cache.PROFILE_TTL_MS;
+ok(c.get('/priest/8|noga') === null && c.getStale('/priest/8|noga') === 'C', 'K-3 profile expires at 6h, stale kept for outage');
 has(server, 'publicPageCache.invalidateProfile(pid)', 'K-3 auto-approval invalidates');
 has(server, 'publicPageCache.clear(); canonicalCountCache.clear();', 'K-3 owner actions clear all');
 has(server, "__Host-rmf_owner=", 'K-3 owner cookie bypass');

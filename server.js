@@ -33,6 +33,7 @@ const { cleanSourceTitle, normalizeParishName } = require('./lib/data-quality');
 const sourceFreshness = require('./lib/source-freshness');
 const seo = require('./lib/seo');
 const { isCacheablePublicPage, storeBody: cacheStoreBody, renderBody: cacheRenderBody, PublicPageCache } = require('./lib/page-cache');
+const { isDbUnavailable, outageNotice, retryAfterSeconds } = require('./lib/db-outage');
 const inboundEmail = require('./lib/inbound-email');
 const { createAttemptGuard: createRemovalCodeGuard } = require('./lib/removal-code-guard');
 const removalCodeGuard = createRemovalCodeGuard();
@@ -215,6 +216,13 @@ function makeRateLimiter({ windowMs, max, message }) {
 // reports process health only and never queries the database,
 // so the exemption cannot be used to keep Neon awake.
 const globalLimiter = makeRateLimiter({ windowMs: 60 * 1000, max: 120 });
+// Bot ceiling (Dec 28, 2026, Mikey's spec step 6): a self-declared
+// bot/crawler/scraper user-agent that is not a verified Google or
+// Bing crawler (reverse+forward DNS, below) gets 20 requests/min
+// instead of 120. Human browsers never match this pattern, and
+// verified Google/Bing are exempt before either limiter runs.
+const botLimiter = makeRateLimiter({ windowMs: 60 * 1000, max: 20, message: 'Too many requests. Please slow down.' });
+const BOT_UA_RE = /bot|crawl|spider|scrap|headless|python-requests|curl\/|wget|libwww|go-http|java\/|okhttp|axios|node-fetch|semrush|ahrefs|mj12|dotbot|petalbot|bytespider|gptbot|ccbot|claudebot|dataforseo/i;
 // Round 3 A1: static assets, robots.txt, favicon and every sitemap are
 // exempt; only HTML/API routes are limited (120/min/IP, <=60s penalty).
 // Verified search crawlers are never limited: a crawler user-agent is
@@ -250,8 +258,18 @@ function isVerifiedCrawler(req, cb) {
   });
 }
 app.use((req, res, next) => {
-  if (req.path === '/healthz' || req.path === '/robots.txt' || (!req.path.startsWith('/og/') && RATE_EXEMPT_RE.test(req.path))) return next();
-  isVerifiedCrawler(req, (ok) => (ok ? next() : globalLimiter(req, res, next)));
+  if (req.path === '/healthz' || req.path === '/robots.txt') return next();
+  // Static assets stay exempt for everyone; sitemaps do not: an
+  // unverified bot hammering sitemap files is rate limited like
+  // any other bot, while verified Google/Bing stay exempt.
+  const isSitemap = /^\/sitemap[^/]*\.xml$/i.test(req.path);
+  if (!isSitemap && !req.path.startsWith('/og/') && RATE_EXEMPT_RE.test(req.path)) return next();
+  isVerifiedCrawler(req, (ok) => {
+    if (ok) return next();
+    return BOT_UA_RE.test(String(req.headers['user-agent'] || ''))
+      ? botLimiter(req, res, next)
+      : globalLimiter(req, res, next);
+  });
 });
 // 5 submissions / hour / IP on EACH public write endpoint (one
 // limiter instance per path, so reviews cannot burn the correction
@@ -537,8 +555,21 @@ app.use(async (req, res, next) => {
   pageRenderInflight.set(key, new Promise((r) => { releaseRender = r; }));
   res.on('finish', () => { pageRenderInflight.delete(key); releaseRender(); });
   res.on('close', () => { pageRenderInflight.delete(key); releaseRender(); });
+  const staleBody = publicPageCache.getStale(key);
   const origSend = res.send.bind(res);
   res.send = (body) => {
+    // Stale-on-error (Dec 28, 2026): if the re-render failed and
+    // an expired copy exists, serve the copy with a 200 instead
+    // of the error. A database outage then degrades public pages
+    // to slightly old, never to an error page, and the error
+    // itself is not cached.
+    if (staleBody && res.statusCode >= 500 && !res.headersSent) {
+      res.statusCode = 200;
+      res.removeHeader('Retry-After');
+      res.setHeader('X-RMF-Cache', 'stale');
+      return origSend(cacheRenderBody(staleBody, store.nonce || '',
+        () => signToken('form', { iat: Date.now(), exp: Date.now() + FORM_MAX_MS, nonce: newNonce() })));
+    }
     try {
       if (res.statusCode === 200 && typeof body === 'string' && body.includes('<!DOCTYPE html>')
         && !res.getHeader('Set-Cookie')) {
@@ -714,6 +745,7 @@ function invalidatePublicCaches() {
   weeklyCache = { at: 0, line: '' }; placeRowsCache.clear(); browseCountCache.clear();
   suggestCache.clear(); directoryLinksCache = null; sitemapDirty = true; refreshSitemaps(); publicPageCache.clear(); canonicalCountCache.clear();
   chatCityListCache = null; chatSurnameCache = null;
+  recentReviewsCache = { at: 0, rows: [] }; highestRatedCache = { at: 0, rows: [] }; suggestCache.clear();
   contentGateCache = { at: 0, dioceses: new Set(), cities: new Set(), dioList: [], cityList: [], dioMetrics: new Map(), cityMetrics: new Map() };
 }
 // One label set for repeated list concepts (P1-11, Batch 2): every
@@ -805,7 +837,7 @@ function overallAvg(st) {
 const RANK_PRIOR_WEIGHT = 3;
 let globalMeansCache = { at: 0, pace: 3.45, homily: 3.75, likability: 3.92 };
 async function globalMeans() {
-  if (globalMeansCache.at && Date.now() - globalMeansCache.at < 5 * 60 * 1000) return globalMeansCache;
+  if (globalMeansCache.at && Date.now() - globalMeansCache.at < 60 * 60 * 1000) return globalMeansCache;
   try {
     const { rows } = await pool.query(`SELECT AVG(pace) AS pace, AVG(homily) AS homily, AVG(likability) AS likability FROM reviews WHERE ${countedReviewSql()}`);
     if (rows[0] && rows[0].pace != null) {
@@ -826,7 +858,7 @@ function meansOverallC(means) { return (means.homily + means.likability) / 2; }
 // every board that these are early rankings over a small total.)
 let reviewTotalCache = { at: 0, n: 0, ratedPrimary: null };
 async function rankingCounts() {
-  if (reviewTotalCache.at && Date.now() - reviewTotalCache.at < 5 * 60 * 1000) return reviewTotalCache;
+  if (reviewTotalCache.at && Date.now() - reviewTotalCache.at < 60 * 60 * 1000) return reviewTotalCache;
   try {
     const { rows } = await pool.query(
       `SELECT COUNT(*)::int AS n,
@@ -861,7 +893,7 @@ async function rankingQualifier() {
 // omitted, never smoothed.
 let weeklyCache = { at: 0, line: '' };
 async function weeklyLineHtml() {
-  if (weeklyCache.at && Date.now() - weeklyCache.at < 5 * 60 * 1000) return weeklyCache.line;
+  if (weeklyCache.at && Date.now() - weeklyCache.at < 60 * 60 * 1000) return weeklyCache.line;
   try {
     const r = (await pool.query(
       `SELECT (SELECT COUNT(*)::int FROM reviews WHERE ${publicReviewSql()} AND created_at >= NOW() - INTERVAL '7 days') AS reviews,
@@ -881,7 +913,7 @@ async function weeklyLineHtml() {
 // the homepage drops the number rather than printing a wrong one.
 let primaryCountCache = { at: 0, n: null, territories: 0 };
 async function primaryPriestCount() {
-  if (primaryCountCache.at && Date.now() - primaryCountCache.at < 5 * 60 * 1000) return primaryCountCache;
+  if (primaryCountCache.at && Date.now() - primaryCountCache.at < 60 * 60 * 1000) return primaryCountCache;
   try {
     const { rows } = await pool.query(
       `SELECT COUNT(*)::int AS n, COUNT(*) FILTER (WHERE upper(btrim(state)) IN ('PR','GU','VI','AS','MP'))::int AS territories
@@ -2343,6 +2375,7 @@ function errorPage(opts) {
     + '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">'
     + '<title>' + esc(opts.title) + ' | RateMyFather</title>'
     + '<meta name="description" content="RateMyFather — anonymous ratings of Catholic priests.">'
+    + '<meta name="robots" content="noindex, follow">'
     + '<style>' + ERROR_CSS + '</style></head><body>' + body + '</body></html>';
 }
 // A 404 that helps the visitor recover: search box, browse, games, add.
@@ -2727,7 +2760,7 @@ function verseCardHtml() {
 // the homepage. Removed or ratings-off priests never appear.
 let recentReviewsCache = { at: 0, rows: [] };
 async function recentWrittenReviews() {
-  if (recentReviewsCache.at && Date.now() - recentReviewsCache.at < 5 * 60 * 1000) return recentReviewsCache.rows;
+  if (recentReviewsCache.at && Date.now() - recentReviewsCache.at < 60 * 60 * 1000) return recentReviewsCache.rows;
   try {
     const { rows } = await pool.query(
       `SELECT r.body, r.pace, r.homily, r.likability, r.created_at, p.id AS priest_id, p.name, p.city, p.state
@@ -2756,7 +2789,7 @@ async function recentWrittenReviews() {
 // failing or faking the homepage.
 let highestRatedCache = { at: 0, rows: [] };
 async function highestRatedPriests() {
-  if (highestRatedCache.at && Date.now() - highestRatedCache.at < 5 * 60 * 1000) return highestRatedCache.rows;
+  if (highestRatedCache.at && Date.now() - highestRatedCache.at < 60 * 60 * 1000) return highestRatedCache.rows;
   try {
     const means = await globalMeans();
     const C = meansOverallC(means);
@@ -3087,7 +3120,7 @@ const browseCountCache = new Map();
 const canonicalCountCache = new Map();
 async function cachedCanonicalCount(key, sql, params) {
   const hit = canonicalCountCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.n;
+  if (hit && Date.now() - hit.at < 6 * 60 * 60 * 1000) return hit.n;
   const n = (await pool.query(sql, params)).rows[0].n;
   if (canonicalCountCache.size > 200) canonicalCountCache.clear();
   canonicalCountCache.set(key, { at: Date.now(), n });
@@ -3096,7 +3129,7 @@ async function cachedCanonicalCount(key, sql, params) {
 async function cachedBrowseCount(sql, params) {
   const key = sql + '|' + JSON.stringify(params);
   const hit = browseCountCache.get(key);
-  if (hit && Date.now() - hit.at < 60 * 1000) return hit.n;
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.n;
   const n = (await pool.query(sql, params)).rows[0].n;
   if (browseCountCache.size > 200) browseCountCache.clear();
   browseCountCache.set(key, { at: Date.now(), n });
@@ -3117,13 +3150,13 @@ async function placeOptions(state, city, diocese) {
     // (search improvement pass, Dec 1, 2026). Output is unchanged.
     const cacheKey = st + '|' + bishopBrowseInclude;
     const cachedRows = placeRowsCache.get(cacheKey);
-    const [stRows, cRows, dRows] = (cachedRows && Date.now() - cachedRows.at < 10 * 60 * 1000) ? cachedRows.rows : await Promise.all([
+    const [stRows, cRows, dRows] = (cachedRows && Date.now() - cachedRows.at < 6 * 60 * 60 * 1000) ? cachedRows.rows : await Promise.all([
       pool.query(`SELECT DISTINCT state FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND state IS NOT NULL AND state <> '' ORDER BY state`).then((r) => r.rows),
       st ? pool.query(`SELECT DISTINCT city FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND city IS NOT NULL AND city <> '' ORDER BY city LIMIT 2000`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
       st ? pool.query(`SELECT DISTINCT diocese_code FROM priests WHERE status='approved' AND ${ACTIVE_WHERE} AND ${stCond} AND diocese_code IS NOT NULL AND diocese_code <> '' ORDER BY diocese_code`, [stParam]).then((r) => r.rows) : Promise.resolve([]),
     ]);
     if (placeRowsCache.size > 80) placeRowsCache.clear();
-    if (/^[A-Z]{2}$/.test(st) && !(cachedRows && Date.now() - cachedRows.at < 10 * 60 * 1000)) placeRowsCache.set(cacheKey, { at: Date.now(), rows: [stRows, cRows, dRows] }); // TTL from fetch, never extended by a hit
+    if (/^[A-Z]{2}$/.test(st) && !(cachedRows && Date.now() - cachedRows.at < 6 * 60 * 60 * 1000)) placeRowsCache.set(cacheKey, { at: Date.now(), rows: [stRows, cRows, dRows] }); // TTL from fetch, never extended by a hit
     stateOpts += groupedStateOptionsHtml(stRows.map((r) => r.state), st);
     cityOpts += [...cRows].sort((a, b) => String(a.city).localeCompare(String(b.city)))
       .map((r) => `<option value="${esc(r.city)}"${city && r.city.toLowerCase() === city.toLowerCase() ? ' selected' : ''}>${esc(r.city)}</option>`).join('');
@@ -3227,7 +3260,7 @@ app.get('/api/search/suggest', async (req, res) => {
   if (!words.length && !zipArea && !stateHits.length) return res.json(empty);
   const cacheKey = words.join(' ') + '|' + (zipHit || '') + '|' + stateHits.join(',');
   const hit = suggestCache.get(cacheKey);
-  if (hit && Date.now() - hit.at < 60 * 1000) return res.json(hit.payload);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return res.json(hit.payload);
   try {
     const params = [];
     const matchParts = [];
@@ -3318,7 +3351,14 @@ app.get('/api/search/suggest', async (req, res) => {
     if (suggestCache.size >= 300) suggestCache.delete(suggestCache.keys().next().value);
     suggestCache.set(cacheKey, { at: Date.now(), payload });
     return res.json(payload);
-  } catch (e) { console.error('search suggest failed', e.message); return res.json(empty); }
+  } catch (e) {
+    console.error('search suggest failed', e.message);
+    if (isDbUnavailable(e)) {
+      res.setHeader('Retry-After', retryAfterSeconds());
+      return res.status(503).json({ ...empty, notice: outageNotice() });
+    }
+    return res.json(empty);
+  }
 });
 
 // Arcade page shell; the games themselves live in /arcade.js, which renders
@@ -4519,7 +4559,7 @@ app.get('/browse', async (req, res) => {
       ]);
       cards = frows.map((p) => ({ p, st: { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } }));
       totalCount = fcount;
-    } catch (e) { console.error(e.message); }
+    } catch (e) { if (isDbUnavailable(e)) throw e; console.error(e.message); }
   } else if (sort === 'top' || sort === 'most' || sort === 'recent') {
     // Rated-first orderings: a LEFT JOIN of per-priest approved-review
     // aggregates keeps unrated priests in the list, after the rated ones.
@@ -4537,7 +4577,7 @@ app.get('/browse', async (req, res) => {
     const countPromise = cachedBrowseCount(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
       .then((n) => { totalCount = n; })
       .catch((e) => { console.error(e.message); });
-    try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
+    try { rows = (await pool.query(sql, params)).rows; } catch (e) { if (isDbUnavailable(e)) throw e; console.error(e.message); }
     cards = rows.map((p) => ({ p, st: p.n ? { n: p.n, pace: p.pace, homily: p.homily, likability: p.likability } : undefined }));
     await countPromise;
   } else {
@@ -4557,7 +4597,7 @@ app.get('/browse', async (req, res) => {
     const countPromise = cachedBrowseCount(`SELECT COUNT(*)::int AS n FROM priests WHERE ${whereAll.join(' AND ')}`, params)
       .then((n) => { totalCount = n; })
       .catch((e) => { console.error(e.message); });
-    try { rows = (await pool.query(sql, params)).rows; } catch (e) { console.error(e.message); }
+    try { rows = (await pool.query(sql, params)).rows; } catch (e) { if (isDbUnavailable(e)) throw e; console.error(e.message); }
     const stats = await statsFor(rows.map((r) => r.id));
     cards = rows.map((p) => ({ p, st: stats[p.id] }));
     await countPromise;
@@ -7318,7 +7358,7 @@ async function sitemapFile(name) {
     if (!files) throw new Error('sitemap unavailable');
     return files.get(name) || null;
   }
-  if (Date.now() - sitemapCache.at > 3600e3) refreshSitemaps();
+  if (Date.now() - sitemapCache.at > 24 * 3600e3) refreshSitemaps(); // daily rebuild; owner actions force via sitemapDirty
   return sitemapCache.files.get(name) || null;
 }
 app.get('/sitemap.xml', async (req, res) => {
@@ -7329,7 +7369,7 @@ app.get('/sitemap.xml', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300');
     res.type('application/xml').send(xml);
   }
-  catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
+  catch (e) { console.error('sitemap failed', e.message); res.setHeader('Retry-After', retryAfterSeconds()); res.setHeader('X-Robots-Tag', 'noindex'); res.status(503).type('text/plain').send('sitemap temporarily unavailable'); }
 });
 app.get('/sitemap-:part.xml', async (req, res) => {
   try {
@@ -7337,7 +7377,7 @@ app.get('/sitemap-:part.xml', async (req, res) => {
     if (!xml) return res.status(404).type('text/plain').send('Not found');
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300, stale-while-revalidate=300');
     res.type('application/xml').send(xml);
-  } catch (e) { console.error('sitemap failed', e.message); res.status(500).type('text/plain').send('sitemap unavailable'); }
+  } catch (e) { console.error('sitemap failed', e.message); res.setHeader('Retry-After', retryAfterSeconds()); res.setHeader('X-Robots-Tag', 'noindex'); res.status(503).type('text/plain').send('sitemap temporarily unavailable'); }
 });
 // O-4 health endpoint (Batch 5, Dec 8, 2026): bare status only,
 // no version/counts/configuration. Exempt from the global rate
@@ -9974,10 +10014,28 @@ ownerActionRoute('/owner/staging-close-not-found', async () => ownerActions.stag
 app.use((err, req, res, next) => {
   console.error(err && err.stack ? err.stack : err);
   if (res.headersSent) return next(err);
+  // Database unreachable (Dec 28, 2026 spec steps 1-3): 503 with
+  // Retry-After and noindex, never 500, and the honest notice on
+  // search, profile, review and removal pages alike instead of
+  // an error or empty results.
+  if (isDbUnavailable(err)) {
+    res.setHeader('Retry-After', retryAfterSeconds());
+    res.setHeader('X-Robots-Tag', 'noindex, follow');
+    if (req.path.startsWith('/api/')) {
+      return res.status(503).json({ error: 'temporarily unavailable', notice: outageNotice() });
+    }
+    return sendErrorPage(res, 503, errorPage({
+      title: 'Temporarily unavailable',
+      heading: 'The directory is paused',
+      message: outageNotice(),
+      actions: `<div class="btnrow"><a class="btn" href="/">Back to home</a> <a class="btn btn-secondary" href="/games">Play the arcade</a></div>`,
+    }));
+  }
+  if (req.path.startsWith('/api/')) return res.status(500).json({ error: 'server error' });
   sendErrorPage(res, 500, errorPage({
     title: 'Something went wrong',
     heading: 'The server is having a moment',
-    message: 'Our server is busy right now. Give it a minute, then try again — or play a round of the Lost Sheep while you wait.',
+    message: 'Something went wrong on our side. Please try again, or play a round of the Lost Sheep while you wait.',
     actions: `<div class="btnrow"><button class="btn" type="button" id="err-retry">Try again</button> <a class="btn btn-secondary" href="/">Back to home</a></div>`,
   }));
 });
@@ -10070,15 +10128,15 @@ async function boot() {
   // (app_settings auto_verify_mode) wins; until he sets it, the
   // AUTO_VERIFY env flag decides and absent means off, as before.
   await refreshSiteChoices();
-  // Every 6 hours (Dec 24, 2026 Neon compute emergency; was 60s
-  // until Dec 21, then hourly): even an hourly query wakes Neon
-  // 24 times a day and each wake bills at least the 5-minute
-  // idle window before scale-to-zero, roughly 0.5 CU-hours/day
-  // on its own. Six hours aligns with the auto-verify, reverify
-  // and source-freshness ticks so they share one wake window.
-  // Owner route and boot still refresh immediately, so a setting
-  // the owner changes on site takes effect at once.
-  setInterval(() => refreshSiteChoices(), 6 * 60 * 60 * 1000);
+  // Daily (Dec 28, 2026 spec step 5; was 60s, then hourly, then
+  // 6-hourly): nothing wakes the database on a timer more than
+  // once a day. This refresh, auto-verify, reverify, source
+  // freshness and retention all cluster in one daily wake window
+  // (boot offsets 1-4 minutes, same 24h period), so background
+  // work bills roughly one 5-minute idle window a day. Owner
+  // route and boot still refresh immediately, so a setting the
+  // owner changes on site takes effect at once.
+  setInterval(() => refreshSiteChoices(), 24 * 60 * 60 * 1000);
   const runAv = async () => {
     await refreshSiteChoices();
     const mode = effectiveAutoVerifyMode();
@@ -10089,7 +10147,7 @@ async function boot() {
     } catch (e) { console.error('auto-verify pass failed', e.message); }
   };
   setTimeout(runAv, 3 * 60 * 1000);
-  setInterval(runAv, 6 * 60 * 60 * 1000);
+  setInterval(runAv, 24 * 60 * 60 * 1000);
   console.log(`auto-verification mode at boot: ${effectiveAutoVerifyMode()}`);
   // Re-verification cadence scheduler (Dec 6, 2026): the tick
   // itself is unconditional and cheap — maybeSeasonalRun returns
@@ -10103,7 +10161,7 @@ async function boot() {
     .then((r) => { if (r && r.ran && r.processed) console.log('reverify seasonal pass processed', r.processed, JSON.stringify(r.results)); })
     .catch((e) => console.error('reverify seasonal pass failed', e.message));
   setTimeout(runRv, 3 * 60 * 1000);
-  setInterval(runRv, 6 * 60 * 60 * 1000);
+  setInterval(runRv, 24 * 60 * 60 * 1000);
   // Round 8 I-8 source freshness: register every cited official
   // source, then fetch due sources read-only in bounded polite
   // batches. Each source falls due every 90 days and again each
@@ -10118,6 +10176,6 @@ async function boot() {
     } catch (e) { console.error('source freshness failed', e.message); }
   };
   setTimeout(runFresh, 4 * 60 * 1000);
-  setInterval(runFresh, 6 * 60 * 60 * 1000);
+  setInterval(runFresh, 24 * 60 * 60 * 1000);
 }
 boot().catch((e) => { console.error(e); process.exit(1); });
