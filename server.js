@@ -3774,6 +3774,7 @@ app.get('/games', async (req, res) => {
   <section class="games-arcade" aria-label="All games">
   <div id="arcade-root"><p class="small">Loading games&hellip;</p><div class="skeleton skeleton-120"></div><div class="skeleton skeleton-120"></div></div>
   <noscript><p class="notice">The arcade needs JavaScript enabled to play. Turn JavaScript on and reload the page.</p></noscript>
+  <script defer src="${assetUrl('games-atmosphere.js')}"></script>
   <script src="/arcade.js?v=${ARCADE_VERSION}"></script>
   <script${cspNonceAttr()}>(function () {
     // If the games shelf never renders (script blocked or failed), say so

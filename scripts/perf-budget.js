@@ -32,6 +32,7 @@ const measurements = {
   styleCssGzip: gzServedCss(),
   layoutJsGzip: LAYOUT_JS.reduce((n, f) => n + gz(f), 0),
   arcadeJsGzip: gz('arcade.js'),
+  gamesAtmosphereJsGzip: gz('games-atmosphere.js'), // games page only, deferred
   homepageTransferEstimate:
     gzServedCss() + LAYOUT_JS.reduce((n, f) => n + gz(f), 0)
     + raw('mural.avif') + HTML_ALLOWANCE_GZIP,
@@ -42,6 +43,7 @@ const budgets = {
   styleCssGzip: 22 * 1024,
   layoutJsGzip: 9 * 1024,
   arcadeJsGzip: 160 * 1024,
+  gamesAtmosphereJsGzip: 4 * 1024,
   homepageTransferEstimate: 92 * 1024,
 };
 const { ok, results } = evaluatePerfBudgets(measurements, budgets);
