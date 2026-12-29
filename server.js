@@ -4812,7 +4812,7 @@ app.get('/browse', async (req, res) => {
   }
   // The page lede: what this list is, in one line.
   const browseLede = assignParam !== 'current'
-    ? 'Search by name, parish, or city in the population named below. Other and historical listings are always labelled and never counted as current US parish priests.'
+    ? 'Search by name, parish, or city in the population named below. Other and historical listings are always labeled and never counted as current US parish priests.'
     : filter === 'quick'
     ? 'Current US parish priests whose Sunday Mass moves briskly, ranked by pace of Mass, highest first. Pace of Mass is speed only, never a quality grade. Rankings are adjusted for sample size: priests with few reviews are weighted toward the overall average, and the averages shown are the actual averages with their review counts.'
     : filter === 'homily'
@@ -4822,8 +4822,8 @@ app.get('/browse', async (req, res) => {
         : regionValid && region !== 'Other listings'
           ? `Current US parish priests in the ${region} (${REGIONS[region].map((c) => stateName(c)).join(', ')}), verified against current sources, with ratings and reviews shared by parishioners where they exist.`
           : region === 'Other listings'
-            ? 'Current US parish priests outside the four census regions, including US territories. Other listings matching a name appear in their own labelled section.'
-            : 'Search current US parish priests by name, parish, or city. A 5-digit ZIP in the box finds priests near that area. Other and historical listings matching a name appear below, labelled.';
+            ? 'Current US parish priests outside the four census regions, including US territories. Other listings matching a name appear in their own labeled section.'
+            : 'Search current US parish priests by name, parish, or city. A 5-digit ZIP in the box finds priests near that area. Other and historical listings matching a name appear below, labeled.';
   // Active filters, as removable chips: each chip links to the same search
   // minus that one filter, so a visitor can see what is narrowing the list
   // and drop one piece at a time. Place filters arrive by URL (home region
@@ -6848,7 +6848,7 @@ app.get('/state/:state/priests/:letter', async (req, res) => {
   res.send(page(`Priests in ${stateName(state)}: ${letter}`, `
     ${breadcrumbsHtml(crumbs)}
     <div class="section-head"><h1>Catholic priests in ${esc(stateName(state))}: ${letter}</h1>
-    <p class="small">Current US parish priests, plus rated other or historical listings so their reviews stay findable. Each row is labelled.</p><p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
+    <p class="small">Current US parish priests, plus rated other or historical listings so their reviews stay findable. Each row is labeled.</p><p>${'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((L) => `<a href="/state/${state.toLowerCase()}/priests/${L.toLowerCase()}">${L}</a>`).join(' &middot; ')}</p></div>
     <ul class="landing-list">${listHtml || '<li>No indexable profiles under this letter.</li>'}</ul>
   `, '', { canonical: `/state/${state.toLowerCase()}/priests/${letter.toLowerCase()}`,
     description: metaDescription(`Catholic priests in ${stateName(state)} whose surnames begin with ${letter}, on RateMyFather.`, ['Ratings and reviews shared by parishioners where they exist.']) }));
@@ -7339,7 +7339,7 @@ async function locationPage(req, res) {
     ${scheduleBlockHtml(sched, ent)}
     ${topHtml}
     <section class="home-section" id="listed-priests"><div class="section-head"><h2>Current priests here</h2></div><ul class="parish-priests">${rowsHtml || `<li class="parish-priest">No current US parish priests are verified at this ${placeWord}.</li>`}</ul></section>
-    ${unverifiedRowsHtml ? `<section class="home-section"><div class="section-head"><h2>Other and historical listings</h2><p class="small">Verified non-parish assignments, checked-but-stale assignments, and unchecked 2017 listings, each labelled on its row. Not in the current US parish directory.</p></div><ul class="parish-priests">${unverifiedRowsHtml}</ul></section>` : ''}
+    ${unverifiedRowsHtml ? `<section class="home-section"><div class="section-head"><h2>Other and historical listings</h2><p class="small">Verified non-parish assignments, checked-but-stale assignments, and unchecked 2017 listings, each labeled on its row. Not in the current US parish directory.</p></div><ul class="parish-priests">${unverifiedRowsHtml}</ul></section>` : ''}
     ${beautyHtml}
     ${nearbyHtml}
     ${kind === 'parish' ? massTimesHtml({ parish, city, state }, finderOpts) : ''}
@@ -7659,7 +7659,7 @@ app.get('/about', async (req, res) => {
 
   <section class="about-section" aria-labelledby="about-directory">
     <h2 id="about-directory">Where the profiles come from</h2>
-    <p>Most profiles began in the 2017 Official Catholic Directory; some are community-added and labelled. Profiles are checked against current official listings, and only a priest confirmed within 12 months is marked verified. An unchecked listing is a starting point, not a guarantee.</p>
+    <p>Most profiles began in the 2017 Official Catholic Directory; some are community-added and labeled. Profiles are checked against current official listings, and only a priest confirmed within 12 months is marked verified. An unchecked listing is a starting point, not a guarantee.</p>
     ${statsPara}
   </section>
 
@@ -7735,7 +7735,7 @@ app.get('/privacy', (req, res) => res.send(infoPage('Privacy Policy', `<p>What i
   <ul><li><strong>Reviews:</strong> the three 1-5 ratings (pace of Mass, homily, warmth), how long you have attended the parish or known the priest, optional Mass context, and optional written review text you submit. No name or email is collected with reviews.</li>
   <li><strong>Daily trivia leaderboard:</strong> display names and scores from past daily trivia rounds, shown on the Games page. No account, no email.</li>
   <li><strong>Arcade parish leaderboard:</strong> if you pick a home parish in the games, the parish name, city, and state you picked, together with your finished game scores, are sent to and stored on the server, and parish totals are shown on the public per-game leaderboards. The pick itself is kept only in your browser, and if you never pick a home parish, no scores are submitted. No name or account is attached to a score.</li>
-  <li><strong>Abuse-prevention token:</strong> a keyed HMAC hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognised as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
+  <li><strong>Abuse-prevention token:</strong> a keyed HMAC hash derived from request data (the IP address the request arrives from, plus the browser's user-agent string). Only the hash is stored, never the raw IP address or user agent string. The hash is stored on the review it came with and kept for as long as that review is kept; it is deleted only if the review itself is deleted. It is used to refuse a second review of the same priest from the same source, to enforce the hourly review limit, and to cap daily game scores and parish game contributions from the same source. Because the same hash is stored on each review from the same source, reviews from one source can be recognized as coming from one source; the hash is never displayed, published, or shared. A sudden burst of reviews of one priest is held for moderation by a separate per-priest count that does not use this token.</li>
   <li><strong>Review guard cookie:</strong> a random, httpOnly cookie set when you open the form to review a priest (merely viewing a profile does not set it). If it is somehow absent when a review is submitted, it is set at submission instead. It lasts up to a year. It contains no name or personal information and is not used for tracking or advertising. Only a hash of it is stored, alongside a review, and it is used only to enforce one review per priest per browser. Clearing this cookie does not by itself reset that protection, because the abuse-prevention token above is checked as well.</li>
   <li><strong>Moderation submissions:</strong> reports, corrections, right-of-reply and removal requests, and legal notices, including any optional contact details you choose to provide. Contact details are never published.</li>
   <li><strong>Owner session:</strong> a signed, httpOnly session cookie is set only when the owner signs in. It contains an expiry time, a random session id, and a signature. The session id is also recorded server-side so signing out revokes the session; nothing else is stored with it.</li>
@@ -7830,9 +7830,9 @@ app.get('/moderation', async (req, res) => {
   <h2>Verifying a priest or parish</h2>
   <p>To confirm a request from a listed priest, we ask for an email carrying a one-time code, sent from an address at his parish or diocese or one published on its website. We do not treat any other address as proof, and we never ask for identity documents.</p>
   <h2>Published replies</h2>
-  <p>A listed priest, or his parish office, may send one reply to each review. After the sender is verified, the reply is published under the review and labelled as a response from the priest or the parish. Replies follow the same content rules as reviews.</p>
+  <p>A listed priest, or his parish office, may send one reply to each review. After the sender is verified, the reply is published under the review and labeled as a response from the priest or the parish. Replies follow the same content rules as reviews.</p>
   <h2>Status of listed priests</h2>
-  <p>A priest who has retired keeps his profile, labelled "Retired", and his reviews stay, and new reviews are closed. A priest who has died keeps his profile, labelled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
+  <p>A priest who has retired keeps his profile, labeled "Retired", and his reviews stay, and new reviews are closed. A priest who has died keeps his profile, labeled "Deceased", his reviews stay, and new reviews are closed. A profile is removed from the site, together with its reviews, when the priest is no longer in ministry or when a verified removal request is granted. No reason is shown for a removal.</p>
   <h2>Appeals</h2>
   <p>If your review was refused or removed, or your request was declined, you can appeal once within 30 days. Email <a href="mailto:${CONTACT_EMAIL}">${CONTACT_EMAIL}</a> with 'Appeal' in the subject line. The decision is reviewed again and you get an answer within 10 days.</p>
   ${abuseReportHtml(true)}${countsHtml}<p><a href="/moderation/reports/2026-q4">Quarterly moderation report, 2026 Q4</a></p>`, { canonical: '/moderation', statusLine: true, description: 'How RateMyFather moderates reviews: owner-only review, what is held, refused, or published, and the public moderation counts.' }));
