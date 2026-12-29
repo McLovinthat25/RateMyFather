@@ -503,17 +503,17 @@
 
   // ---- game registry ----
   var ARCADE_GAMES = [
-    { id: 'rungun', title: 'The Parish Bowl', blurb: 'Father carries the ball for Your Parish against St Swithin\u2019s. Run or pass your way down the field.', verdict: 'Best for a quick kickabout.', tier: 'Easy', cat: 'action', how: 'Arrows or WASD to move, or touch and drag on the field. R runs, T throws, Space kicks off. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', howTouch: 'Touch and drag on the field to move. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defence will hold you up on the way.', mount: mountBowl },
+    { id: 'rungun', title: 'The Parish Bowl', blurb: 'Father carries the ball for Your Parish against St Swithin\u2019s. Run or pass your way down the field.', verdict: 'Best for a quick kickabout.', tier: 'Easy', cat: 'action', how: 'Arrows or WASD to move, or touch and drag on the field. R runs, T throws, Space kicks off. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defense will hold you up on the way.', howTouch: 'Touch and drag on the field to move. Choose RUN or PASS, then be in the gold circle as the ball arrives to catch it. The ball arcs in slowly enough to track, so watch it and time your run — the defense will hold you up on the way.', mount: mountBowl },
     { id: 'stack', title: 'Stained-Glass Blocks', blurb: 'Fit the falling panes into the window before it fills up.', verdict: 'Best for puzzle lovers.', tier: 'Hard', cat: 'puzzle', how: 'Left and right to move, Up to turn a pane, Down to drop it faster. On a phone, drag on the window to slide a pane, tap to turn it, or use the buttons below.', howTouch: 'Drag on the window to slide a pane, tap to turn it, or use the buttons below.', mount: mountStack },
     { id: 'maze', title: 'Candle Maze', blurb: 'Light 110 candles to complete the vigil while four sins hunt you. Holy water turns the tables.', verdict: 'Best for steady nerves.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to steer, or swipe and drag on the field. Father walks on his own. Once per life, grace shields you from a catch.', howTouch: 'Swipe and drag on the field to steer. Father walks on his own. Once per life, grace shields you from a catch.', mount: mountMaze },
     { id: 'steeple', title: 'Steeple Stack', blurb: 'Stack the stones into the tallest steeple. Mind the wind after stone fifteen.', verdict: 'Best for patient builders.', tier: 'Medium', cat: 'puzzle', how: 'Tap or press Space to drop a stone on the tower. Once per run the buttress catches a clean miss.', howTouch: 'Tap to drop a stone on the tower. Once per run the buttress catches a clean miss.', mount: mountSteeple },
     { id: 'dash', title: 'Sanctuary Dash', blurb: 'The golden cube never stops. Jump the thorns, ride the pews, and reach the sanctuary 9,200px down the nave.', verdict: 'Best for quick reflexes.', tier: 'Hard', cat: 'action', how: 'Space, Up, W, click or tap to jump — one press, one jump. In dove flight, hold to rise. Once per run, grace forgives a fall.', howTouch: 'Tap to jump — one tap, one jump. In dove flight, hold to rise. Once per run, grace forgives a fall.', mount: mountDash },
-    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbour\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
+    { id: 'cross', title: 'Father\u2019s Crossing', blurb: 'Cross the road and the river to reach the church doors before the bell.', verdict: 'Best for careful crossers.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to move, Space or Enter starts, or touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbor\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', howTouch: 'Touch and hold the field to walk toward your finger. Follow the moth to the right door — it pays in full. A neighbor\u2019s door banks half when the river will not let you reach it. A golden candle waits on the road: +50 and +8s on the bell.', mount: mountCross },
     { id: 'pastor', title: 'Parish Pastor', blurb: 'Run the parish for 16 weeks. Balance the congregation, the funds, and everyone\u2019s happiness.', verdict: 'Best for planners.', tier: 'Easy', cat: 'strategy', how: 'Press 1, 2 or 3 to pick a choice each week, or click one. Space or Enter begins the season. Watch the ledger. Once per season you may take back a week.', howTouch: 'Tap a choice each week. Watch the ledger. Once per season you may take back a week.', mount: mountPastor },
     { id: 'defence', title: 'Cathedral Defence', blurb: 'The seven sins are marching on the cathedral. Raise bell, candle, font and choir along the path and turn them back.', verdict: 'Best for strategists.', tier: 'Medium', cat: 'strategy', how: 'Pick a tower (keys 1 to 4 or tap its button), then tap a grass plot to place it. Tap a placed tower to see its damage, range and rate and to upgrade it along one of two paths. B or the Begin wave button sends the next wave; the preview names what is coming.', howTouch: 'Tap a tower button, then tap a grass plot to place it. Tap a placed tower to see its numbers and upgrade it. Tap Begin wave when you are ready; the preview names what is coming.', mount: mountDefence },
     { id: 'pilgrim', title: 'The Pilgrim Path', blurb: 'Walk the long road to the shrine before the feast day. Mind his food, his strength and his purse, and answer the road\u2019s choices as they come.', verdict: 'Best for a long walk.', tier: 'Easy', cat: 'strategy', how: 'Press 1 to 3 to choose each day\u2019s work, or click: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Space camps for the night. The road remembers what he did early, and the mountain pass is where it settles its accounts.', howTouch: 'Tap each day\u2019s work: walk, pray, or the stage\u2019s own work, and buy supplies where the road has a market. Camp or take an inn at night. The road remembers what he did early.', mount: mountPilgrim },
     { id: 'procession', title: 'The Long Procession', blurb: 'Lead the candle-bearer through the dark nave and gather the candles. Every one lit adds a follower to the line, and the line itself is the danger.', verdict: 'Best for route planners.', tier: 'Medium', cat: 'action', how: 'Arrows or WASD to steer, or swipe the field. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. The pace quickens as the line grows. Never cross your own line.', howTouch: 'Swipe the field, tap toward a side, or use the pad to steer. Every candle pays 10 and adds a follower; the golden candle pays 50 but fades fast. Never cross your own line.', mount: mountProcession },
-    { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of coloured panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', tier: 'Medium', cat: 'puzzle', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
+    { id: 'rose', title: 'The Rose Window', blurb: 'One ball, one ledge, and a great round window of colored panes to clear. Where the ball lands on the ledge sets its angle.', verdict: 'Best for quick hands.', tier: 'Medium', cat: 'puzzle', how: 'Move with the mouse, arrow keys, or by dragging on the window. Click, tap or Space looses the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', howTouch: 'Drag on the window to steer the ledge; tap to loose the ball. The top panes pay most, and falling gifts widen the ledge, slow the ball, or spare a light.', mount: mountRose },
     { id: 'ember', title: 'Ember Guard', blurb: 'Embers are drifting over the parish rooftops. Quench them with the fonts before the roofs catch.', verdict: 'Best for cool heads.', tier: 'Medium', cat: 'action', how: 'Click where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', howTouch: 'Tap where an ember will be; the nearest font throws its water there and the bloom quenches what falls through it.', mount: mountEmber },
   ];
 
@@ -1662,7 +1662,7 @@
           ? 'They have seen the run coming all half: their line is keyed up and quicker on the ground from here. The pass may find the room the run has lost.'
           : adjMode === 'pass'
             ? 'They have seen the pass coming all half: their coverage sits tighter on the spot from here, and holds the runner up sooner. The run may find the room the pass has lost.'
-            : 'They could not read you — a balanced half gives them nothing to key on, so the defence is just a step quicker everywhere.';
+            : 'They could not read you — a balanced half gives them nothing to key on, so the defense is just a step quicker everywhere.';
         coachLine = 'Monsignor Coach: Second half — St Swithin\u2019s have tightened up. Your ball.';
         api.showOverlay(bowlCard('Half time', esc(parishName) + ' ' + (tds * 7) + ' — ' + esc(opponent) + ' ' + (oppTds * 7),
           '<p class="ax-p15-mb4">' + oppLine + ' ' + matchLine + '</p>' +
@@ -1821,7 +1821,7 @@
         '<p class="ax-p14-mb4">Coach: ' + esc(coachLine) + '</p>' +
         (drivePlays > 0 ? '<p class="ax-drive-line">Drive: ' + drivePlays + (drivePlays === 1 ? ' play' : ' plays') + ' · +' + driveYards + ' yards</p>' : '<p class="ax-p14-mb16">&nbsp;</p>'),
         bowlBtn('bowl-run', 'Run' + keyChip('R')) + bowlBtn('bowl-pass', 'Pass' + keyChip('T')) +
-        '<p class="ax-note ax-mt12">Clock stops while you choose. Pass: you have ' + passLimit.toFixed(1) + ' seconds to reach the gold X, and the defence will hold you up on the way, so beat them to the spot and be in the gold circle as the ball arrives, then run it in. A tackle before the catch is pass interference — +10 yards and a first down. The clock running out is incomplete.' + (hasKeyboard() ? ' Keys: R runs, T throws.' : '') + '</p>'));
+        '<p class="ax-note ax-mt12">Clock stops while you choose. Pass: you have ' + passLimit.toFixed(1) + ' seconds to reach the gold X, and the defense will hold you up on the way, so beat them to the spot and be in the gold circle as the ball arrives, then run it in. A tackle before the catch is pass interference — +10 yards and a first down. The clock running out is incomplete.' + (hasKeyboard() ? ' Keys: R runs, T throws.' : '') + '</p>'));
       var run = document.getElementById('bowl-run');
       if (run) run.addEventListener('click', function () { startPlay('run'); });
       var pass = document.getElementById('bowl-pass');
@@ -2135,7 +2135,7 @@
           passTimeLeft -= dt;
           if (passTimeLeft <= 0) {
             passTimeLeft = 0;
-            endPlay(0, 'Incomplete.', 'Out of time — the defence held you up. No gain, next down.', { incomplete: true });
+            endPlay(0, 'Incomplete.', 'Out of time — the defense held you up. No gain, next down.', { incomplete: true });
             return;
           }
         }
@@ -2163,7 +2163,7 @@
             py = clamp(playStartPy - piGained * PX_PER_YARD, RUNGUN_END_Y, RUNGUN_START_Y);
             drivePI += 1;
             api.showBanner('Pass interference! +' + piGained + ' yards', 2000);
-            endPlay(piGained, 'Pass interference!', '+' + piGained + ' yards — the defence tackled the receiver before the catch.', { pi: true });
+            endPlay(piGained, 'Pass interference!', '+' + piGained + ' yards — the defense tackled the receiver before the catch.', { pi: true });
           } else {
             var spotYards = Math.max(1, yardsToGo() - (caught ? RUNGUN_PASS_BONUS_YARDS : 0));
             var g = Math.max(0, playStartYards - spotYards);
@@ -3530,7 +3530,7 @@
         doorStreak = 0;
         var half = Math.round((250 + level * 50) / 2);
         score += half;
-        api.showBanner('A neighbour\u2019s door: +' + half + ' — shelter, but not home', 1600);
+        api.showBanner('A neighbor\u2019s door: +' + half + ' — shelter, but not home', 1600);
       }
       level += 1; bellT = bellStart; buildLevel(); resetSpot(); bestPy = GAME_H - 18; updateHud();
     }
@@ -3846,7 +3846,7 @@
       dpadVec.x = hx; dpadVec.y = hy;
     });
     api.actions.appendChild(el('p', 'game-note', gameNote('Arrows or WASD to move. Space or Enter starts and crosses again. Cross the road, ride the logs and turtles, and enter the door the moth circles before the bell. Turtles dive now and then — do not trust one to stay up. On touch, hold the field to walk toward your finger.', 'Cross the road, ride the logs and turtles, and enter the door the moth circles before the bell. Turtles dive now and then — do not trust one to stay up. Hold the field to walk toward your finger.')));
-    api.showOverlay('<h3>Father\u2019s Crossing</h3><p>Five lanes of traffic, a river, and five church doors. Every step forward is +10. Follow the moth to the right door — it pays in full, with a bonus for beating the bell. Any other door is a neighbour\u2019s: it banks half and still counts, when the river will not let you reach the moth\u2019s. ' + (CROSS_GOLDEN_CANDLE ? 'A golden candle waits on the road: +50 and +8s on the bell. ' : '') + gameMark('cross') + '</p>' +
+    api.showOverlay('<h3>Father\u2019s Crossing</h3><p>Five lanes of traffic, a river, and five church doors. Every step forward is +10. Follow the moth to the right door — it pays in full, with a bonus for beating the bell. Any other door is a neighbor\u2019s: it banks half and still counts, when the river will not let you reach the moth\u2019s. ' + (CROSS_GOLDEN_CANDLE ? 'A golden candle waits on the road: +50 and +8s on the bell. ' : '') + gameMark('cross') + '</p>' +
       diffPickerHtml('cross', diff) +
       '<button type="button" class="big-btn press" id="cross-start">Start crossing</button>' +
       kbdHint('Keyboard: Space or Enter starts crossing.'));
@@ -3920,8 +3920,8 @@
       ["Fund it - pizza, a speaker, chaperones", "A tired, happy crowd at dawn Mass.", 5, -220, 7],
       ["Let them run it themselves, cheaply", "It happens, on a shoestring, and mostly works.", 2, -40, 3],
       ["Veto it - too risky", "The young people drift away for a while.", -5, 0, -6]],
-    ["The parking war", "Sunday parking has overflowed onto the neighbours street, and the letters have started - polite, then less polite. One mentions the council.",
-      ["Rent the lot next door for Sundays", "Peace returns to the neighbours street.", 3, -300, 5, { f: -25, c: 0, label: 'the lot rent runs every week' }],
+    ["The parking war", "Sunday parking has overflowed onto the neighbors' street, and the letters have started - polite, then less polite. One mentions the council.",
+      ["Rent the lot next door for Sundays", "Peace returns to the neighbors' street.", 3, -300, 5, { f: -25, c: 0, label: 'the lot rent runs every week' }],
       ["Ask people to walk or share rides", "Some walk; most keep driving.", -2, 0, -3],
       ["Ignore the letters", "The letters keep coming, less polite each time.", -1, 0, -5]],
     ["No catechists", "Sunday school has children enough for three classes and teachers enough for one. The new school year starts in a fortnight.",
@@ -4004,12 +4004,12 @@
       ["Book the full three-night mission", "Three full nights, and confessions until midnight.", 8, -460, 9],
       ["One evening only", "One good night, and a taste of more.", 3, -120, 4],
       ["Pass this year", "The slot goes to another parish.", -1, 0, -2]],
-    ["The relic comes to town", "A neighbouring diocese is touring a relic of St Therese, and {parish} can host it for one evening - veneration, a candlelit Mass, and crowds the ushers are already nervous about.",
+    ["The relic comes to town", "A neighboring diocese is touring a relic of St Therese, and {parish} can host it for one evening - veneration, a candlelit Mass, and crowds the ushers are already nervous about.",
       ["Host it with full solemnity", "A candlelit Mass the parish will not forget.", 12, -380, 8],
       ["A quiet hour of veneration", "A quiet, reverent evening.", 5, -60, 5],
       ["Decline - the calendar is full", "The relic goes elsewhere, and so do the crowds.", -2, 0, -3]],
-    ["The Corpus Christi procession", "Corpus Christi is coming, and the procession needs a route: through the town centre at noon with the canopy and the banners, or the modest loop around the church grounds.",
-      ["Through the town centre, banners high", "The town stops and watches the canopy pass.", 7, -240, 7],
+    ["The Corpus Christi procession", "Corpus Christi is coming, and the procession needs a route: through the town center at noon with the canopy and the banners, or the modest loop around the church grounds.",
+      ["Through the town center, banners high", "The town stops and watches the canopy pass.", 7, -240, 7],
       ["The loop around the grounds", "A modest, prayerful loop.", 2, -40, 3],
       ["Skip the procession this year", "Corpus Christi passes without a procession.", -3, 30, -5]],
     ["The Latin Mass request", "A dozen parishioners - most of them young, several new - ask whether one Sunday Mass a month could be celebrated in the traditional Latin form. Others in the parish have views too, and they are not the same views.",
@@ -7677,7 +7677,7 @@
     };
   }
   // ================= The Rose Window =================
-  // A ball, a ledge, and a great round window of coloured panes.
+  // A ball, a ledge, and a great round window of colored panes.
   // Keep the ball in play off the ledge and it climbs and clears the
   // panes one by one; clear the whole window and a fresh one is
   // glazed, a little faster and a little deeper than the last. Where
@@ -8030,8 +8030,8 @@
     }
     api.canvas.addEventListener('pointerdown', function (e) { movePaddleTo(e); launch(); });
     api.canvas.addEventListener('pointermove', function (e) { if (state === 'playing' && !paused) movePaddleTo(e); });
-    api.actions.appendChild(el('p', 'game-note', gameNote('Move with the mouse, the arrow keys, or by dragging on the window. Click, tap or Space looses the ball. Where the ball lands on the ledge sets its angle: centre climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light. On a phone, drag on the window to steer.', 'Drag on the window to steer the ledge; tap to loose the ball. Where the ball lands on the ledge sets its angle: centre climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light.')));
-    api.showOverlay('<h3>The Rose Window</h3><p>A great round window of coloured panes, one ball, and the ledge below it. Keep the ball in play and it climbs and clears the panes; clear the whole window and a fresh one is glazed, faster and deeper than the last. Where the ball lands on the ledge sets its angle, so steer for the pane you want. The highest panes pay the most, and now and then a broken pane drops a gift: a wider ledge, a gentler ball, a spare light. Three lights to a game. ' + gameMark('rose') + '</p>' +
+    api.actions.appendChild(el('p', 'game-note', gameNote('Move with the mouse, the arrow keys, or by dragging on the window. Click, tap or Space looses the ball. Where the ball lands on the ledge sets its angle: center climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light. On a phone, drag on the window to steer.', 'Drag on the window to steer the ledge; tap to loose the ball. Where the ball lands on the ledge sets its angle: center climbs steep, edges run flat. The top panes pay most. Falling gifts widen the ledge, slow the ball, or spare a light.')));
+    api.showOverlay('<h3>The Rose Window</h3><p>A great round window of colored panes, one ball, and the ledge below it. Keep the ball in play and it climbs and clears the panes; clear the whole window and a fresh one is glazed, faster and deeper than the last. Where the ball lands on the ledge sets its angle, so steer for the pane you want. The highest panes pay the most, and now and then a broken pane drops a gift: a wider ledge, a gentler ball, a spare light. Three lights to a game. ' + gameMark('rose') + '</p>' +
       diffPickerHtml('rose', diff) +
       '<button type="button" class="big-btn press" id="rose-start">Take up the ball</button>' +
       kbdHint('Keyboard: Space or Enter starts · arrows steer · Space looses the ball.'));
