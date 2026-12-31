@@ -7652,11 +7652,6 @@ app.get('/about', async (req, res) => {
     <p>Made with respect for priests: a rating describes one visitor&rsquo;s experience of Mass, never a priest&rsquo;s holiness or worth. Every written review is read by a person before it is published. Stars count under the same rules whether favorable or critical; written comments must be specific and respectful, and harsh, thin, retaliatory, or character-focused comments are withheld whole without changing the stars. Mockery, private details, and unverified serious allegations do not belong here; serious concerns belong with the diocese or the authorities, not a review form (<a href="/moderation">how to report</a>). Every profile invites prayer for that priest.</p>
   </section>
 
-  <section class="tip-strip" aria-label="Support the site">
-    <p><strong>Free and ad free.</strong> If it helped you find a Mass, buying the creator a coffee helps cover hosting. It never affects ratings or placement.</p>
-    <a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee</a>
-  </section>
-
   <section class="about-section" aria-labelledby="about-directory">
     <h2 id="about-directory">Where the profiles come from</h2>
     <p>Most profiles began in the 2017 Official Catholic Directory; some are community-added and labeled. Profiles are checked against current official listings, and only a priest confirmed within 12 months is marked verified. An unchecked listing is a starting point, not a guarantee.</p>
@@ -7669,6 +7664,12 @@ app.get('/about', async (req, res) => {
     ${operatorLineHtml()}<p>This is a voluntary service. A listed priest may ask at any time, without giving a reason, to have his profile and its reviews unpublished, or to keep his listing with ratings turned off. We act once the request is confirmed through an official parish or diocesan contact, and we do not list him again unless he asks.</p><p class="about-note">Independent: not affiliated with the Catholic Church, any diocese or parish, or the 2017 Directory publisher.</p>
   </section>
   ${statusLineHtml()}
+
+  <section class="about-section tip-bottom" aria-label="Support the site">
+    <h2>Support the site</h2>
+    <p><strong>Free and ad free.</strong> If RateMyFather helped you find a Mass, buying the creator a coffee helps cover hosting. It never affects ratings or placement.</p>
+    <p><a class="tip-link" href="https://ko-fi.com/ratemyfather" target="_blank" rel="noopener">Buy the creator a coffee</a></p>
+  </section>
   </div>`, '', { canonical: '/about', description: 'About RateMyFather: anonymous Mass and homily ratings shared by parishioners, where the priest directory comes from, and how profiles are verified.' }));
 });
 // How ratings work merged into About (Dec 23, 2026): the star cards there

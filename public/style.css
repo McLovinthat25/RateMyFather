@@ -697,3 +697,7 @@ button.is-sending::after{content:"";position:absolute;inset:0;background:linear-
 .pew-text{font-size:17px;padding-top:14px}
 @media (prefers-reduced-motion:reduce){.top-card{transition:none}.top-card:hover{transform:none}}
 @media (max-width:639px){.browse-controls .search{gap:8px}.browse-controls .search button{padding:0 18px}.browse-controls .search input{padding-left:44px;font-size:15px}.browse-controls .search-field svg{left:15px}}
+
+/* Tip at bottom of About, normal size (Dec 31, 2026) */
+.tip-bottom p{font-size:17px;line-height:1.6;color:inherit}
+.tip-bottom .tip-link{font-size:16px;padding:12px 22px;margin-top:6px}
