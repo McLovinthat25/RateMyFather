@@ -11,8 +11,8 @@ const ok = (cond, name) => { console.log((cond ? 'ok   ' : 'FAIL ') + name); if 
 
 ok(server.includes('id="consent-open"'), 'footer Privacy & cookies button exists (consent panel opener)');
 ok(server.includes('href="/cookies"'), 'footer links Cookie Policy');
-ok(!server.includes('counts visits with Google Analytics in cookieless mode'), 'consent banner no longer claims cookieless counting');
-ok(server.includes('nothing is sent to Google, unless you allow analytics'), 'consent banner states GA off until allowed');
+ok(server.includes('counted with Google Analytics in cookieless mode'), 'consent banner discloses cookieless counting');
+ok(server.includes('Essential only stops even cookieless counting'), 'consent banner discloses full opt-out');
 ok(server.includes("app.get('/cookies'"), '/cookies route exists');
 for (const needle of ['rmf_consent', '__Host-rmf_src', '__Host-rmf_owner', 'Global Privacy Control', 'saved-priests list']) {
   ok(server.includes(needle), 'cookie policy names ' + needle);

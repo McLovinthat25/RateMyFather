@@ -1,7 +1,11 @@
 // Consent + measurement (audit item 6). GA4 Consent Mode defaults are
 // set to denied in the page head; this script is the visitor-facing
 // half: it re-applies a stored grant on every load and wires the
-// choice to gtag('consent','update'). Nothing pops up on page load:
+// choice to gtag('consent','update'). The tag itself loads in the
+// page head in cookieless mode (analytics_storage denied) on every
+// page unless the visitor chose Essential only or sends GPC, so
+// search traffic to priest/parish pages is counted in aggregate.
+// Nothing pops up on page load:
 // the consent choices open only when a visitor clicks the footer
 // "Privacy & cookies" button, and a stored choice can be changed
 // there at any time.
@@ -38,7 +42,7 @@
   function grant() {
     if (typeof gtag === 'function') gtag('consent', 'update', { analytics_storage: 'granted' });
   }
-  if (stored() === 'granted' && !navigator.globalPrivacyControl) grant();
+  if (stored() === 'granted' && !navigator.globalPrivacyControl) { loadGa(); grant(); }
 
   var banner = document.getElementById('consent-banner');
   if (banner) {
@@ -54,7 +58,7 @@
       if (open) open.focus();
     }
     if (allow) allow.addEventListener('click', function () { save('granted'); loadGa(); grant(); closePanel(); });
-    if (essential) essential.addEventListener('click', function () { save('denied'); closePanel(); });
+    if (essential) essential.addEventListener('click', function () { save('denied'); if (typeof gtag === 'function') gtag('consent', 'update', { analytics_storage: 'denied' }); closePanel(); });
     if (open) open.addEventListener('click', function () {
       banner.hidden = false;
       var first = essential || allow;

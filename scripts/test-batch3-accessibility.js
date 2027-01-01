@@ -179,7 +179,7 @@ async function main() {
     check('chat retired', !how.text.includes('id="chat-widget"'));
     check('nav landmark labels', how.text.includes('id="site-nav" aria-label="Main"') && how.text.includes('class="nav-menu-btn" aria-expanded="false" aria-controls="site-nav"') && !how.text.includes('quicknav') && how.text.includes('class="footer-nav" aria-label="Site"'));
     check('consent dialog semantics', how.text.includes('role="dialog" aria-labelledby="consent-title"') && how.text.includes('id="consent-title"'));
-    check('GA absent before consent granted', !how.text.includes('googletagmanager.com/gtag'));
+    check('GA cookieless tag present by default, storage denied', how.text.includes('googletagmanager.com/gtag/js?id=G-40KVER82VY') && how.text.includes("'analytics_storage':'denied'"));
     check('icons + manifest linked fingerprinted', /rel="apple-touch-icon" href="\/apple-touch-icon\.png\?v=[0-9a-f]+"/.test(how.text) && /rel="manifest" href="\/site\.webmanifest\?v=[0-9a-f]+"/.test(how.text) && how.text.includes('/favicon.ico?v='));
     check('no hero preload off homepage', !how.text.includes('rel="preload"'));
     const csp = how.headers.get('content-security-policy') || '';
