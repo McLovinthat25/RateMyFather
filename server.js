@@ -107,6 +107,21 @@ process.on('uncaughtException', (err) => {
 });
 const app = wrapAsyncRoutes(express());
 app.disable('x-powered-by');
+// Canonical host (Jan 1, 2027): ratemyfather.org is a defensive domain
+// pointed at this same Render service so Render can issue its TLS
+// certificate (GoDaddy forwarding answered HTTP but HTTPS timed out
+// before any redirect could be sent). Once a request reaches the app
+// on the .org host, send it permanently to the same path on .com.
+// Only the exact .org hosts match, so .com, onrender.com, and local
+// development are untouched. 308 for non-GET/HEAD preserves method
+// and body if a form is ever submitted from the .org host.
+app.use((req, res, next) => {
+  const host = String(req.headers.host || '').toLowerCase().split(':')[0].replace(/\.$/, '');
+  if (host !== 'ratemyfather.org' && host !== 'www.ratemyfather.org') return next();
+  const status = (req.method === 'GET' || req.method === 'HEAD') ? 301 : 308;
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  return res.redirect(status, `https://ratemyfather.com${req.originalUrl || '/'}`);
+});
 // Security headers (audit F-01/F-02, Iteration 1 headers, Iteration 2
 // enforcing CSP). One middleware at the top, before express.static, so
 // every response — pages and API alike — carries them.
