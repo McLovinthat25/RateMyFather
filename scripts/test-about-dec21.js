@@ -14,4 +14,5 @@ assert(about.includes('ANCHORS.pace[1]')&&about.includes('ANCHORS.homily[5]')&&a
 assert(about.indexOf('tip-bottom')>about.indexOf('If something is wrong') && !about.includes('tip-strip'),'tip at bottom of About, normal size, not buried mid-page (Dec 31)');
 assert(css.includes('.tip-bottom p{font-size:17px'),'tip text normal size');
 assert(css.includes('.about-stars')&&css.includes('.tip-bottom'));
+assert(css.includes('@media (max-width:700px)')&&css.includes('.about-stat-grid{grid-template-columns:1fr;gap:10px}')&&css.includes('.about-stat{display:flex;align-items:baseline'),'about stats stack on mobile, no horizontal overflow (Jan 1)');
 console.log('about dec21 ok');

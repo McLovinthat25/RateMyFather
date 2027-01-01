@@ -701,3 +701,13 @@ button.is-sending::after{content:"";position:absolute;inset:0;background:linear-
 /* Tip at bottom of About, normal size (Dec 31, 2026) */
 .tip-bottom p{font-size:17px;line-height:1.6;color:inherit}
 .tip-bottom .tip-link{font-size:16px;padding:12px 22px;margin-top:6px}
+
+/* About stats: stack on mobile so numbers never overflow (Jan 1, 2027) */
+.about-stat-grid{min-width:0}
+.about-stat{min-width:0}
+@media (max-width:700px){
+  .about-stat-grid{grid-template-columns:1fr;gap:10px}
+  .about-stat{display:flex;align-items:baseline;gap:14px;padding:16px 18px}
+  .about-stat strong{flex:0 0 auto;white-space:nowrap;font-size:32px;line-height:1}
+  .about-stat span{min-width:0;line-height:1.35}
+}
